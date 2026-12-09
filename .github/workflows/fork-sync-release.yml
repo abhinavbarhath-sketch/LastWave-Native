@@ -290,7 +290,10 @@ jobs:
             --tests 'com.lastwave.app.playback.NotificationRepeatActionTest' \
             --tests 'com.lastwave.app.playback.CrossfadeScheduleTest' \
             --tests 'com.lastwave.app.playback.QueueDisplayNumbersTest' \
-            --tests 'com.lastwave.app.ui.player.*' \
+            --tests 'com.lastwave.app.ui.player.MiniPlayerSwipeTest' \
+            --tests 'com.lastwave.app.ui.player.QueueFeaturesTest' \
+            --tests 'com.lastwave.app.ui.player.WaveLyricsBoundsTest' \
+            --tests 'com.lastwave.app.ui.player.WaveLyricsTimingTest' \
             --tests 'com.lastwave.app.data.playlist.NetherFlowPlaylistExporterTest' \
             --tests 'com.lastwave.app.data.update.AppUpdateManagerTest' \
             --tests 'com.lastwave.app.data.download.AudioRestoreScanTest' \
