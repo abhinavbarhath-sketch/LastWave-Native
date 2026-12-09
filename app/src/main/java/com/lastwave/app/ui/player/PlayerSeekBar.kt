@@ -625,7 +625,7 @@ internal fun SeekBar(
     val currentFallbackDurationMs by rememberUpdatedState(fallbackDurationMs)
     // Keep collecting while obscured (tracking must not stop), but do not publish
     // state that invalidates the full-player window behind the shade/dialog.
-    val windowActive = rememberPlayerWindowActive()
+    val windowActive = rememberIsForeground()
     LaunchedEffect(progressState, windowActive) {
         var lastSliderSecond = -1L
         progressState.collect { s ->

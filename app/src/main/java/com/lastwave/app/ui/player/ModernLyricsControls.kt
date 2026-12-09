@@ -141,8 +141,8 @@ internal fun SyncedLyricsProgressHost(
     }
     val framePositionMs = remember(clock) { mutableLongStateOf(progressFlow.value.positionMs) }
     val offsetState by rememberUpdatedState(lyricsOffsetMs)
-    val windowActive = rememberPlayerWindowActive()
-    val clockActive = state.isPlaying && !state.isBuffering && windowActive
+    val foreground = rememberIsForeground()
+    val clockActive = state.isPlaying && !state.isBuffering && foreground
     val clockActiveState by rememberUpdatedState(clockActive)
     val speedState by rememberUpdatedState(state.speed)
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current

@@ -2,6 +2,7 @@ package com.lastwave.app.ui.player
 
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -31,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.structuralEqualityPolicy
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -80,7 +80,6 @@ internal fun ModernSyncedLyricsList(
 ) {
     val items = stage.items
     val listState = rememberLazyListState()
-    var userScrolledTime by remember { mutableLongStateOf(0L) }
     val currentPositionMsState by rememberUpdatedState(currentPositionMs)
 
     val activeState = remember(stage) {
@@ -102,34 +101,18 @@ internal fun ModernSyncedLyricsList(
             label = "waveLyricsBrowsing",
         )
     } else null
-    val userScrollActive = remember { BooleanArray(1) }
-    LaunchedEffect(listState) {
-        snapshotFlow { isDraggedState.value to listState.isScrollInProgress }
-            .collect { (dragged, scrolling) ->
-                if (dragged) userScrollActive[0] = true
-                if (userScrollActive[0]) userScrolledTime = android.os.SystemClock.uptimeMillis()
-                if (!dragged && !scrolling) userScrollActive[0] = false
-            }
-    }
+    val autoFollow = rememberLyricsAutoFollowHandle(listState, stage, isDraggedState)
     val seek: (Long) -> Unit = { timeMs ->
-        userScrollActive[0] = false
-        userScrolledTime = 0L
+        autoFollow.onUserSeek()
         onSeek(timeMs)
     }
 
-    LaunchedEffect(stage, themeSpec, isPlaying) {
-        var recovering = false
-        var lastUserScroll = 0L
-        var lastFrameNanos = 0L
-        snapshotFlow { Triple(focusValue(), userScrolledTime, listState.layoutInfo) }
-            .collectLatest { (_, userScroll, _) ->
-                if (userScroll != lastUserScroll) recovering = userScroll > 0L
-                lastUserScroll = userScroll
-                val graceMs = if (isPlaying) 600L else 5000L
-                val remaining = graceMs - (android.os.SystemClock.uptimeMillis() - userScroll)
-                if (userScroll > 0L && remaining > 0L) delay(remaining)
-                if (userScrollActive[0] || isDraggedState.value || items.isEmpty()) return@collectLatest
-                try {
+    LaunchedEffect(autoFollow, listState, stage, themeSpec, isPlaying) {
+        suspend fun alignToFocus(initialRecovering: Boolean) {
+            var recovering = initialRecovering
+            var lastFrameNanos = 0L
+            try {
+                autoFollow.withProgrammaticScroll {
                     do {
                         val now = withFrameNanos { it }
                         val dt = if (lastFrameNanos == 0L) 16f else
@@ -144,7 +127,7 @@ internal fun ModernSyncedLyricsList(
                             (themeSpec.scrollAnchorFraction ?: LYRIC_ANCHOR_FRACTION)
                         val first = info.visibleItemsInfo.find { it.index == lower }
                         if (first == null) {
-                            // A seek can cross a whole verse; do not animate through unrelated lyrics.
+                            // A seek can cross a whole verse; jump near target then settle fractional offset.
                             listState.scrollToItem(lower, -anchor.roundToInt())
                             recovering = true
                             continue
@@ -158,13 +141,42 @@ internal fun ModernSyncedLyricsList(
                         }
                         val gain = if (recovering) 1f - kotlin.math.exp(-dt / 100f) else 1f
                         val consumed = listState.scrollBy(delta * gain)
-                        if (kotlin.math.abs(consumed) < 0.01f) break
+                        if (kotlin.math.abs(consumed) < 0.01f) {
+                            recovering = false
+                            break
+                        }
                     } while (recovering)
-                } catch (_: kotlinx.coroutines.CancellationException) {
-                    // A drag may cancel the scroll mutation, but never swallow host cancellation.
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
             }
+        }
+
+        snapshotFlow {
+            Triple(
+                autoFollow.browsing || isDraggedState.value,
+                autoFollow.scrollEndedAtMs,
+                autoFollow.seekGeneration,
+            )
+        }.collectLatest { (browsingNow, scrollEndedAtMs, seekGen) ->
+            if (browsingNow || items.isEmpty()) return@collectLatest
+            val remaining = remainingBrowseGraceMs(
+                isPlaying = isPlaying,
+                scrollEndedAtMs = scrollEndedAtMs,
+                nowMs = android.os.SystemClock.uptimeMillis(),
+            )
+            if (remaining > 0L) delay(remaining)
+            if (autoFollow.browsing || isDraggedState.value || items.isEmpty()) return@collectLatest
+            if (listState.layoutInfo.viewportSize.height <= 0) {
+                snapshotFlow { listState.layoutInfo.viewportSize.height > 0 }.first { it }
+            }
+            if (autoFollow.consumeRecoveryNeeded(scrollEndedAtMs, seekGen)) {
+                alignToFocus(initialRecovering = true)
+            }
+            snapshotFlow { focusValue() }.collectLatest {
+                alignToFocus(initialRecovering = false)
+            }
+        }
     }
 
     LazyColumn(

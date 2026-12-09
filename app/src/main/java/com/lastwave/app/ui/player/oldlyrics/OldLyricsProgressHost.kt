@@ -1,9 +1,11 @@
 package com.lastwave.app.ui.player.oldlyrics
 
 import com.lastwave.app.ui.player.LyricsDisplayMode
+import com.lastwave.app.ui.player.LyricsPlaybackClock
 import com.lastwave.app.ui.player.LyricLineGroup
 import com.lastwave.app.ui.player.buildLyricsStage
-import com.lastwave.app.ui.player.rememberPlayerWindowActive
+import com.lastwave.app.ui.player.rememberIsForeground
+import com.lastwave.app.playback.mediaIdKey
 
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
@@ -67,58 +69,65 @@ internal fun OldSyncedLyricsProgressHost(
     val lineSyncedOnly = remember(stage) {
         stage.items.none { it is LyricLineGroup && it.isWordSynced }
     }
-    // Under the shade or in the background nothing is seen: just follow the samples.
-    val clockActive = state.isPlaying && rememberPlayerWindowActive()
-    LaunchedEffect(clockActive, lineSyncedOnly, if (lineSyncedOnly) stage else null) {
+    val clock = remember(progressFlow, stage, state.current?.mediaIdKey()) {
+        LyricsPlaybackClock(progressInitial.positionMs, System.nanoTime())
+    }
+    val speedState by rememberUpdatedState(state.speed)
+    val foreground = rememberIsForeground()
+    val clockActive = state.isPlaying && !state.isBuffering && foreground
+    val clockActiveState by rememberUpdatedState(clockActive)
+    LaunchedEffect(clock, progressFlow, lineSyncedOnly, lifecycleOwner) {
+        if (!lineSyncedOnly) {
+            lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                progressFlow.collect { sample ->
+                    val receivedNanos = System.nanoTime()
+                    clock.setPlayback(clockActiveState, speedState, receivedNanos)
+                    clock.observe(sample.positionMs, receivedNanos)
+                    if (!clockActiveState) framePositionMs.longValue = clock.frame(receivedNanos)
+                }
+            }
+        }
+    }
+    LaunchedEffect(clock, clockActive, lineSyncedOnly, state.speed, if (lineSyncedOnly) stage else null) {
         if (!clockActive) {
-            snapshotFlow { latestSample.longValue }.collect { framePositionMs.longValue = it }
+            if (lineSyncedOnly) {
+                snapshotFlow { latestSample.longValue }.collect { framePositionMs.longValue = it }
+            } else {
+                val nowNanos = System.nanoTime()
+                clock.setPlayback(false, state.speed, nowNanos)
+                framePositionMs.longValue = clock.frame(nowNanos)
+            }
             return@LaunchedEffect
         }
         if (lineSyncedOnly) {
-            snapshotFlow { latestSample.longValue }.collectLatest { sample ->
-                // Like the frame clock: never step back on small jitter
-                // (a boundary wake may run a few ms ahead of the next
-                // sample), but follow seeks immediately.
+            val rate = state.speed.takeIf { it.isFinite() && it > 0f }?.toDouble() ?: 1.0
+            snapshotFlow { latestSample.longValue to offsetState }.collectLatest { (sample, offset) ->
+                // Never step back on small jitter (a boundary wake may run a few ms
+                // ahead of the next sample), but follow seeks immediately.
                 val shown = framePositionMs.longValue
                 framePositionMs.longValue = if (sample < shown && shown - sample <= 300L) shown else sample
-                val shifted = sample + offsetState
+                val shifted = sample + offset
                 val nextStart = stage.nextStartAfter(shifted) ?: return@collectLatest
                 val waitMs = nextStart - shifted
                 if (waitMs in 1L..LINE_BOUNDARY_WAKE_WINDOW_MS) {
-                    delay(waitMs)
+                    val realDelayMs = (waitMs / rate).toLong().coerceAtLeast(1L)
+                    delay(realDelayMs)
                     framePositionMs.longValue = sample + waitMs
                 }
             }
             return@LaunchedEffect
         }
-        var lastSample = latestSample.longValue
-        var sampleFrameNanos = -1L
-        var lastFrameNanos = -1L
-        var display = latestSample.longValue.toDouble()
+        val nowNanos = System.nanoTime()
+        clock.setPlayback(true, state.speed, nowNanos)
         while (true) {
             withFrameNanos { now ->
-                val sample = latestSample.longValue
-                if (sample != lastSample || sampleFrameNanos < 0L) {
-                    lastSample = sample
-                    sampleFrameNanos = now
-                }
-                val target = sample + ((now - sampleFrameNanos) / 1_000_000.0).coerceAtMost(250.0)
-                val frameDt = if (lastFrameNanos < 0L) 0.0 else (now - lastFrameNanos) / 1_000_000.0
-                lastFrameNanos = now
-                val predicted = display + frameDt
-                val err = target - predicted
-                display = if (kotlin.math.abs(err) > 300.0) {
-                    target
-                } else {
-                    maxOf(display, predicted + err * 0.2)
-                }
-                framePositionMs.longValue = display.toLong()
+                framePositionMs.longValue = clock.frame(now)
             }
             // Caps the wipe at ~60 Hz: on 90/120 Hz panels every vsync redrew the lyrics.
             delay(12L)
         }
     }
-    val currentPosition: () -> Long = remember {
+    val currentPosition: () -> Long = remember(clock) {
         { framePositionMs.longValue + offsetState }
     }
     ModernSyncedLyricsList(
@@ -128,10 +137,13 @@ internal fun OldSyncedLyricsProgressHost(
         normalStyle = normalStyle,
         accompanimentStyle = accompanimentStyle,
         currentPositionMs = currentPosition,
-        isPlaying = state.isPlaying,
+        isPlaying = state.isPlaying && !state.isBuffering,
         onSeek = { lineTimeMs ->
             // Inverse of the highlight shift: tap targets audio time.
-            player.seekTo((lineTimeMs - lyricsOffsetMs).coerceAtLeast(0L))
+            val target = (lineTimeMs - lyricsOffsetMs).coerceAtLeast(0L)
+            clock.seek(target, System.nanoTime())
+            framePositionMs.longValue = target
+            player.seekTo(target)
         },
         subLines = subLines,
         subReveal = subReveal,

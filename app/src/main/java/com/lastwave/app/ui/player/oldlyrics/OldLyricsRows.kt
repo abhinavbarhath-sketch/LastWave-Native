@@ -8,6 +8,15 @@ import com.lastwave.app.ui.player.LyricsDisplayMode
 import com.lastwave.app.ui.player.LocalLyricsAlignment
 import com.lastwave.app.ui.player.SignatureMode
 
+import com.lastwave.app.ui.player.rememberLyricsAutoFollowHandle
+import com.lastwave.app.ui.player.remainingBrowseGraceMs
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -107,7 +116,6 @@ internal fun ModernSyncedLyricsList(
 ) {
     val items = stage.items
     val listState = rememberLazyListState()
-    var userScrolledTime by remember { mutableLongStateOf(0L) }
     val currentPositionMsState by rememberUpdatedState(currentPositionMs)
 
     val activeState = remember(stage) {
@@ -129,19 +137,10 @@ internal fun ModernSyncedLyricsList(
     val scrollActiveIndex = scrollActiveState?.value ?: activeIndex
 
     val isDraggedState = listState.interactionSource.collectIsDraggedAsState()
-    // [0] = a user drag or the fling it started is still moving the list.
-    // Plain array, read only from effects, so it never recomposes. The old
-    // code stamped the time only while composing at drag *start*: a drag
-    // longer than the grace period, or the fling after it, was yanked back
-    // to the sung line mid-motion by the next line change (scroll jitter).
-    val userScrollActive = remember { BooleanArray(1) }
-    LaunchedEffect(listState) {
-        snapshotFlow { isDraggedState.value to listState.isScrollInProgress }
-            .collect { (dragged, scrolling) ->
-                if (dragged) userScrollActive[0] = true
-                if (userScrollActive[0]) userScrolledTime = System.currentTimeMillis()
-                if (!dragged && !scrolling) userScrollActive[0] = false
-            }
+    val autoFollow = rememberLyricsAutoFollowHandle(listState, stage, isDraggedState)
+    val seek: (Long) -> Unit = { timeMs ->
+        autoFollow.onUserSeek()
+        onSeek(timeMs)
     }
     val isPlayingState by rememberUpdatedState(isPlaying)
 
@@ -172,34 +171,60 @@ internal fun ModernSyncedLyricsList(
         }
     }
 
-    LaunchedEffect(scrollActiveIndex, isPlaying) {
-        // Auto-follow yields to the user for a short grace period after a
-        // manual scroll; a paused player has no urgency, so the grace is
-        // longer and the line only takes the focus back once the user is
-        // clearly done browsing.
-        val resumeDelayMs = if (isPlaying) 600L else 5000L
-        val timeSinceUserScroll = System.currentTimeMillis() - userScrolledTime
-        if (!userScrollActive[0] && timeSinceUserScroll > resumeDelayMs && scrollActiveIndex in items.indices) {
-            runCatching {
-                val layoutInfo = listState.layoutInfo
-                val viewportHeight = layoutInfo.viewportSize.height
-                if (viewportHeight > 0) {
-                    val anchorFraction = themeSpec.scrollAnchorFraction ?: LYRIC_ANCHOR_FRACTION
-                    val targetY = (viewportHeight * anchorFraction).toInt()
-                    val targetItem = layoutInfo.visibleItemsInfo.find { it.index == scrollActiveIndex }
-                    if (targetItem != null) {
-                        val delta = targetItem.offset - targetY
-                        val duration = themeSpec.scrollDurationMs ?: lyricScrollDurationMs(delta.toFloat())
-                        val easing = themeSpec.scrollEasing
-                        if (easing != null) {
-                            listState.animateScrollBy(delta.toFloat(), duration, easing)
+    LaunchedEffect(autoFollow, listState, stage, themeSpec, isPlaying) {
+        suspend fun scrollToTarget(targetIndex: Int) {
+            if (targetIndex !in items.indices) return
+            try {
+                autoFollow.withProgrammaticScroll {
+                    val layoutInfo = listState.layoutInfo
+                    val viewportHeight = layoutInfo.viewportSize.height
+                    if (viewportHeight > 0) {
+                        val anchorFraction = themeSpec.scrollAnchorFraction ?: LYRIC_ANCHOR_FRACTION
+                        val targetY = (viewportHeight * anchorFraction).toInt()
+                        val targetItem = layoutInfo.visibleItemsInfo.find { it.index == targetIndex }
+                        if (targetItem != null) {
+                            val delta = targetItem.offset - targetY
+                            val duration = themeSpec.scrollDurationMs ?: lyricScrollDurationMs(delta.toFloat())
+                            val easing = themeSpec.scrollEasing
+                            if (easing != null) {
+                                listState.animateScrollBy(delta.toFloat(), duration, easing)
+                            } else {
+                                listState.animateScrollBy(delta.toFloat(), duration)
+                            }
                         } else {
-                            listState.animateScrollBy(delta.toFloat(), duration)
+                            listState.animateScrollToItem(index = targetIndex, scrollOffset = -targetY)
                         }
-                    } else {
-                        listState.animateScrollToItem(index = scrollActiveIndex, scrollOffset = -targetY)
                     }
                 }
+            } catch (_: CancellationException) {
+                currentCoroutineContext().ensureActive()
+            }
+        }
+
+        snapshotFlow {
+            Triple(
+                autoFollow.browsing || isDraggedState.value,
+                autoFollow.scrollEndedAtMs,
+                autoFollow.seekGeneration,
+            )
+        }.collectLatest { (browsingNow, scrollEndedAtMs, seekGen) ->
+            if (browsingNow || items.isEmpty()) return@collectLatest
+            val remaining = remainingBrowseGraceMs(
+                isPlaying = isPlaying,
+                scrollEndedAtMs = scrollEndedAtMs,
+                nowMs = android.os.SystemClock.uptimeMillis(),
+            )
+            if (remaining > 0L) delay(remaining)
+            if (autoFollow.browsing || isDraggedState.value || items.isEmpty()) return@collectLatest
+            if (listState.layoutInfo.viewportSize.height <= 0) {
+                snapshotFlow { listState.layoutInfo.viewportSize.height > 0 }.first { it }
+            }
+            val currentScrollIndex = { scrollActiveState?.value ?: activeState.value }
+            if (autoFollow.consumeRecoveryNeeded(scrollEndedAtMs, seekGen)) {
+                scrollToTarget(currentScrollIndex())
+            }
+            snapshotFlow { currentScrollIndex() }.collectLatest { targetIndex ->
+                scrollToTarget(targetIndex)
             }
         }
     }
@@ -249,7 +274,7 @@ internal fun ModernSyncedLyricsList(
                             isPlaying = isPlaying,
                             lyricsStyle = lyricsStyle,
                             themeSpec = themeSpec,
-                            onSeek = onSeek,
+                            onSeek = seek,
                             browsing = isDraggedState,
                         )
                     }
@@ -263,7 +288,7 @@ internal fun ModernSyncedLyricsList(
                     isPlaying = isPlaying,
                     lyricsStyle = lyricsStyle,
                     themeSpec = themeSpec,
-                    onSeek = onSeek,
+                    onSeek = seek,
                     browsing = isDraggedState,
                 )
                 is LyricLineGroup -> {
@@ -286,7 +311,7 @@ internal fun ModernSyncedLyricsList(
                         subLine = subLine,
                         subLineStyle = subLineStyle,
                         subReveal = subReveal,
-                        onSeek = onSeek,
+                        onSeek = seek,
                         onLongClick = onLongClickLine?.let { callback -> { callback(item.subLineIndex) } },
                         lyricsStyle = lyricsStyle,
                         themeSpec = themeSpec,

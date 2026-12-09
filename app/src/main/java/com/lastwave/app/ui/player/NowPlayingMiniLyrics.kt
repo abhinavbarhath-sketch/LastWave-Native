@@ -132,7 +132,7 @@ internal fun NowPlayingMiniLyrics(
         }
         val framePositionMs = remember(clock) { mutableLongStateOf(progressState.value.positionMs) }
         val offsetState by rememberUpdatedState(lyricsOffsetMs)
-        val clockActive = isPlaying && stage != null && rememberPlayerWindowActive()
+        val clockActive = isPlaying && stage != null && rememberIsForeground()
         val clockActiveState by rememberUpdatedState(clockActive)
         val speedState by rememberUpdatedState(playbackSpeed)
         val lifecycleOwner = LocalLifecycleOwner.current
