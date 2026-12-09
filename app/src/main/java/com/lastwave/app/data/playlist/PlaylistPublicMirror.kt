@@ -125,10 +125,10 @@ class PlaylistPublicMirror @Inject constructor(
                     json.decodeFromString<List<StoredTrack>>(current.tracksJson)
                 }.getOrDefault(emptyList())
                 val seen = currentTracks.mapTo(HashSet()) {
-                    "${it.name.trim().lowercase()}|${it.artist.trim().lowercase()}"
+                    "${it.name.orEmpty().trim().lowercase()}|${it.artist.orEmpty().trim().lowercase()}"
                 }
                 val extra = entry.tracks.filter {
-                    seen.add("${it.name.trim().lowercase()}|${it.artist.trim().lowercase()}")
+                    seen.add("${it.name.orEmpty().trim().lowercase()}|${it.artist.orEmpty().trim().lowercase()}")
                 }
                 if (extra.isNotEmpty()) {
                     merged += current.copy(tracksJson = json.encodeToString(currentTracks + extra))
