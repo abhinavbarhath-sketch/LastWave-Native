@@ -227,4 +227,43 @@ class AudioRestoreScanTest {
             audioFile.delete()
         }
     }
+
+    @Test
+    fun syncDownloadsFromStorageWithCount_importsDistinctSongsEndingInElevenLetterWord() = runBlocking {
+        every { context.checkPermission(Manifest.permission.READ_MEDIA_AUDIO, any(), any()) } returns PackageManager.PERMISSION_GRANTED
+        val musicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "LastWave").apply { mkdirs() }
+        val siaFile = File(musicDir, "Sia - Unstoppable.flac").apply { writeBytes(ByteArray(2048) { 0x11 }) }
+        val scoreFile = File(musicDir, "The Score - Unstoppable.flac").apply { writeBytes(ByteArray(2048) { 0x22 }) }
+        try {
+            val count = manager.syncDownloadsFromStorageWithCount()
+            assertThat(count).isEqualTo(2)
+            assertThat(stored.map { it.artist }).containsExactly("Sia", "The Score")
+        } finally {
+            siaFile.delete()
+            scoreFile.delete()
+        }
+    }
+
+    @Test
+    fun syncDownloadsFromStorageWithCount_promotesLosslessAndScansDownloadsFallback() = runBlocking {
+        every { context.checkPermission(Manifest.permission.READ_MEDIA_AUDIO, any(), any()) } returns PackageManager.PERMISSION_GRANTED
+        val dlMusicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "LastWave/Music").apply { mkdirs() }
+        val musicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "LastWave").apply { mkdirs() }
+        val legacyM4a = File(dlMusicDir, "Phoenix - Lisztomania.m4a").apply { writeBytes(ByteArray(2048) { 0x33 }) }
+        try {
+            assertThat(manager.syncDownloadsFromStorageWithCount()).isEqualTo(1)
+            assertThat(stored.single().isLossless).isFalse()
+
+            val upgradedFlac = File(musicDir, "Phoenix - Lisztomania.flac").apply { writeBytes(ByteArray(4096) { 0x44 }) }
+            try {
+                manager.syncDownloadsFromStorageWithCount()
+                assertThat(stored.single().isLossless).isTrue()
+                assertThat(stored.single().filePath).isEqualTo(upgradedFlac.absolutePath)
+            } finally {
+                upgradedFlac.delete()
+            }
+        } finally {
+            legacyM4a.delete()
+        }
+    }
 }

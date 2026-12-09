@@ -140,6 +140,9 @@ class DownloadsViewModel @Inject constructor(
     private val _syncEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val syncEvents: SharedFlow<Int> = _syncEvents.asSharedFlow()
 
+    private val _upgradeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val upgradeEvents: SharedFlow<Int> = _upgradeEvents.asSharedFlow()
+
     val downloadedTracks: StateFlow<List<DownloadedTrackEntity>> =
         downloadedTrackDao.getAll().withDownloadsFallback(emptyList()).stateIn(
             viewModelScope,
@@ -387,8 +390,33 @@ class DownloadsViewModel @Inject constructor(
         }
     }
 
+    val downloadQuality: StateFlow<Int> =
+        settingsPreferences.settings
+            .map { it.downloadQuality }
+            .withDownloadsFallback(com.lastwave.app.data.lossless.LosslessMusicApi.QUALITY_MAX_HI_RES)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                com.lastwave.app.data.lossless.LosslessMusicApi.QUALITY_MAX_HI_RES,
+            )
+
     init {
         syncStorageDownloads(notifyResult = false)
+        viewModelScope.launch {
+            downloadManager.upgradeConsentEvents.collect { (oldTrack, sender) ->
+                _deleteEvents.emit(DeleteEvent.NeedsConsent(oldTrack, sender))
+            }
+        }
+    }
+
+    fun upgradeTrack(track: DownloadedTrackEntity, targetQuality: Int?) {
+        downloadManager.upgradeTrack(track, targetQuality)
+    }
+
+    fun upgradeAllDownloads(targetQuality: Int, nonLosslessOnly: Boolean) {
+        val currentTracks = downloadedTracks.value
+        val count = downloadManager.upgradeDownloads(currentTracks, targetQuality, nonLosslessOnly)
+        _upgradeEvents.tryEmit(count)
     }
 
     fun refreshAudioPermission() {

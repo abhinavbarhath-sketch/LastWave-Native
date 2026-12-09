@@ -65,7 +65,12 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
     lateinit var trackDownloadManager: dagger.Lazy<com.lastwave.app.data.download.TrackDownloadManager>
 
     @Inject
+    lateinit var playlistRepository: dagger.Lazy<com.lastwave.app.data.playlist.PlaylistRepository>
+
+    @Inject
     lateinit var musicPlayer: dagger.Lazy<com.lastwave.app.playback.MusicPlayer>
+
+    private var lastForegroundSyncElapsedMs = 0L
 
     private var launchSplash by mutableStateOf<SplashScreenViewProvider?>(null)
     private val launchIcon by lazy { AppIconManager.currentIcon(this) }
@@ -260,6 +265,24 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
     override fun onResume() {
         super.onResume()
         requestHighestSupportedRefreshRate()
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (nowMs - lastForegroundSyncElapsedMs >= 15_000L) {
+            lastForegroundSyncElapsedMs = nowMs
+            lifecycleScope.launch(Dispatchers.IO) {
+                val manager = runCatching { trackDownloadManager.get() }.getOrNull() ?: return@launch
+                val treeUri = runCatching { settingsPreferences.settings.first().downloadTreeUri }.getOrDefault("")
+                val hasAudioPerm = checkSelfPermission(
+                    com.lastwave.app.data.download.TrackDownloadManager.getRequiredAudioPermission(),
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasAudioPerm ||
+                    com.lastwave.app.data.download.SafTreeFiles.hasPersistedAccess(this@MainShellActivity, treeUri)
+                ) {
+                    runCatching { manager.restoreDownloadsAfterReinstall() }
+                    runCatching { manager.syncDownloadsFromStorage() }
+                }
+                runCatching { playlistRepository.get().syncExternalPublicMirrorIfNewer() }
+            }
+        }
     }
 
     /**

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -215,6 +216,7 @@ internal fun DownloadedTrackCard(
     onAddToQueue: () -> Unit,
     onSelectArtist: () -> Unit,
     onSelectAlbum: () -> Unit,
+    onUpgradeQuality: () -> Unit = {},
     onDelete: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -427,6 +429,14 @@ internal fun DownloadedTrackCard(
                             },
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(com.lastwave.app.R.string.dl_upgrade_quality_single)) },
+                        leadingIcon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onUpgradeQuality()
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(com.lastwave.app.R.string.common_delete), color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },

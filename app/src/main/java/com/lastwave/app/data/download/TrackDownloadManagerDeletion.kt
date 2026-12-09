@@ -471,3 +471,23 @@ internal fun TrackDownloadManager.contentUriPresence(uri: Uri): Boolean? = try {
         null
     }
 
+internal suspend fun TrackDownloadManager.cleanupSupersededTrackAfterUpgrade(
+    oldTrack: DownloadedTrackEntity,
+    newTrack: DownloadedTrackEntity,
+) = withContext(Dispatchers.IO) {
+    val samePath = oldTrack.filePath.isNotBlank() && oldTrack.filePath == newTrack.filePath
+    val sameUri = !oldTrack.mediaStoreUri.isNullOrBlank() && oldTrack.mediaStoreUri == newTrack.mediaStoreUri
+    if (samePath || sameUri) return@withContext
+
+    forgetOfflineSidecar(oldTrack)
+    if (!oldTrack.lrcFilePath.isNullOrBlank() && oldTrack.lrcFilePath != newTrack.lrcFilePath) {
+        runCatching { deleteFileIfRecorded(oldTrack.lrcFilePath) }
+    }
+    if (deleteRecordedDownload(oldTrack)) return@withContext
+    // Old lower-quality file belongs to another install (e.g. unchanged LastWave):
+    // pass id = -1L so finishConsentedDelete removes only the old file, never the upgraded DB row.
+    consentDeleteRequest(oldTrack)?.let { sender ->
+        _upgradeConsentEvents.tryEmit(oldTrack.copy(id = -1L) to sender)
+    }
+}
+

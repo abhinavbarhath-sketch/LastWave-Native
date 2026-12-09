@@ -166,6 +166,81 @@ object SafTreeFiles {
         )
     }.getOrNull()
 
+    data class SafAudioEntry(
+        val uri: Uri,
+        val name: String,
+        val sizeBytes: Long,
+        val lastModifiedMs: Long,
+        val mimeType: String,
+        val relativeDirs: List<String>,
+    )
+
+    fun walkAudioFiles(
+        context: Context,
+        treeUri: Uri,
+        extensions: Set<String>,
+        minBytes: Long = 1024L,
+        maxDepth: Int = 6,
+    ): List<SafAudioEntry> {
+        if (!hasPersistedAccess(context, treeUri.toString())) return emptyList()
+        val resolver = context.contentResolver
+        val rootId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return emptyList()
+        val results = mutableListOf<SafAudioEntry>()
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+
+        fun visit(parentDocId: String, depth: Int, dirs: List<String>) {
+            if (depth > maxDepth) return
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            runCatching {
+                resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    if (idCol < 0 || nameCol < 0) return@use
+                    while (cursor.moveToNext()) {
+                        val docId = cursor.getString(idCol) ?: continue
+                        val name = cursor.getString(nameCol) ?: continue
+                        val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            visit(docId, depth + 1, dirs + name)
+                        } else {
+                            val lower = name.lowercase()
+                            val ext = lower.substringAfterLast('.', "")
+                            val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                            val mod = if (modCol >= 0) cursor.getLong(modCol) else 0L
+                            if (ext in extensions &&
+                                !lower.endsWith(".part") &&
+                                !lower.endsWith(".tmp") &&
+                                !lower.contains(".part.") &&
+                                (size == 0L || size >= minBytes)
+                            ) {
+                                results += SafAudioEntry(
+                                    uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId),
+                                    name = name,
+                                    sizeBytes = size,
+                                    lastModifiedMs = mod,
+                                    mimeType = mime,
+                                    relativeDirs = dirs,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        visit(rootId, 0, emptyList())
+        return results
+    }
+
     private fun documentDisplayName(context: Context, docUri: Uri): String? = runCatching {
         context.contentResolver.query(
             docUri,

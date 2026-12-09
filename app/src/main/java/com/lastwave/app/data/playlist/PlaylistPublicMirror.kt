@@ -105,6 +105,43 @@ class PlaylistPublicMirror @Inject constructor(
         null
     }
 
+    suspend fun mergeExternalMirrorIfNewer(): Result<Int> = mutex.withLock {
+        val readResult = fileExportHelper.readExternalPublicPlaylistMirror()
+        val content = readResult.getOrNull() ?: return@withLock Result.success(0)
+        val mirror = decode(content) ?: return@withLock Result.success(0)
+        if (mirror.updatedAtMillis <= fileExportHelper.lastExternalMirrorMergedAt()) {
+            return@withLock Result.success(0)
+        }
+        val existing = dao.getAll()
+        val byId = existing.associateBy { it.id }
+        val byTitle = existing.associateBy { it.title.trim().lowercase() }
+        val merged = mutableListOf<SavedPlaylistEntity>()
+        for (entry in mirror.playlists) {
+            val current = byId[entry.id] ?: byTitle[entry.title.trim().lowercase()]
+            if (current == null) {
+                merged += entry.toEntity()
+            } else {
+                val currentTracks = runCatching {
+                    json.decodeFromString<List<StoredTrack>>(current.tracksJson)
+                }.getOrDefault(emptyList())
+                val seen = currentTracks.mapTo(HashSet()) {
+                    "${it.name.trim().lowercase()}|${it.artist.trim().lowercase()}"
+                }
+                val extra = entry.tracks.filter {
+                    seen.add("${it.name.trim().lowercase()}|${it.artist.trim().lowercase()}")
+                }
+                if (extra.isNotEmpty()) {
+                    merged += current.copy(tracksJson = json.encodeToString(currentTracks + extra))
+                }
+            }
+        }
+        if (merged.isNotEmpty()) {
+            dao.upsertAll(merged)
+        }
+        fileExportHelper.markExternalMirrorMergedAt(mirror.updatedAtMillis)
+        Result.success(merged.size)
+    }
+
     /** User-initiated only (Export backup): also copies the library to Download/LastWave. */
     suspend fun exportToDownloads(): Result<Unit> = mutex.withLock {
         writeLocked(dao.getAll(), toDownloads = true)

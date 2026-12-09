@@ -251,6 +251,8 @@ jobs:
           grep -q "getForegroundService" app/src/main/java/com/lastwave/app/playback/MusicPlaybackServiceNotification.kt
           grep -q "rememberLyricsAutoFollowHandle" app/src/main/java/com/lastwave/app/ui/player/ModernLyricsRows.kt
           grep -q "rememberLyricsAutoFollowHandle" app/src/main/java/com/lastwave/app/ui/player/oldlyrics/OldLyricsRows.kt
+          grep -q "upgradeTrack" app/src/main/java/com/lastwave/app/data/download/TrackDownloadManager.kt
+          grep -q "syncExternalPublicMirrorIfNewer" app/src/main/java/com/lastwave/app/data/playlist/PlaylistRepository.kt
 
           run_test_suite() {
             if ! ./gradlew :app:testDebugUnitTest "$@" \
@@ -270,7 +272,8 @@ jobs:
             --tests 'com.lastwave.app.playback.SystemMediaControlsTest' \
             --tests 'com.lastwave.app.data.playlist.NetherFlowPlaylistExporterTest' \
             --tests 'com.lastwave.app.data.update.AppUpdateManagerTest' \
-            --tests 'com.lastwave.app.data.download.AudioRestoreScanTest'
+            --tests 'com.lastwave.app.data.download.AudioRestoreScanTest' \
+            --tests 'com.lastwave.app.data.download.DownloadQualityUpgradeTest'
 
           run_test_suite \
             --tests 'com.lastwave.app.ui.playlist.PlaylistMoveTracksTest' \

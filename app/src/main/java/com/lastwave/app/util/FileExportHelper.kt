@@ -50,6 +50,7 @@ class FileExportHelper @Inject constructor(
         private const val MIRROR_PREFS = "playlist_file_mirror"
         private const val PRIVATE_MIRROR_DIR = "playlist-mirror"
         private const val MIRROR_URI_KEY = "persisted_uri"
+        private const val MIRROR_EXTERNAL_MERGED_KEY = "last_external_merged_at"
     }
 
     private fun documentsDir(): File {
@@ -451,6 +452,31 @@ class FileExportHelper @Inject constructor(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) readMirrorViaMediaStore(PLAYLIST_RECOVERY_FILENAME)
             else readMirrorViaLegacyFile(PLAYLIST_RECOVERY_FILENAME)
         }
+    }
+
+    /** Reads ONLY an external public mirror written in shared storage (e.g. by
+     *  another LastWave install or user export), skipping private app cache. */
+    suspend fun readExternalPublicPlaylistMirror(): Result<String?> = withContext(Dispatchers.IO) {
+        persistedPlaylistMirrorUri()?.let { uri ->
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let { return@withContext Result.success(it) }
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) readMirrorViaMediaStore(PLAYLIST_MIRROR_FILENAME)
+            else readMirrorViaLegacyFile(PLAYLIST_MIRROR_FILENAME)
+        }
+    }
+
+    fun lastExternalMirrorMergedAt(): Long =
+        context.getSharedPreferences(MIRROR_PREFS, Context.MODE_PRIVATE)
+            .getLong(MIRROR_EXTERNAL_MERGED_KEY, 0L)
+
+    fun markExternalMirrorMergedAt(timestampMs: Long) {
+        context.getSharedPreferences(MIRROR_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(MIRROR_EXTERNAL_MERGED_KEY, timestampMs)
+            .apply()
     }
 
     /** Reconnects a mirror selected via ACTION_OPEN_DOCUMENT so subsequent

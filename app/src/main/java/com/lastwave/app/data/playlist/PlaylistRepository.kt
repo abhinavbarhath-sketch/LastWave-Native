@@ -614,6 +614,13 @@ class PlaylistRepository @Inject constructor(
         return publicMirror.importAndMerge(content).onSuccess { _changes.tryEmit(Unit) }
     }
 
+    suspend fun syncExternalPublicMirrorIfNewer(): Int {
+        awaitStartupSync()
+        return publicMirror.mergeExternalMirrorIfNewer().getOrDefault(0).also { count ->
+            if (count > 0) _changes.tryEmit(Unit)
+        }
+    }
+
     suspend fun titles(): List<String> = getAll().map { it.title }
 
     /** Order-preserving signature of a Discover feed's visible tracks — port

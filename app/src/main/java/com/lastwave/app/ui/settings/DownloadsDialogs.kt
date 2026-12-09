@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -83,6 +84,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -103,7 +105,9 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lastwave.app.data.download.DownloadProgress
+import com.lastwave.app.data.download.selectUpgradeCandidates
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
+import com.lastwave.app.data.lossless.LosslessMusicApi
 import com.lastwave.app.ui.common.ArtworkImage
 import com.lastwave.app.ui.common.ExpressiveHeader
 import com.lastwave.app.ui.common.ExpressiveModalSheet
@@ -313,6 +317,105 @@ internal fun FolderOrganizationDialog(
                     .height(48.dp),
             ) {
                 Text(stringResource(com.lastwave.app.R.string.common_done), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun UpgradeQualityDialog(
+    tracks: List<DownloadedTrackEntity>,
+    singleTrack: DownloadedTrackEntity? = null,
+    defaultQuality: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (targetQuality: Int, nonLosslessOnly: Boolean) -> Unit,
+) {
+    val initialQuality = if (defaultQuality in listOf(
+            LosslessMusicApi.QUALITY_DOLBY_ATMOS,
+            LosslessMusicApi.QUALITY_MAX_HI_RES,
+            LosslessMusicApi.QUALITY_HI_RES_96,
+            LosslessMusicApi.QUALITY_CD_LOSSLESS,
+            LosslessMusicApi.QUALITY_MP3_320,
+        )
+    ) {
+        defaultQuality
+    } else {
+        LosslessMusicApi.QUALITY_MAX_HI_RES
+    }
+    var selectedQuality by remember { mutableIntStateOf(initialQuality) }
+    var nonLosslessOnly by remember { mutableStateOf(true) }
+    val tiers = listOf(
+        LosslessMusicApi.QUALITY_MAX_HI_RES to ("Hi-Res (24-bit / 192 kHz)" to "Highest lossless master quality"),
+        LosslessMusicApi.QUALITY_HI_RES_96 to ("Hi-Res (24-bit / 96 kHz)" to "24-bit studio quality FLAC"),
+        LosslessMusicApi.QUALITY_CD_LOSSLESS to ("CD Lossless (16-bit / 44.1 kHz)" to "Standard bit-perfect FLAC"),
+        LosslessMusicApi.QUALITY_MP3_320 to ("320 kbps High" to "Compact high-bitrate audio"),
+        LosslessMusicApi.QUALITY_DOLBY_ATMOS to ("Dolby Atmos" to "Spatial mix when available"),
+    )
+    val eligibleCount = remember(tracks, singleTrack, selectedQuality, nonLosslessOnly) {
+        if (singleTrack != null) 1 else selectUpgradeCandidates(tracks, selectedQuality, nonLosslessOnly).size
+    }
+    val sheetTitle = if (singleTrack != null) {
+        stringResource(com.lastwave.app.R.string.dl_upgrade_quality_track_title, singleTrack.title)
+    } else {
+        stringResource(com.lastwave.app.R.string.dl_upgrade_quality_title)
+    }
+    val sheetSubtitle = singleTrack?.let {
+        stringResource(com.lastwave.app.R.string.dl_upgrade_quality_sub, it.formatBadge)
+    }
+
+    ExpressiveModalSheet(
+        title = sheetTitle,
+        subtitle = sheetSubtitle,
+        icon = Icons.Rounded.HighQuality,
+        onDismiss = onDismiss,
+        scrollable = true,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            ExpressiveSegmentedGroup {
+                tiers.forEachIndexed { index, (qualityId, labels) ->
+                    ExpressiveSegmentedOptionRow(
+                        selected = selectedQuality == qualityId,
+                        position = groupPositionFor(index, tiers.size),
+                        title = labels.first,
+                        subtitle = labels.second,
+                        icon = Icons.Rounded.HighQuality,
+                        onClick = { selectedQuality = qualityId },
+                    )
+                }
+            }
+
+            if (singleTrack == null) {
+                ExpressiveSegmentedGroup {
+                    ExpressiveSegmentedOptionRow(
+                        selected = false,
+                        position = GroupPosition.SINGLE,
+                        title = stringResource(com.lastwave.app.R.string.dl_upgrade_non_lossless_only),
+                        subtitle = stringResource(com.lastwave.app.R.string.dl_upgrade_non_lossless_only_sub, eligibleCount),
+                        showSelectionIndicator = false,
+                        trailingContent = {
+                            Switch(checked = nonLosslessOnly, onCheckedChange = null)
+                        },
+                        onClick = { nonLosslessOnly = !nonLosslessOnly },
+                    )
+                }
+            }
+
+            Button(
+                onClick = { onConfirm(selectedQuality, nonLosslessOnly) },
+                enabled = eligibleCount > 0,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text(
+                    if (singleTrack != null) {
+                        stringResource(com.lastwave.app.R.string.dl_upgrade_quality_single)
+                    } else {
+                        "${stringResource(com.lastwave.app.R.string.dl_upgrade_quality_single)} ($eligibleCount)"
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }

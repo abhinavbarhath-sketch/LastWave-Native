@@ -136,6 +136,7 @@ internal fun DownloadedSongsList(
     onPlayAll: (Boolean) -> Unit,
     onSelectArtist: (String) -> Unit,
     onSelectAlbum: (String, String) -> Unit,
+    onUpgradeTrack: (DownloadedTrackEntity) -> Unit = {},
     onDeleteTrack: (DownloadedTrackEntity) -> Unit,
     onCancelDownload: (String) -> Unit,
     onOpenFileManager: () -> Unit,
@@ -245,6 +246,7 @@ internal fun DownloadedSongsList(
                         onAddToQueue = { onAddToQueue(track) },
                         onSelectArtist = { onSelectArtist(track.artist) },
                         onSelectAlbum = { if (track.album.isNotBlank()) onSelectAlbum(track.album, track.artist) },
+                        onUpgradeQuality = { onUpgradeTrack(track) },
                         onDelete = {
                             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             onDeleteTrack(track)
@@ -599,6 +601,7 @@ internal fun ArtistDetailView(
     onPlayAll: (Boolean) -> Unit,
     onSelectArtist: (String) -> Unit = {},
     onSelectAlbum: (String) -> Unit,
+    onUpgradeTrack: (DownloadedTrackEntity) -> Unit = {},
     onDeleteTrack: (DownloadedTrackEntity) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -782,6 +785,7 @@ internal fun ArtistDetailView(
                 onAddToQueue = { onAddToQueue(track) },
                 onSelectArtist = { onSelectArtist(track.artist) },
                 onSelectAlbum = { if (track.album.isNotBlank()) onSelectAlbum(track.album) },
+                onUpgradeQuality = { onUpgradeTrack(track) },
                 onDelete = {
                     haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                     onDeleteTrack(track)
@@ -803,6 +807,7 @@ internal fun AlbumDetailView(
     onPlayAll: (Boolean) -> Unit,
     onSelectArtist: (String) -> Unit,
     onSelectAlbum: (String, String) -> Unit = { _, _ -> },
+    onUpgradeTrack: (DownloadedTrackEntity) -> Unit = {},
     onDeleteTrack: (DownloadedTrackEntity) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -938,6 +943,7 @@ internal fun AlbumDetailView(
                 onAddToQueue = { onAddToQueue(track) },
                 onSelectArtist = { onSelectArtist(track.artist) },
                 onSelectAlbum = { if (track.album.isNotBlank()) onSelectAlbum(track.album, track.artist) },
+                onUpgradeQuality = { onUpgradeTrack(track) },
                 onDelete = {
                     haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                     onDeleteTrack(track)

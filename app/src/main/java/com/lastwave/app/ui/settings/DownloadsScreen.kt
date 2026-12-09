@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -162,6 +163,7 @@ fun DownloadsScreen(
     val primaryArtistOnly by viewModel.primaryArtistOnly.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
+    val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
     val activeDownloads = activeDownloadsMap.values.filter { !it.isFinished && it.error == null }
 
     val haptic = LocalHapticFeedback.current
@@ -184,6 +186,8 @@ fun DownloadsScreen(
     var showClearAllConfirm by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var trackToDelete by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var trackToUpgrade by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var showBulkUpgradeDialog by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
     var showOrganizationDialog by remember { mutableStateOf(false) }
@@ -214,6 +218,16 @@ fun DownloadsScreen(
                 context.getString(R.string.dl_sync_imported, importedCount)
             } else {
                 context.getString(R.string.dl_sync_up_to_date)
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.upgradeEvents.collect { queuedCount ->
+            val msg = if (queuedCount > 0) {
+                context.getString(R.string.dl_upgrade_queued, queuedCount)
+            } else {
+                context.getString(R.string.dl_upgrade_none_eligible)
             }
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
         }
@@ -493,6 +507,14 @@ fun DownloadsScreen(
                             )
                             if (tracks.isNotEmpty()) {
                                 DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.dl_upgrade_quality)) },
+                                    leadingIcon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        showBulkUpgradeDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text(stringResource(R.string.dl_clear_history_only)) },
                                     leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
                                     onClick = {
@@ -655,6 +677,7 @@ fun DownloadsScreen(
                                     onPlayAll = { shuffled -> viewModel.playTracks(filteredTracks, startShuffled = shuffled) },
                                     onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                                     onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
+                                    onUpgradeTrack = { trackToUpgrade = it },
                                     onDeleteTrack = { trackToDelete = it },
                                     onCancelDownload = { viewModel.cancelDownload(it) },
                                     onOpenFileManager = { viewModel.openInFileManager() },
@@ -744,6 +767,7 @@ fun DownloadsScreen(
                         onPlayAll = { shuffled -> viewModel.playTracks(artistTracks, startShuffled = shuffled) },
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb -> navigateTo(DownloadSubView.AlbumDetail(alb, currentSubView.artistName)) },
+                        onUpgradeTrack = { trackToUpgrade = it },
                         onDeleteTrack = { trackToDelete = it },
                     )
                 }
@@ -775,6 +799,7 @@ fun DownloadsScreen(
                         onPlayAll = { shuffled -> viewModel.playTracks(albumTracks, startShuffled = shuffled) },
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
+                        onUpgradeTrack = { trackToUpgrade = it },
                         onDeleteTrack = { trackToDelete = it },
                     )
                 }
@@ -907,6 +932,37 @@ fun DownloadsScreen(
             onStructureChange = { viewModel.setDownloadStructure(it) },
             onUseAlbumArtistChange = { viewModel.setUseAlbumArtistForFolders(it) },
             onPrimaryOnlyChange = { viewModel.setPrimaryArtistOnly(it) },
+        )
+    }
+
+    trackToUpgrade?.let { track ->
+        UpgradeQualityDialog(
+            tracks = tracks,
+            singleTrack = track,
+            defaultQuality = downloadQuality,
+            onDismiss = { trackToUpgrade = null },
+            onConfirm = { targetQuality, _ ->
+                viewModel.upgradeTrack(track, targetQuality)
+                trackToUpgrade = null
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.dl_upgrade_queued, 1),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
+        )
+    }
+
+    if (showBulkUpgradeDialog) {
+        UpgradeQualityDialog(
+            tracks = tracks,
+            singleTrack = null,
+            defaultQuality = downloadQuality,
+            onDismiss = { showBulkUpgradeDialog = false },
+            onConfirm = { targetQuality, nonLosslessOnly ->
+                viewModel.upgradeAllDownloads(targetQuality, nonLosslessOnly)
+                showBulkUpgradeDialog = false
+            },
         )
     }
 }

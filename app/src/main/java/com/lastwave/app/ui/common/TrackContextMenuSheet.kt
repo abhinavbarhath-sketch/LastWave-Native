@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Person
@@ -243,6 +244,28 @@ class DownloadMenuViewModel @Inject constructor(
         )
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
+
+    fun upgrade(
+        title: String,
+        artist: String,
+        album: String? = null,
+        artworkUrl: String? = null,
+        videoId: String? = null,
+        durationMs: Long? = null,
+        qualityOverride: Int,
+    ) {
+        downloadManager.downloadTrack(
+            title = title,
+            artist = artist,
+            album = album,
+            artworkUrl = artworkUrl,
+            videoId = videoId,
+            durationMs = durationMs,
+            qualityOverride = qualityOverride,
+            forceUpgrade = true,
+        )
+        routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
+    }
 }
 
 /** Short label for the configured download tier — must stay in sync with the
@@ -318,6 +341,57 @@ private fun DownloadMenuAction(
                     onClick = {
                         qualityMenuExpanded = false
                         onDownload(quality)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadedUpgradeMenuAction(
+    position: GroupPosition? = null,
+    enabled: Boolean,
+    onUpgrade: (Int) -> Unit,
+) {
+    var qualityMenuExpanded by remember { mutableStateOf(false) }
+    val upgradeOptions = listOf(
+        28 to stringResource(R.string.menu_quality_atmos),
+        27 to "${stringResource(R.string.menu_quality_hires)} (24/192)",
+        7 to "${stringResource(R.string.menu_quality_hires)} (24/96)",
+        6 to stringResource(R.string.menu_quality_cd),
+        5 to stringResource(R.string.menu_quality_standard),
+    )
+    Box {
+        if (position != null) {
+            ClassicMenuActionRow(
+                Icons.Rounded.HighQuality,
+                stringResource(R.string.menu_downloaded_upgrade),
+                position = position,
+                enabled = enabled,
+            ) {
+                qualityMenuExpanded = true
+            }
+        } else {
+            MenuActionRow(
+                Icons.Rounded.CheckCircle,
+                stringResource(R.string.menu_downloaded),
+                supportingText = stringResource(R.string.dl_upgrade_quality_single),
+                enabled = enabled,
+            ) {
+                qualityMenuExpanded = true
+            }
+        }
+        DropdownMenu(
+            expanded = qualityMenuExpanded,
+            onDismissRequest = { qualityMenuExpanded = false },
+        ) {
+            upgradeOptions.forEach { (quality, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        qualityMenuExpanded = false
+                        onUpgrade(quality)
                     },
                 )
             }
@@ -906,12 +980,13 @@ private fun ColumnScope.RedesignedTrackMenuContent(
                     if (!isLocalFile) {
                         add {
                             when {
-                                isDownloaded -> MenuActionRow(
-                                    Icons.Rounded.CheckCircle, stringResource(R.string.menu_downloaded),
-                                    enabled = !dismissing,
-                                ) {
-                                    android.widget.Toast.makeText(context, context.getString(R.string.menu_already_downloaded),
-                                        android.widget.Toast.LENGTH_SHORT).show()
+                                isDownloaded -> DownloadedUpgradeMenuAction(enabled = !dismissing) { quality ->
+                                    downloadViewModel.upgrade(
+                                        title = t.name, artist = t.artist, album = playable.album,
+                                        artworkUrl = playable.artworkUrl, videoId = playable.videoId,
+                                        durationMs = playable.durationMs,
+                                        qualityOverride = quality,
+                                    )
                                     dismissMenu()
                                 }
                                 isDownloading -> MenuActionRow(
@@ -1165,12 +1240,16 @@ private fun ColumnScope.ClassicTrackMenuContent(
                 if (!isLocalFile) add { pos ->
                     when {
                         isDownloaded -> {
-                            ClassicMenuActionRow(Icons.Rounded.CheckCircle, stringResource(R.string.menu_downloaded), position = pos, enabled = !dismissing) {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    context.getString(R.string.menu_already_downloaded),
-                                    android.widget.Toast.LENGTH_SHORT,
-                                ).show()
+                            DownloadedUpgradeMenuAction(position = pos, enabled = !dismissing) { quality ->
+                                downloadViewModel.upgrade(
+                                    title = t.name,
+                                    artist = t.artist,
+                                    album = playable.album,
+                                    artworkUrl = playable.artworkUrl,
+                                    videoId = playable.videoId,
+                                    durationMs = playable.durationMs,
+                                    qualityOverride = quality,
+                                )
                                 dismissMenu()
                             }
                         }

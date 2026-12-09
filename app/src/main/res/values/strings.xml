@@ -409,6 +409,15 @@
     <string name="dl_sync_up_to_date">Downloads are up to date</string>
     <string name="dl_audio_permission_banner">Allow audio access to share downloaded tracks from LastWave in Music/%1$s.</string>
     <string name="dl_grant_access">Grant</string>
+    <string name="dl_upgrade_quality">Upgrade quality…</string>
+    <string name="dl_upgrade_quality_single">Upgrade quality</string>
+    <string name="dl_upgrade_quality_title">Upgrade Audio Quality</string>
+    <string name="dl_upgrade_quality_track_title">Upgrade \"%1$s\"</string>
+    <string name="dl_upgrade_quality_sub">Current quality: %1$s</string>
+    <string name="dl_upgrade_non_lossless_only">Only upgrade non-lossless songs</string>
+    <string name="dl_upgrade_non_lossless_only_sub">%1$d song(s) will be queued</string>
+    <string name="dl_upgrade_queued">Queued %1$d song(s) for quality upgrade</string>
+    <string name="dl_upgrade_none_eligible">All downloaded songs already meet or exceed that quality</string>
     <string name="dl_menu_structured">%1$s • Music/%2$s</string>
     <string name="dl_struct_flat_title">Download folder only</string>
     <string name="dl_struct_flat_short">Flat</string>
@@ -730,6 +739,7 @@
     <string name="menu_go_artist">Go to Artist (%1$s)</string>
     <string name="menu_go_album">Go to Album (%1$s)</string>
     <string name="menu_downloaded">Downloaded</string>
+    <string name="menu_downloaded_upgrade">Downloaded • Upgrade quality</string>
     <string name="menu_downloading">Downloading…</string>
     <string name="menu_already_downloaded">Track is already downloaded</string>
     <string name="menu_download_progress">Download is in progress</string>

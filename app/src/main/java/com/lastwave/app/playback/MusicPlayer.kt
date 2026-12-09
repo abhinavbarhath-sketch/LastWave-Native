@@ -6640,12 +6640,22 @@ class MusicPlayer @Inject constructor(
 
         val cleanTitle = cleanTrackTitle(title)
         val cleanArtist = cleanTrackArtist(artist)
+        val miscDownloadSnapshot = runCatching { settingsPreferences.settings.first() }.getOrNull()
         val downloadFolder = runCatching {
-            com.lastwave.app.data.local.sanitizeDownloadFolderName(settingsPreferences.settings.first().downloadFolder)
+            com.lastwave.app.data.local.sanitizeDownloadFolderName(
+                miscDownloadSnapshot?.downloadFolder ?: com.lastwave.app.data.local.DEFAULT_DOWNLOAD_FOLDER,
+            )
         }.getOrDefault(com.lastwave.app.data.local.DEFAULT_DOWNLOAD_FOLDER)
-        val downloadDirs = listOf(downloadFolder, com.lastwave.app.data.local.DEFAULT_DOWNLOAD_FOLDER)
-            .distinct()
-            .map { File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), it) }
+        val folderNames = listOf(downloadFolder, com.lastwave.app.data.local.DEFAULT_DOWNLOAD_FOLDER).distinct()
+        val downloadsPublicRoot = runCatching {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        }.getOrNull()
+        val downloadDirs = (
+            folderNames.map { File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), it) } +
+                listOfNotNull(downloadsPublicRoot).flatMap { dlRoot ->
+                    folderNames.map { File(dlRoot, "$it/Music") }
+                }
+            ).distinctBy { it.absolutePath }
         val appMusicDir = appContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
 
         // 2. Query Room database with multiple fallbacks
@@ -6659,15 +6669,12 @@ class MusicPlayer @Inject constructor(
                     ?: dao.findByTitleAndArtist(title, artist)
                     ?: (if (cleanKey != key) dao.findByTrackKey(cleanKey) else null)
                     ?: (if (cleanTitle != title || cleanArtist != artist) dao.findByTitleAndArtist(cleanTitle, cleanArtist) else null)
-                    ?: (if (!deepScan) null else dao.getAllList().firstOrNull { entity ->
-                        val eTitle = entity.title.trim()
-                        val eArtist = entity.artist.trim()
-                        eTitle.equals(title, ignoreCase = true) && eArtist.equals(artist, ignoreCase = true) ||
-                            cleanTrackTitle(eTitle).equals(cleanTitle, ignoreCase = true) &&
-                            (cleanTrackArtist(eArtist).equals(cleanArtist, ignoreCase = true) ||
-                             eArtist.contains(cleanArtist, ignoreCase = true) ||
-                             cleanArtist.contains(eArtist, ignoreCase = true))
-                    })
+                    ?: (if (!deepScan) null else com.lastwave.app.data.download.findMatchingDownloadedTrack(
+                        entities = dao.getAllList(),
+                        title = title,
+                        artist = artist,
+                        videoId = track.videoId,
+                    ))
             }.getOrNull()
         }
 
@@ -6718,8 +6725,9 @@ class MusicPlayer @Inject constructor(
         // files was blocking playback even when the YouTube URL was cached.
         if (!deepScan) return null
 
-        // 4. Fallback: Search physical download directories (Music/<folder> + legacy Music/LastWave)
-        val candidateExtensions = listOf("flac", "m4a", "mp3", "opus", "ogg", "webm", "wav")
+        // 4. Fallback: Search physical download directories (Music/<folder> + legacy Music/LastWave
+        //    + Downloads/<folder>/Music) and persisted custom SAF tree.
+        val candidateExtensions = listOf("flac", "m4a", "mp3", "opus", "ogg", "webm", "wav", "aac")
         val candidateBases = listOf(
             "$artist - $title",
             "$cleanArtist - $cleanTitle",
@@ -6729,20 +6737,86 @@ class MusicPlayer @Inject constructor(
         ).map { sanitizeFilename(it) }.distinct()
 
         val searchDirs = (downloadDirs.filter { it.exists() } + listOfNotNull(appMusicDir?.takeIf { it.exists() })).distinctBy { it.absolutePath }
-        // Index each dir once (organized subfolders can hold many files).
+        val indexedFiles = mutableListOf<File>()
         val indexedByName = mutableMapOf<String, File>()
         val scanContext = currentCoroutineContext()
         for (dir in searchDirs) {
             dir.walkTopDown().maxDepth(6).forEach { f ->
                 scanContext.ensureActive()
-                if (f.isFile && f.length() > 0) indexedByName.getOrPut(f.name) { f }
+                if (f.isFile && f.length() >= com.lastwave.app.data.download.TrackDownloadManager.MIN_VALID_AUDIO_BYTES) {
+                    indexedFiles.add(f)
+                    indexedByName.getOrPut(f.name) { f }
+                }
             }
         }
-        for (base in candidateBases) {
-            for (ext in candidateExtensions) {
-                val candidateFile = indexedByName["$base.$ext"] ?: continue
+        val normTitle = com.lastwave.app.data.download.normalizeTrackMatchText(cleanTitle)
+        val normArtists = com.lastwave.app.data.download.primaryArtistCandidates(artist)
+        val targetVideoId = track.videoId?.trim()?.takeIf { it.length == 11 }
+        val matchedFile: File? = candidateBases.firstNotNullOfOrNull { base ->
+            candidateExtensions.firstNotNullOfOrNull { ext -> indexedByName["$base.$ext"] }
+        } ?: indexedFiles.firstOrNull { f ->
+            val ext = f.extension.lowercase()
+            if (ext !in candidateExtensions) return@firstOrNull false
+            val fileId = com.lastwave.app.data.download.TrackDownloadManager.extractSongId(f.nameWithoutExtension)
+            if (targetVideoId != null && fileId == targetVideoId) return@firstOrNull true
+            val (parsedArtist, parsedTitle) = com.lastwave.app.data.download.TrackDownloadManager.parseArtistAndTitleFromFilename(f.nameWithoutExtension, fileId)
+            com.lastwave.app.data.download.normalizeTrackMatchText(parsedTitle) == normTitle &&
+                (parsedArtist == "Unknown Artist" || com.lastwave.app.data.download.primaryArtistCandidates(parsedArtist).any { ea ->
+                    normArtists.any { ta -> ea == ta || ea.contains(ta) || ta.contains(ea) }
+                })
+        }
+
+        if (matchedFile != null) {
+            val ext = matchedFile.extension.lowercase()
+            val resolved = checkAndBuildLocalStream(
+                targetUrl = matchedFile.absolutePath,
+                displayTitle = title,
+                displayArtist = artist,
+                knownDurationMs = track.durationMs ?: findKnownDuration(track),
+            )
+            if (resolved != null) {
+                runCatching {
+                    dao?.insert(
+                        DownloadedTrackEntity(
+                            trackKey = "${cleanArtist.lowercase()}_${cleanTitle.lowercase()}",
+                            title = title,
+                            artist = artist,
+                            album = track.album.orEmpty(),
+                            artworkUrl = track.artworkUrl,
+                            filePath = matchedFile.absolutePath,
+                            fileSizeBytes = matchedFile.length(),
+                            formatBadge = ext.uppercase(),
+                            isLossless = ext.equals("flac", ignoreCase = true) || ext.equals("wav", ignoreCase = true),
+                            downloadedAtMillis = matchedFile.lastModified(),
+                        )
+                    )
+                }
+                return resolved
+            }
+        }
+
+        val safTreeUri = com.lastwave.app.data.download.SafTreeFiles.parseTreeUri(miscDownloadSnapshot?.downloadTreeUri)
+        if (safTreeUri != null && com.lastwave.app.data.download.SafTreeFiles.hasPersistedAccess(appContext, safTreeUri.toString())) {
+            val safEntry = com.lastwave.app.data.download.SafTreeFiles.walkAudioFiles(
+                context = appContext,
+                treeUri = safTreeUri,
+                extensions = candidateExtensions.toSet(),
+                minBytes = com.lastwave.app.data.download.TrackDownloadManager.MIN_VALID_AUDIO_BYTES,
+            ).firstOrNull { entry ->
+                val baseName = entry.name.substringBeforeLast('.')
+                val fileId = com.lastwave.app.data.download.TrackDownloadManager.extractSongId(baseName)
+                if (targetVideoId != null && fileId == targetVideoId) return@firstOrNull true
+                val (parsedArtist, parsedTitle) = com.lastwave.app.data.download.TrackDownloadManager.parseArtistAndTitleFromFilename(baseName, fileId)
+                com.lastwave.app.data.download.normalizeTrackMatchText(parsedTitle) == normTitle &&
+                    (parsedArtist == "Unknown Artist" || com.lastwave.app.data.download.primaryArtistCandidates(parsedArtist).any { ea ->
+                        normArtists.any { ta -> ea == ta || ea.contains(ta) || ta.contains(ea) }
+                    })
+            }
+            if (safEntry != null) {
+                val ext = safEntry.name.substringAfterLast('.', "").lowercase()
+                val uriStr = safEntry.uri.toString()
                 val resolved = checkAndBuildLocalStream(
-                    targetUrl = candidateFile.absolutePath,
+                    targetUrl = uriStr,
                     displayTitle = title,
                     displayArtist = artist,
                     knownDurationMs = track.durationMs ?: findKnownDuration(track),
@@ -6756,11 +6830,12 @@ class MusicPlayer @Inject constructor(
                                 artist = artist,
                                 album = track.album.orEmpty(),
                                 artworkUrl = track.artworkUrl,
-                                filePath = candidateFile.absolutePath,
-                                fileSizeBytes = candidateFile.length(),
+                                filePath = uriStr,
+                                mediaStoreUri = uriStr,
+                                fileSizeBytes = safEntry.sizeBytes,
                                 formatBadge = ext.uppercase(),
-                                isLossless = ext.equals("flac", ignoreCase = true),
-                                downloadedAtMillis = candidateFile.lastModified(),
+                                isLossless = ext.equals("flac", ignoreCase = true) || ext.equals("wav", ignoreCase = true),
+                                downloadedAtMillis = safEntry.lastModifiedMs.takeIf { it > 0 } ?: System.currentTimeMillis(),
                             )
                         )
                     }
