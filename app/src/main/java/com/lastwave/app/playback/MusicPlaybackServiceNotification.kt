@@ -555,12 +555,15 @@ internal fun MusicPlaybackService.scaledBitmap(source: Bitmap?, maxEdge: Int): B
         )
     }
 
-internal fun MusicPlaybackService.serviceAction(action: String, requestCode: Int): PendingIntent = PendingIntent.getService(
-        this,
-        requestCode,
-        Intent(this, MusicPlaybackService::class.java).setAction(action),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
+internal fun MusicPlaybackService.serviceAction(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, MusicPlaybackService::class.java).setAction(action)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, requestCode, intent, flags)
+        } else {
+            PendingIntent.getService(this, requestCode, intent, flags)
+        }
+    }
 
 internal fun MusicPlaybackService.createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

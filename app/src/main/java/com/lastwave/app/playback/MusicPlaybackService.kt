@@ -99,6 +99,8 @@ internal const val LEGACY_CHANNEL_ID = "lastwave_playback_v2"
 internal const val LEGACY_CHANNEL_ID_V1 = "lastwave_playback"
 internal const val NOTIFICATION_ID = 4102
 internal const val ACTION_PREVIOUS = "com.lastwave.app.playback.PREVIOUS"
+internal const val ACTION_PLAY = "com.lastwave.app.playback.PLAY"
+internal const val ACTION_PAUSE = "com.lastwave.app.playback.PAUSE"
 internal const val ACTION_TOGGLE = "com.lastwave.app.playback.TOGGLE"
 internal const val ACTION_NEXT = "com.lastwave.app.playback.NEXT"
 internal const val ACTION_LIKE = "com.lastwave.app.playback.LIKE"
@@ -107,6 +109,20 @@ internal const val ACTION_REPEAT = "com.lastwave.app.playback.REPEAT"
 internal const val ACTION_TOGGLE_REPEAT = "com.lastwave.app.playback.TOGGLE_REPEAT"
 internal const val ACTION_STOP = "com.lastwave.app.playback.STOP"
 internal const val ACTION_LYRICS = "com.lastwave.app.playback.LYRICS"
+private val FOREGROUND_SERVICE_ACTIONS = setOf(
+    ACTION_PREVIOUS,
+    ACTION_PLAY,
+    ACTION_PAUSE,
+    ACTION_TOGGLE,
+    ACTION_NEXT,
+    ACTION_LIKE,
+    ACTION_SHUFFLE,
+    ACTION_REPEAT,
+    ACTION_TOGGLE_REPEAT,
+    ACTION_STOP,
+    Intent.ACTION_MEDIA_BUTTON,
+    MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH,
+)
 internal const val KEY_CAR_LYRICS = "car_lyrics"
 internal const val CAR_TICK_MS = 500L
 
@@ -263,17 +279,56 @@ class MusicPlaybackService : MediaBrowserServiceCompat() {
 
         createNotificationChannel()
         runCatching {
-            val session = MediaSessionCompat(this, "LastWavePlayer").apply {
+            val mediaButtonComponent = android.content.ComponentName(
+                this,
+                androidx.media.session.MediaButtonReceiver::class.java,
+            )
+            val mediaButtonIntent = runCatching {
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                PendingIntent.getBroadcast(
+                    this,
+                    0,
+                    Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(mediaButtonComponent),
+                    flags,
+                )
+            }.getOrNull()
+            val session = MediaSessionCompat(
+                this,
+                "LastWavePlayer",
+                mediaButtonComponent,
+                mediaButtonIntent,
+            ).apply {
                 setFlags(
                     MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
                         MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS,
                 )
                 setPlaybackToLocal(android.media.AudioManager.STREAM_MUSIC)
-                setCallback(object : MediaSessionCompat.Callback() {
-                    override fun onPlay() = musicPlayer.resume()
-                    override fun onPause() = musicPlayer.pause()
-                    override fun onSkipToNext() = musicPlayer.next()
-                    override fun onSkipToPrevious() = musicPlayer.previous()
+                setCallback(
+                    object : MediaSessionCompat.Callback() {
+                        override fun onMediaButtonEvent(mediaButtonEvent: Intent): Boolean {
+                            if (dispatchMediaKeyEvent(extractMediaKeyEvent(mediaButtonEvent))) return true
+                            return super.onMediaButtonEvent(mediaButtonEvent)
+                        }
+                        override fun onPlay() {
+                            if (musicPlayer.state.value.current == null) {
+                                runCatching { musicPlayer.restoreSessionIfNeeded() }
+                            }
+                            musicPlayer.resume()
+                        }
+                        override fun onPause() = musicPlayer.pause()
+                        override fun onSkipToNext() {
+                            if (musicPlayer.state.value.current == null) {
+                                runCatching { musicPlayer.restoreSessionIfNeeded() }
+                            }
+                            musicPlayer.next()
+                        }
+                        override fun onSkipToPrevious() {
+                            if (musicPlayer.state.value.current == null) {
+                                runCatching { musicPlayer.restoreSessionIfNeeded() }
+                            }
+                            musicPlayer.previous()
+                        }
                     override fun onSeekTo(pos: Long) {
                         musicPlayer.seekTo(pos)
                         if (isAutoBrowsing) {
@@ -336,7 +391,9 @@ class MusicPlaybackService : MediaBrowserServiceCompat() {
                             playCarSearch(resolveCarSearchQuery(query, extras))
                         }
                     }
-                })
+                    },
+                    android.os.Handler(android.os.Looper.getMainLooper()),
+                )
                 setSessionActivity(openAppPendingIntent())
                 // The heart of external controllers, such as the OriginOS music card.
                 setRatingType(RatingCompat.RATING_HEART)
@@ -762,26 +819,44 @@ class MusicPlaybackService : MediaBrowserServiceCompat() {
         // plays yet. Not promoting them crashed the app ~5s later with
         // ForegroundServiceDidNotStartInTimeException; if nothing ends up
         // playing, demoteIfIdle() drops the notification again.
-        val startsPlayback = intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
-            intent?.action == Intent.ACTION_MEDIA_BUTTON
-        if (state.isPlaying || state.isBuffering || intent?.action == null || startsPlayback || state.current != null || fromWaveWidget) {
+        val action = intent?.action
+        val isTransportAction = action != null && action in FOREGROUND_SERVICE_ACTIONS
+        if (state.isPlaying || state.isBuffering || action == null || isTransportAction || state.current != null || fromWaveWidget) {
             if (!promoteForPlayback()) return START_NOT_STICKY
         }
-        when (intent?.action) {
+        val needsRestoredSession = state.current == null && (
+            action == ACTION_TOGGLE ||
+                action == ACTION_PLAY ||
+                action == ACTION_PREVIOUS ||
+                action == ACTION_NEXT ||
+                action == Intent.ACTION_MEDIA_BUTTON
+            )
+        if (needsRestoredSession) {
+            runCatching { musicPlayer.restoreSessionIfNeeded() }
+        }
+        when (action) {
             Intent.ACTION_MEDIA_BUTTON -> {
-                if (fromWaveWidget) handleWaveWidgetMediaButton(intent)
-                else androidx.media.session.MediaButtonReceiver.handleIntent(mediaSession, intent)
+                if (fromWaveWidget) {
+                    handleWaveWidgetMediaButton(intent)
+                } else if (!dispatchMediaKeyEvent(extractMediaKeyEvent(intent))) {
+                    androidx.media.session.MediaButtonReceiver.handleIntent(mediaSession, intent)
+                }
             }
             MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> playAndroidAutoSearch(
                 intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty(), intent.extras,
             )
             ACTION_PREVIOUS -> musicPlayer.previous()
+            ACTION_PLAY -> musicPlayer.resume()
+            ACTION_PAUSE -> musicPlayer.pause()
             ACTION_TOGGLE -> musicPlayer.togglePlayPause()
             ACTION_NEXT -> musicPlayer.next()
             ACTION_LIKE -> toggleNotificationLike()
             ACTION_SHUFFLE -> musicPlayer.toggleShuffle()
             ACTION_REPEAT, ACTION_TOGGLE_REPEAT -> musicPlayer.cycleRepeatMode()
             ACTION_STOP -> musicPlayer.stopAndClear()
+        }
+        if (action != MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            demoteIfIdle()
         }
         return START_NOT_STICKY
     }
@@ -888,6 +963,8 @@ class MusicPlaybackService : MediaBrowserServiceCompat() {
         const val LEGACY_CHANNEL_ID_V1 = "lastwave_playback"
         const val NOTIFICATION_ID = 4102
         const val ACTION_PREVIOUS = "com.lastwave.app.playback.PREVIOUS"
+        const val ACTION_PLAY = "com.lastwave.app.playback.PLAY"
+        const val ACTION_PAUSE = "com.lastwave.app.playback.PAUSE"
         const val ACTION_TOGGLE = "com.lastwave.app.playback.TOGGLE"
         const val ACTION_NEXT = "com.lastwave.app.playback.NEXT"
         const val ACTION_LIKE = "com.lastwave.app.playback.LIKE"

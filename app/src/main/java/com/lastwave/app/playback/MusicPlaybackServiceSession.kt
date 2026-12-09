@@ -81,17 +81,78 @@ import kotlin.math.abs
 
 
 
-internal fun MusicPlaybackService.handleWaveWidgetMediaButton(intent: Intent) {
+internal enum class MediaKeyCommand {
+    PLAY,
+    PAUSE,
+    TOGGLE,
+    NEXT,
+    PREVIOUS,
+}
+
+internal fun extractMediaKeyEvent(intent: Intent?): KeyEvent? = intent?.let {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        it.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+    } else {
         @Suppress("DEPRECATION")
-        val event = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return
-        if (event.action != KeyEvent.ACTION_DOWN) return
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-            KeyEvent.KEYCODE_HEADSETHOOK,
-            -> musicPlayer.togglePlayPause()
-            KeyEvent.KEYCODE_MEDIA_NEXT -> musicPlayer.next()
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> musicPlayer.previous()
+        it.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+    }
+}
+
+internal fun resolveMediaKeyCommand(event: KeyEvent?): MediaKeyCommand? {
+    if (event == null || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return null
+    return when (event.keyCode) {
+        KeyEvent.KEYCODE_MEDIA_PLAY -> MediaKeyCommand.PLAY
+        KeyEvent.KEYCODE_MEDIA_PAUSE,
+        KeyEvent.KEYCODE_MEDIA_STOP,
+        -> MediaKeyCommand.PAUSE
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        KeyEvent.KEYCODE_HEADSETHOOK,
+        -> MediaKeyCommand.TOGGLE
+        KeyEvent.KEYCODE_MEDIA_NEXT -> MediaKeyCommand.NEXT
+        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> MediaKeyCommand.PREVIOUS
+        else -> null
+    }
+}
+
+internal fun isHandledMediaKeyCode(keyCode: Int): Boolean = when (keyCode) {
+    KeyEvent.KEYCODE_MEDIA_PLAY,
+    KeyEvent.KEYCODE_MEDIA_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_STOP,
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+    KeyEvent.KEYCODE_HEADSETHOOK,
+    KeyEvent.KEYCODE_MEDIA_NEXT,
+    KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+    -> true
+    else -> false
+}
+
+internal fun MusicPlaybackService.dispatchMediaKeyEvent(event: KeyEvent?): Boolean {
+    if (event == null || !isHandledMediaKeyCode(event.keyCode)) return false
+    when (resolveMediaKeyCommand(event)) {
+        MediaKeyCommand.PLAY -> {
+            if (musicPlayer.state.value.current == null) runCatching { musicPlayer.restoreSessionIfNeeded() }
+            musicPlayer.resume()
         }
+        MediaKeyCommand.PAUSE -> musicPlayer.pause()
+        MediaKeyCommand.TOGGLE -> {
+            if (musicPlayer.state.value.current == null) runCatching { musicPlayer.restoreSessionIfNeeded() }
+            musicPlayer.togglePlayPause()
+        }
+        MediaKeyCommand.NEXT -> {
+            if (musicPlayer.state.value.current == null) runCatching { musicPlayer.restoreSessionIfNeeded() }
+            musicPlayer.next()
+        }
+        MediaKeyCommand.PREVIOUS -> {
+            if (musicPlayer.state.value.current == null) runCatching { musicPlayer.restoreSessionIfNeeded() }
+            musicPlayer.previous()
+        }
+        null -> Unit
+    }
+    return true
+}
+
+internal fun MusicPlaybackService.handleWaveWidgetMediaButton(intent: Intent) {
+        dispatchMediaKeyEvent(extractMediaKeyEvent(intent))
     }
 
 internal fun MusicPlaybackService.cleanTrackMetadata(title: String, artist: String): CleanTrackMetadata {
@@ -320,6 +381,9 @@ internal fun MusicPlaybackService.publishSystemState(state: MusicPlayerState) {
         // (session == null) so the fallback path keeps working.
         broadcastLegacyState(state)
         val session = mediaSession ?: return
+        if (!session.isActive && (track != null || state.isPlaying)) {
+            runCatching { session.isActive = true }
+        }
         updateMediaSessionVolumeRouting(state.isCasting, state.appVolume)
         if (isAutoBrowsing) {
             publishAndroidAutoSystemState(state)

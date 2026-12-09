@@ -247,6 +247,8 @@ jobs:
           grep -q "forkAppIdSuffix" app/build.gradle.kts
           grep -q "syncDownloadsFromStorageWithCount" app/src/main/java/com/lastwave/app/data/download/TrackDownloadManagerStorage.kt
           grep -q "syncStorageDownloads" app/src/main/java/com/lastwave/app/ui/settings/DownloadsScreen.kt
+          grep -q "dispatchMediaKeyEvent" app/src/main/java/com/lastwave/app/playback/MusicPlaybackService.kt
+          grep -q "getForegroundService" app/src/main/java/com/lastwave/app/playback/MusicPlaybackServiceNotification.kt
 
           run_test_suite() {
             if ! ./gradlew :app:testDebugUnitTest "$@" \
@@ -263,6 +265,7 @@ jobs:
 
           run_test_suite \
             --tests 'com.lastwave.app.playback.SleepTimerStopTest' \
+            --tests 'com.lastwave.app.playback.SystemMediaControlsTest' \
             --tests 'com.lastwave.app.data.playlist.NetherFlowPlaylistExporterTest' \
             --tests 'com.lastwave.app.data.update.AppUpdateManagerTest' \
             --tests 'com.lastwave.app.data.download.AudioRestoreScanTest'
@@ -342,6 +345,7 @@ jobs:
             - Sleep timer fully stops playback (ExoPlayer, Cast, Exclusive USB DAC) when expired
             - Export / Add playlist directly to NetherFlow
             - Shared storage download sync & audio permission helper for Music/LastWave across installs
+            - Foreground-safe System UI / Quick Panel media controls & hardware media-key dispatch
           EOF
 
           gh release create "$FORK_VERSION" \

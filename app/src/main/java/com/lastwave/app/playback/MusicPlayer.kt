@@ -695,6 +695,7 @@ class MusicPlayer @Inject constructor(
     @Volatile private var pausingForAudioFocus = false
     internal var pauseFadeAnimator: ValueAnimator? = null
         private set
+    private var pauseFadeFallbackJob: Job? = null
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
         handleAudioFocusChange(change)
     }
@@ -3695,12 +3696,17 @@ class MusicPlayer @Inject constructor(
             // Another app wants the output now: hand the DAC back without waiting.
             if (focusInitiated && playerDelegate.isInitialized()) syncUsbHoldWithPlayback(player, focusLost = true)
         }
-        // Focus losses must yield immediately; only a manual pause fades.
+        // Focus losses must yield immediately; only a manual pause fades when animators run.
         if (!focusInitiated && !zeroVolumeInitiated && !isCasting &&
-            playerDelegate.isInitialized() && player.isPlaying
+            playerDelegate.isInitialized() && player.isPlaying &&
+            ValueAnimator.areAnimatorsEnabled()
         ) {
             val volumes = listOfNotNull(player, outgoingPlayer, currentStandby())
                 .distinct().associateWith { it.volume }
+            val restoreDeckVolumes = {
+                volumes.forEach { (deck, volume) -> runCatching { deck.volume = volume } }
+                autoMixCoordinator.get().setBaseVolume(appVolume)
+            }
             val animator = ValueAnimator.ofFloat(1f, 0f).apply {
                 duration = 450L
                 interpolator = LinearInterpolator()
@@ -3712,15 +3718,27 @@ class MusicPlayer @Inject constructor(
                 addListener(object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: Animator) {
                         if (pauseFadeAnimator === animation) {
+                            pauseFadeFallbackJob?.cancel()
+                            pauseFadeFallbackJob = null
                             pauseFadeAnimator = null
                             completePause()
                         }
-                        volumes.forEach { (deck, volume) -> runCatching { deck.volume = volume } }
-                        autoMixCoordinator.get().setBaseVolume(appVolume)
+                        restoreDeckVolumes()
                     }
                 })
             }
             pauseFadeAnimator = animator
+            pauseFadeFallbackJob?.cancel()
+            pauseFadeFallbackJob = applicationScope.launch(Dispatchers.Main.immediate) {
+                delay(600L)
+                if (pauseFadeAnimator === animator) {
+                    pauseFadeAnimator = null
+                    pauseFadeFallbackJob = null
+                    runCatching { animator.cancel() }
+                    completePause()
+                    restoreDeckVolumes()
+                }
+            }
             animator.start()
         } else {
             completePause()
@@ -3728,6 +3746,8 @@ class MusicPlayer @Inject constructor(
     }
 
     private fun cancelPauseFade() {
+        pauseFadeFallbackJob?.cancel()
+        pauseFadeFallbackJob = null
         val animator = pauseFadeAnimator
         pauseFadeAnimator = null
         animator?.cancel()
