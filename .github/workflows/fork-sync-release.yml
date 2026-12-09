@@ -310,6 +310,7 @@ jobs:
         if: steps.plan.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           FORK_VERSION: ${{ steps.plan.outputs.fork_version_name }}
           FORK_CODE: ${{ steps.plan.outputs.fork_version_code }}
           UPSTREAM_SHA: ${{ steps.sync.outputs.upstream_sha }}
@@ -329,6 +330,7 @@ jobs:
           EOF
 
           gh release create "$FORK_VERSION" \
+            -R "${{ github.repository }}" \
             final_apk/*.apk final_apk/SHA256SUMS.txt \
             --target "$HEAD_SHA" \
             --title "LastWave v${FORK_VERSION} (Fork)" \
