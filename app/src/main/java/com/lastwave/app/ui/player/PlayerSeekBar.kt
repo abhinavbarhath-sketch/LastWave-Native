@@ -683,10 +683,12 @@ internal fun SeekBar(
     }
     var dragFraction by remember(trackKey) { mutableStateOf<Float?>(null) }
     var lastSeekFraction by remember(trackKey) { mutableStateOf<Float?>(null) }
+    var isWaveformInteracting by remember(trackKey) { mutableStateOf(false) }
+    val anyInteracting = isInteracting || isWaveformInteracting
     // Heal: framework reports finger lifted or cancelled but the finished callback
     // never ran -> drop the dead value and resume live position.
-    LaunchedEffect(isInteracting, trackKey) {
-        if (!isInteracting) {
+    LaunchedEffect(anyInteracting, trackKey) {
+        if (!anyInteracting) {
             delay(120L)
             dragFraction = null
             lastSeekFraction = null
@@ -694,8 +696,8 @@ internal fun SeekBar(
     }
     // Watchdog: if dragFraction was set by a tap/cancelled gesture while not interacting,
     // ensure it never permanently wedges the seekbar.
-    LaunchedEffect(dragFraction, isInteracting, trackKey) {
-        if (dragFraction != null && !isInteracting) {
+    LaunchedEffect(dragFraction, anyInteracting, trackKey) {
+        if (dragFraction != null && !anyInteracting) {
             delay(250L)
             dragFraction = null
             lastSeekFraction = null
@@ -742,11 +744,13 @@ internal fun SeekBar(
                     value = (dragFraction ?: progressFraction.floatValue).coerceIn(0f, 1f),
                     valueRange = 0f..1f,
                     onValueChange = {
+                        isWaveformInteracting = true
                         scrubHaptics.onScrub(it)
                         dragFraction = it
                         lastSeekFraction = it
                     },
                     onValueChangeFinished = {
+                        isWaveformInteracting = false
                         scrubHaptics.onRelease()
                         // Commit only this gesture's value; no value = no seek.
                         val target = (lastSeekFraction ?: dragFraction)?.let {

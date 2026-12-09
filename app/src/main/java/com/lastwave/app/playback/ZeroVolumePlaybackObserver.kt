@@ -154,7 +154,10 @@ class ZeroVolumePlaybackObserver(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
                 if (intent?.action == "android.media.VOLUME_CHANGED_ACTION") {
-                    onVolumeChanged()
+                    val streamType = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+                    if (streamType == -1 || streamType == AudioManager.STREAM_MUSIC) {
+                        onVolumeChanged()
+                    }
                 }
             }
         }

@@ -504,13 +504,13 @@ internal fun FullPlayerLandscape(
                 Spacer(Modifier.width(16.dp))
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlayerLikeButton(
                         liked = isLiked,
                         onClick = hapticClick(if (isLiked) HapticFeedbackType.ToggleOff else HapticFeedbackType.Confirm, onToggleLiked),
-                        size = 50.dp,
+                        size = 46.dp,
                     )
                     val lyricsInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                     val isLyricsPressed by lyricsInteraction.collectIsPressedAsState()
@@ -529,7 +529,7 @@ internal fun FullPlayerLandscape(
                         tonalElevation = 0.dp,
                         shadowElevation = 0.dp,
                         modifier = Modifier
-                            .size(50.dp)
+                            .size(46.dp)
                             .graphicsLayer {
                                 scaleX = lyricsScale
                                 scaleY = lyricsScale
@@ -539,7 +539,38 @@ internal fun FullPlayerLandscape(
                             Icon(
                                 Icons.Rounded.FormatQuote,
                                 contentDescription = textContext.getString(R.string.player_show_lyrics_cd),
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                    val queueInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    val isQueuePressed by queueInteraction.collectIsPressedAsState()
+                    val queueScale by animateFloatAsState(
+                        targetValue = if (isQueuePressed) 0.82f else 1.0f,
+                        animationSpec = ExpressiveMotion.spatialSpring(),
+                        label = "landscapeQueueScale",
+                    )
+                    LiquidGlassSurface(
+                        glassModifier = Modifier.liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.PlayerControls, interactionSource = queueInteraction),
+                        onClick = hapticClick { onTabChange(FullPlayerTab.QUEUE) },
+                        interactionSource = queueInteraction,
+                        shape = CircleShape,
+                        color = liquidGlassContainerColor(solidContainer ?: playerForeground.copy(alpha = 0.14f)),
+                        contentColor = (solidContent ?: playerForeground).copy(alpha = 0.90f),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .graphicsLayer {
+                                scaleX = queueScale
+                                scaleY = queueScale
+                            },
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.QueueMusic,
+                                contentDescription = textContext.getString(R.string.player_playing_queue),
+                                modifier = Modifier.size(24.dp),
                             )
                         }
                     }

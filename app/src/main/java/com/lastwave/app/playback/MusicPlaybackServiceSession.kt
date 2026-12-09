@@ -370,12 +370,11 @@ internal fun MusicPlaybackService.publishSystemState(state: MusicPlayerState) {
         // speed, so the system extrapolates between publishes; only actual
         // changes (track, duration, play/buffer state, artwork, or a seek
         // while paused) need to cross the binder.
-        val playbackState = when {
-            state.isBuffering -> PlaybackStateCompat.STATE_BUFFERING
-            state.isPlaying -> PlaybackStateCompat.STATE_PLAYING
-            track != null -> PlaybackStateCompat.STATE_PAUSED
-            else -> PlaybackStateCompat.STATE_NONE
-        }
+        val playbackState = PlaybackTransportPolicy.resolveSystemPlaybackState(
+            hasTrack = track != null,
+            isPlaying = state.isPlaying,
+            isBuffering = state.isBuffering,
+        )
         // Legacy stock-Android broadcasts KWGT/Tasker/Zooper-style widgets
         // still listen for. Sent even when the OEM media stack is broken
         // (session == null) so the fallback path keeps working.

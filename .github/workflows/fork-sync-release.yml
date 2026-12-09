@@ -253,6 +253,7 @@ jobs:
           grep -q "rememberLyricsAutoFollowHandle" app/src/main/java/com/lastwave/app/ui/player/oldlyrics/OldLyricsRows.kt
           grep -q "upgradeTrack" app/src/main/java/com/lastwave/app/data/download/TrackDownloadManager.kt
           grep -q "syncExternalPublicMirrorIfNewer" app/src/main/java/com/lastwave/app/data/playlist/PlaylistRepository.kt
+          grep -q "PlaybackTransportPolicy.resolveToggleAction" app/src/main/java/com/lastwave/app/playback/MusicPlayer.kt
 
           run_test_suite() {
             local log_file
@@ -276,8 +277,8 @@ jobs:
           }
 
           run_test_suite \
-            --tests 'com.lastwave.app.playback.SleepTimerStopTest' \
-            --tests 'com.lastwave.app.playback.SystemMediaControlsTest' \
+            --tests 'com.lastwave.app.playback.*' \
+            --tests 'com.lastwave.app.ui.player.*' \
             --tests 'com.lastwave.app.data.playlist.NetherFlowPlaylistExporterTest' \
             --tests 'com.lastwave.app.data.update.AppUpdateManagerTest' \
             --tests 'com.lastwave.app.data.download.AudioRestoreScanTest' \
