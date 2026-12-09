@@ -270,11 +270,18 @@ internal fun MusicPlayer.updateCrossfade(positionMs: Long): Boolean {
             return false
         }
         outgoingPlayer?.let { outgoing ->
+            if (outgoing.playbackState == Player.STATE_ENDED ||
+                outgoing.playerError != null ||
+                player.playerError != null
+            ) {
+                cancelCrossfade()
+                return false
+            }
             // Drive the blend off the incoming (active) player position so a
             // pause parks the fade instead of counting down underneath it.
             val incomingPos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
             val progress = (incomingPos.toFloat() / overlapDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
-            if (progress >= 1f || outgoing.playerError != null) {
+            if (progress >= 1f) {
                 cancelCrossfade()
             } else {
                 // Perceptual fade: outgoing ramps down, incoming ramps up.
@@ -282,10 +289,11 @@ internal fun MusicPlayer.updateCrossfade(positionMs: Long): Boolean {
                 // the window, which sounded like two songs mixed together.
                 _state.update { if (!it.isCrossfading) it.copy(isCrossfading = true) else it }
                 val rawIn = CrossfadeCurve.incomingGain(progress)
-                val rawOut = if (outgoing.playbackState == Player.STATE_ENDED) 0f else CrossfadeCurve.outgoingGain(progress)
+                val rawOut = CrossfadeCurve.outgoingGain(progress)
                 val trim = CrossfadeCurve.headroom(rawIn, rawOut)
-                val inGain = (rawIn * trim).coerceIn(0f, 1f)
-                val outGain = (rawOut * trim).coerceIn(0f, 1f)
+                val targetVol = appVolume
+                val inGain = (rawIn * trim * targetVol).coerceIn(0f, 1f)
+                val outGain = (rawOut * trim * targetVol).coerceIn(0f, 1f)
 
                 player.volume = inGain
                 outgoing.volume = outGain
@@ -448,7 +456,7 @@ internal fun MusicPlayer.handOffCrossfade(standby: ExoPlayer, overlapMs: Long) {
         standby.repeatMode = outgoing.repeatMode
         standby.playbackParameters = outgoing.playbackParameters
         overlapDurationMs = overlapMs
-        outgoing.volume = 1f
+        outgoing.volume = appVolume
         standby.volume = 0f
         outgoing.removeListener(listener)
         outgoing.setAudioAttributes(outgoing.audioAttributes, false)

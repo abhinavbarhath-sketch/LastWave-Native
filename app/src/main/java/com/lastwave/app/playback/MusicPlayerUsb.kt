@@ -372,7 +372,7 @@ internal fun MusicPlayer.applyDacRoutingFor(sourceRateHz: Int?, streamCodec: Str
         val liveSink = activePlayer?.let { playerToSink[it] }
         audioSinks.forEach { sink ->
             sink.setBitPerfectRequested(!isSpatial && bitPerfectEnabled)
-            sink.syncExclusiveUsb(exclusiveWanted)
+            sink.syncExclusiveUsb(exclusiveWanted && sink === liveSink)
             sink.syncInternalDirect(internalWanted && sink === liveSink)
         }
         val exclusive = exclusiveUsbOutput.isActive()

@@ -147,6 +147,10 @@ class NativeProcessingAudioSink(
     private var nextOutputPresentationTimeUs = 0L
     private val pendingSkipUs = java.util.concurrent.atomic.AtomicLong()
     private var skipCheckedBuffer: ByteBuffer? = null
+    private var pcmCheckedBuffer: ByteBuffer? = null
+    @Volatile private var lastWriteElapsedMs = 0L
+    @Volatile private var lastAudiblePcmElapsedMs = 0L
+    @Volatile private var sawAudiblePcmSinceReset = false
 
     private var endOfStreamQueued = false
     private var endOfStreamOutput: ByteBuffer? = null
@@ -273,6 +277,7 @@ class NativeProcessingAudioSink(
         playbackLooper = Looper.myLooper()
         pendingAndroidReconfigure = false
         loudness?.beginTrack(format)
+        resetOutputTracking(anchorNow = playing)
         if (canReuseNativeProcessing(format, outputChannels)) {
             configuredFormat = format
             configuredBufferSize = specifiedBufferSize
@@ -635,6 +640,11 @@ class NativeProcessingAudioSink(
 
     override fun play() {
         playing = true
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (nowMs > 0L) {
+            lastWriteElapsedMs = nowMs
+            lastAudiblePcmElapsedMs = nowMs
+        }
         // The clock stood still during the pause: measure the stall from now.
         internalStall.reset()
         if (usbExclusive) {
@@ -748,6 +758,15 @@ class NativeProcessingAudioSink(
         // route or the EQ changes meanwhile: the delegate requires the same
         // object on every retry.
         var activeRouted = prepareRoutedBuffer(buffer)
+        if (!processingActive && pcmCheckedBuffer !== buffer && activeRouted.hasRemaining()) {
+            pcmCheckedBuffer = buffer
+            val enc = configuredFormat?.pcmEncoding ?: C.ENCODING_INVALID
+            if (enc in SUPPORTED_ENCODINGS && sampleHasAudibleAudio(activeRouted, enc)) {
+                sawAudiblePcmSinceReset = true
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                if (nowMs > 0L) lastAudiblePcmElapsedMs = nowMs
+            }
+        }
         var consumed = false
         var rateRetries = 0
         while (true) {
@@ -769,11 +788,17 @@ class NativeProcessingAudioSink(
         // Decoder buffers are recycled objects: once consumed, the next
         // payload in the same object must be equalised again.
         if (consumed) {
+            if (playing) {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                if (nowMs > 0L) lastWriteElapsedMs = nowMs
+            }
             directEqBuffer = null
             eqCopySource = null
             downmixCopySource = null
             hapticsBuffer = null
             skipCheckedBuffer = null
+            pcmCheckedBuffer = null
+            lastGainBuffer = null
         }
         return consumed
     }
@@ -1077,6 +1102,11 @@ class NativeProcessingAudioSink(
             pendingInputLimit = buffer.limit()
             val output = processor.getOutput()
             applyLoudness(output, presentationTimeUs)
+            if (output.hasRemaining() && sampleHasAudibleAudio(output, C.ENCODING_PCM_FLOAT)) {
+                sawAudiblePcmSinceReset = true
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                if (nowMs > 0L) lastAudiblePcmElapsedMs = nowMs
+            }
             pendingOutput = output
             pendingPresentationTimeUs = presentationTimeUs
             pendingAccessUnitCount = encodedAccessUnitCount
@@ -1923,12 +1953,56 @@ class NativeProcessingAudioSink(
         activeDelegate.pause()
     }
 
+    /** True when the playing sink has gone without a consumed write for [limitMs]. */
+    fun isWriteStalled(nowMs: Long, limitMs: Long): Boolean {
+        if (!playing || nowMs <= 0L) return false
+        val lastWrite = lastWriteElapsedMs
+        return lastWrite > 0L && nowMs - lastWrite >= limitMs
+    }
+
+    /**
+     * True when non-silent PCM was already seen on this item, then only
+     * digital zeros arrived across [limitMs] of continuous playback.
+     */
+    fun isDigitalSilenceStalled(nowMs: Long, limitMs: Long): Boolean {
+        if (!playing || !sawAudiblePcmSinceReset || nowMs <= 0L) return false
+        val lastAudible = lastAudiblePcmElapsedMs
+        val lastWrite = lastWriteElapsedMs
+        return lastAudible > 0L &&
+            lastWrite > 0L &&
+            nowMs - lastWrite < limitMs &&
+            nowMs - lastAudible >= limitMs
+    }
+
+    private fun resetOutputTracking(anchorNow: Boolean) {
+        pendingSkipUs.set(0L)
+        skipCheckedBuffer = null
+        pcmCheckedBuffer = null
+        lastGainBuffer = null
+        sawAudiblePcmSinceReset = false
+        val nowMs = if (anchorNow) android.os.SystemClock.elapsedRealtime() else 0L
+        lastWriteElapsedMs = nowMs
+        lastAudiblePcmElapsedMs = nowMs
+    }
+
+    /** Clears stuck direct-output or skip state before a silent-stall recovery seek. */
+    fun recoverFromSilentStall(dropInternalDirect: Boolean = true) {
+        internalStall.reset()
+        resetOutputTracking(anchorNow = true)
+        if (dropInternalDirect && internalActive) {
+            internalStartFailed = true
+            leaveInternalDirect(configureAndroid = hasConfigured && configuredFormat != null)
+        }
+        syncDelegateVolume()
+    }
+
     override fun flush() {
         directEq.reset()
         directEqBuffer = null
         eqCopySource = null
         downmixCopySource = null
         hapticsBuffer = null
+        resetOutputTracking(anchorNow = playing)
         runCatching { hapticsAnalyzer?.flush() }
         runCatching { rhythmAnalyzer.flush() }
         autoMixTaps.eq.resetFilter()
@@ -1978,6 +2052,7 @@ class NativeProcessingAudioSink(
         downmixToStereo = false
         downmixCopySource = null
         downmixCopy = null
+        resetOutputTracking(anchorNow = false)
         if (rateFallbackTargetHz != 0) {
             rateFallbackTargetHz = 0
             runCatching { processor.setOutputSampleRateOverride(requestedOutputOverrideHz) }
@@ -2036,6 +2111,7 @@ class NativeProcessingAudioSink(
         downmixToStereo = false
         downmixCopySource = null
         downmixCopy = null
+        resetOutputTracking(anchorNow = false)
         if (rateFallbackTargetHz != 0) {
             rateFallbackTargetHz = 0
             runCatching { processor.setOutputSampleRateOverride(requestedOutputOverrideHz) }
@@ -2082,6 +2158,7 @@ class NativeProcessingAudioSink(
             activeDelegate = fallbackDelegate
             processingActive = true
             configureUsbOutput(floatFormat, C.ENCODING_PCM_16BIT, outChannels)
+            syncDelegateVolume()
             notifyPlatformEffectsRequired(false)
             if (playing) fallbackDelegate.play()
             Log.w(TAG, "Recovered with native Float32 DSP and PCM16 AudioTrack output")
@@ -2113,6 +2190,7 @@ class NativeProcessingAudioSink(
                 outChannels,
             )
             activeDelegate = fallbackDelegate
+            syncDelegateVolume()
             notifyPlatformEffectsRequired(true)
             configureUsbOutput(format, format.pcmEncoding, outChannels)
             if (playing) fallbackDelegate.play()
@@ -2301,6 +2379,25 @@ class NativeProcessingAudioSink(
             C.ENCODING_PCM_24BIT -> 3
             C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
             else -> 0
+        }
+
+        internal fun sampleHasAudibleAudio(buffer: ByteBuffer, encoding: Int): Boolean {
+            val sampleBytes = pcmSampleBytes(encoding)
+            if (sampleBytes <= 0) return true
+            val remaining = buffer.remaining()
+            if (remaining < sampleBytes) return false
+            val totalSamples = remaining / sampleBytes
+            val base = buffer.position()
+            val probes = minOf(totalSamples, 16)
+            val step = maxOf(1, totalSamples / probes)
+            val view = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            var index = 0
+            while (index < totalSamples) {
+                val sample = readNormalizedSample(view, base + index * sampleBytes, encoding)
+                if (sample.isFinite() && kotlin.math.abs(sample) > 1e-5f) return true
+                index += step
+            }
+            return false
         }
 
         fun downmixFramesToStereo(

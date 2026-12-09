@@ -255,6 +255,7 @@ jobs:
           grep -q "upgradeTrack" app/src/main/java/com/lastwave/app/data/download/TrackDownloadManager.kt
           grep -q "syncExternalPublicMirrorIfNewer" app/src/main/java/com/lastwave/app/data/playlist/PlaylistRepository.kt
           grep -q "PlaybackTransportPolicy.resolveToggleAction" app/src/main/java/com/lastwave/app/playback/MusicPlayer.kt
+          grep -q "PlaybackTransportPolicy.isMidTrackOutputInaudible" app/src/main/java/com/lastwave/app/playback/MusicPlayer.kt
 
           run_test_suite() {
             local log_file
@@ -279,6 +280,7 @@ jobs:
 
           run_test_suite \
             --tests 'com.lastwave.app.playback.PlaybackTransportPolicyTest' \
+            --tests 'com.lastwave.app.playback.NativeProcessingAudioSinkFallbackTest' \
             --tests 'com.lastwave.app.playback.AudioFocusPolicyTest' \
             --tests 'com.lastwave.app.playback.SleepTimerStopTest' \
             --tests 'com.lastwave.app.playback.SystemMediaControlsTest' \

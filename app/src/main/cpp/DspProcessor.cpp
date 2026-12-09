@@ -551,20 +551,22 @@ void DspProcessor::process(
             static_cast<std::size_t>(channelCount);
         // One-pole DC blocker ahead of all gain staging: a stream DC offset
         // asymmetrically consumes peak headroom and clicks at boundaries.
-        const double dcInputLeft = samples[offset];
+        const float rawLeft = samples[offset];
+        const double dcInputLeft = std::isfinite(rawLeft) ? static_cast<double>(rawLeft) : 0.0;
         const double dcOutputLeft =
             dcInputLeft - dcXPrev_[0] + dcBlockerR_ * dcYPrev_[0];
         dcXPrev_[0] = dcInputLeft;
-        dcYPrev_[0] = dcOutputLeft;
-        float equalizedLeft = static_cast<float>(dcOutputLeft) * currentPreampGain_;
+        dcYPrev_[0] = std::isfinite(dcOutputLeft) ? dcOutputLeft : 0.0;
+        float equalizedLeft = static_cast<float>(dcYPrev_[0]) * currentPreampGain_;
         float equalizedRight;
         if (channelCount == 2) {
-            const double dcInputRight = samples[offset + 1U];
+            const float rawRight = samples[offset + 1U];
+            const double dcInputRight = std::isfinite(rawRight) ? static_cast<double>(rawRight) : 0.0;
             const double dcOutputRight =
                 dcInputRight - dcXPrev_[1] + dcBlockerR_ * dcYPrev_[1];
             dcXPrev_[1] = dcInputRight;
-            dcYPrev_[1] = dcOutputRight;
-            equalizedRight = static_cast<float>(dcOutputRight) * currentPreampGain_;
+            dcYPrev_[1] = std::isfinite(dcOutputRight) ? dcOutputRight : 0.0;
+            equalizedRight = static_cast<float>(dcYPrev_[1]) * currentPreampGain_;
         } else {
             equalizedRight = equalizedLeft;
         }
@@ -688,6 +690,17 @@ void DspProcessor::process(
         samples[offset] = outputLeft;
         if (channelCount == 2) samples[offset + 1U] = outputRight;
     }
+    for (std::size_t ch = 0; ch < dcXPrev_.size(); ++ch) {
+        if (!std::isfinite(dcXPrev_[ch]) || !std::isfinite(dcYPrev_[ch])) {
+            dcXPrev_[ch] = 0.0;
+            dcYPrev_[ch] = 0.0;
+        } else if (std::abs(dcYPrev_[ch]) < 1.0e-20) {
+            dcYPrev_[ch] = 0.0;
+        }
+    }
+    if (!std::isfinite(limiterGain_)) limiterGain_ = 1.0F;
+    if (!std::isfinite(currentPreampGain_)) currentPreampGain_ = 1.0F;
+    crossfeed_.settle();
     for (auto& band : equalizerBands_) band.settle();
     for (Biquad* filter : {&subBassHighPass_, &bassFoundation_, &lowMidSeparation_, &boxinessControl_,
              &presenceDetail_, &airDetail_, &monoBassFilter_, &airExciterFilter_}) {

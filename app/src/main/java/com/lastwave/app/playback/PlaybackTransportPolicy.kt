@@ -72,4 +72,56 @@ internal object PlaybackTransportPolicy {
             (recoveryJobActive && stateIsBuffering && (stateIsPlaying || isPlayerActive))
         return if (activePlayback) TransportToggleAction.PAUSE else TransportToggleAction.PLAY
     }
+
+    /**
+     * Detects when an active deck's volume stays muted or mismatched outside
+     * any transition/fade, leaving playback silently advancing the timeline.
+     */
+    fun shouldRestoreMutedPlayerVolume(
+        isCasting: Boolean,
+        isPlaying: Boolean,
+        hotSwapActive: Boolean,
+        inPlaceFadeActive: Boolean,
+        isCrossfading: Boolean,
+        isAutoMixBlending: Boolean,
+        appVolume: Float,
+        playerVolume: Float,
+    ): Boolean = !isCasting &&
+        isPlaying &&
+        !hotSwapActive &&
+        !inPlaceFadeActive &&
+        !isCrossfading &&
+        !isAutoMixBlending &&
+        appVolume > 0.01f &&
+        kotlin.math.abs(playerVolume - appVolume) > 1e-3f
+
+    /**
+     * Returns true when an advancing, unpaused stream produces no audible
+     * audio downstream (dead direct endpoint, gated platform track, stalled
+     * sink writes, or prolonged mid-track digital-zero PCM).
+     */
+    fun isMidTrackOutputInaudible(
+        usbExclusiveActive: Boolean,
+        internalDirectActive: Boolean,
+        internalDirectAlive: Boolean,
+        systemMusicActive: Boolean,
+        sinkWriteStalled: Boolean,
+        sinkDigitalSilenceMidTrack: Boolean,
+        appVolume: Float,
+        positionMs: Long,
+        durationMs: Long,
+    ): Boolean {
+        if (usbExclusiveActive) return false
+        if (internalDirectActive && !internalDirectAlive) return true
+        if (!internalDirectActive && !systemMusicActive) return true
+        if (sinkWriteStalled) return true
+        if (appVolume >= 0.05f &&
+            sinkDigitalSilenceMidTrack &&
+            positionMs > 3_000L &&
+            (durationMs <= 0L || positionMs < durationMs - 15_000L)
+        ) {
+            return true
+        }
+        return false
+    }
 }

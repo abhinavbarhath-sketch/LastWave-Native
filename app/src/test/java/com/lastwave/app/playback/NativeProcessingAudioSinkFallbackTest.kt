@@ -257,4 +257,42 @@ class NativeProcessingAudioSinkFallbackTest {
         assertThat(sink.handleBuffer(pcmFloat, 0L, 1)).isTrue()
         assertThat(configuredRates).containsExactly(192_000, 96_000).inOrder()
     }
+
+    @Test
+    fun `sampleHasAudibleAudio detects digital zeros and NaN buffers as silent`() {
+        val zeroPcm16 = ByteBuffer.allocateDirect(64).order(ByteOrder.LITTLE_ENDIAN)
+        assertThat(NativeProcessingAudioSink.sampleHasAudibleAudio(zeroPcm16, C.ENCODING_PCM_16BIT)).isFalse()
+
+        val audiblePcm16 = ByteBuffer.allocateDirect(64).order(ByteOrder.LITTLE_ENDIAN)
+        audiblePcm16.putShort(20, 512)
+        assertThat(NativeProcessingAudioSink.sampleHasAudibleAudio(audiblePcm16, C.ENCODING_PCM_16BIT)).isTrue()
+
+        val nanFloat = ByteBuffer.allocateDirect(64).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(16) { nanFloat.putFloat(Float.NaN) }
+        nanFloat.flip()
+        assertThat(NativeProcessingAudioSink.sampleHasAudibleAudio(nanFloat, C.ENCODING_PCM_FLOAT)).isFalse()
+    }
+
+    @Test
+    fun `recoverFromSilentStall clears stale skip offset and resyncs volume`() {
+        val enhanced = mockk<DefaultAudioSink>(relaxed = true)
+        val fallback = mockk<DefaultAudioSink>(relaxed = true)
+        every { fallback.handleBuffer(any(), any(), any()) } answers {
+            val buf = firstArg<ByteBuffer>()
+            buf.position(buf.limit())
+            true
+        }
+        val sink = NativeProcessingAudioSink(enhanced, fallback, unavailableProcessor())
+        sink.configure(rawFormat(channels = 2, encoding = C.ENCODING_PCM_16BIT), 0, null)
+        sink.setVolume(0.75f)
+        sink.skipAhead(500_000L)
+        sink.recoverFromSilentStall(dropInternalDirect = true)
+
+        val pcm = ByteBuffer.allocateDirect(64).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(32) { pcm.putShort(1_000) }
+        pcm.flip()
+        assertThat(sink.handleBuffer(pcm, 0L, 1)).isTrue()
+        verify(atLeast = 1) { fallback.handleBuffer(any(), 0L, 1) }
+        verify(atLeast = 1) { fallback.setVolume(0.75f) }
+    }
 }

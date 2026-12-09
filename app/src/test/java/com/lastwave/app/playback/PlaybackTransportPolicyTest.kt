@@ -180,4 +180,134 @@ class PlaybackTransportPolicyTest {
             ),
         ).isEqualTo(TransportToggleAction.PLAY)
     }
+
+    @Test
+    fun `stranded zero player volume heals only outside transitions and intentional mute`() {
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreMutedPlayerVolume(
+                isCasting = false,
+                isPlaying = true,
+                hotSwapActive = false,
+                inPlaceFadeActive = false,
+                isCrossfading = false,
+                isAutoMixBlending = false,
+                appVolume = 0.8f,
+                playerVolume = 0f,
+            ),
+        ).isTrue()
+
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreMutedPlayerVolume(
+                isCasting = false,
+                isPlaying = true,
+                hotSwapActive = true,
+                inPlaceFadeActive = false,
+                isCrossfading = false,
+                isAutoMixBlending = false,
+                appVolume = 0.8f,
+                playerVolume = 0f,
+            ),
+        ).isFalse()
+
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreMutedPlayerVolume(
+                isCasting = false,
+                isPlaying = true,
+                hotSwapActive = false,
+                inPlaceFadeActive = true,
+                isCrossfading = false,
+                isAutoMixBlending = false,
+                appVolume = 0.8f,
+                playerVolume = 0f,
+            ),
+        ).isFalse()
+
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreMutedPlayerVolume(
+                isCasting = false,
+                isPlaying = true,
+                hotSwapActive = false,
+                inPlaceFadeActive = false,
+                isCrossfading = false,
+                isAutoMixBlending = false,
+                appVolume = 0f,
+                playerVolume = 0f,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `mid-track silence check catches dead direct output, write stall, and digital-zero PCM`() {
+        assertThat(
+            PlaybackTransportPolicy.isMidTrackOutputInaudible(
+                usbExclusiveActive = false,
+                internalDirectActive = true,
+                internalDirectAlive = false,
+                systemMusicActive = true,
+                sinkWriteStalled = false,
+                sinkDigitalSilenceMidTrack = false,
+                appVolume = 1f,
+                positionMs = 45_000L,
+                durationMs = 180_000L,
+            ),
+        ).isTrue()
+
+        assertThat(
+            PlaybackTransportPolicy.isMidTrackOutputInaudible(
+                usbExclusiveActive = false,
+                internalDirectActive = false,
+                internalDirectAlive = true,
+                systemMusicActive = true,
+                sinkWriteStalled = true,
+                sinkDigitalSilenceMidTrack = false,
+                appVolume = 1f,
+                positionMs = 45_000L,
+                durationMs = 180_000L,
+            ),
+        ).isTrue()
+
+        assertThat(
+            PlaybackTransportPolicy.isMidTrackOutputInaudible(
+                usbExclusiveActive = false,
+                internalDirectActive = false,
+                internalDirectAlive = true,
+                systemMusicActive = true,
+                sinkWriteStalled = false,
+                sinkDigitalSilenceMidTrack = true,
+                appVolume = 0.9f,
+                positionMs = 60_000L,
+                durationMs = 180_000L,
+            ),
+        ).isTrue()
+
+        // Trailing outro silence near song end is ignored
+        assertThat(
+            PlaybackTransportPolicy.isMidTrackOutputInaudible(
+                usbExclusiveActive = false,
+                internalDirectActive = false,
+                internalDirectAlive = true,
+                systemMusicActive = true,
+                sinkWriteStalled = false,
+                sinkDigitalSilenceMidTrack = true,
+                appVolume = 0.9f,
+                positionMs = 170_000L,
+                durationMs = 180_000L,
+            ),
+        ).isFalse()
+
+        // USB exclusive path stays bypassed
+        assertThat(
+            PlaybackTransportPolicy.isMidTrackOutputInaudible(
+                usbExclusiveActive = true,
+                internalDirectActive = false,
+                internalDirectAlive = false,
+                systemMusicActive = false,
+                sinkWriteStalled = true,
+                sinkDigitalSilenceMidTrack = true,
+                appVolume = 1f,
+                positionMs = 60_000L,
+                durationMs = 180_000L,
+            ),
+        ).isFalse()
+    }
 }

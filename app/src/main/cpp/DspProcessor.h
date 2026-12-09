@@ -177,6 +177,16 @@ private:
             right = static_cast<float>((high[1] + low[0]) * gain);
         }
 
+        inline void settle() noexcept {
+            for (std::size_t ch = 0; ch < low.size(); ++ch) {
+                if (!std::isfinite(low[ch])) low[ch] = 0.0;
+                if (!std::isfinite(high[ch])) high[ch] = 0.0;
+                if (!std::isfinite(previousInput[ch])) previousInput[ch] = 0.0;
+                if (std::abs(low[ch]) < 1.0e-20) low[ch] = 0.0;
+                if (std::abs(high[ch]) < 1.0e-20) high[ch] = 0.0;
+            }
+        }
+
         inline void clear() noexcept {
             low.fill(0.0);
             high.fill(0.0);
