@@ -190,20 +190,20 @@ class LyricsStagingTest {
     fun stage_sortsOutOfOrderLinesWhilePreservingSubLineMapping() {
         val stage = buildLyricsStage(
             listOf(
-                LyricLine(timeMs = 5000L, durationMs = 2000L, text = "Second chronologically"),
-                LyricLine(timeMs = 2000L, durationMs = 2000L, text = "First chronologically"),
-                LyricLine(timeMs = 8000L, durationMs = 2000L, text = "Third chronologically"),
+                LyricLine(timeMs = 4000L, durationMs = 2000L, text = "Second chronologically"),
+                LyricLine(timeMs = 1000L, durationMs = 2000L, text = "First chronologically"),
+                LyricLine(timeMs = 7000L, durationMs = 2000L, text = "Third chronologically"),
             ),
         )
-        assertThat(stage.starts.toList()).containsExactly(2000L, 5000L, 8000L).inOrder()
+        assertThat(stage.starts.toList()).containsExactly(1000L, 4000L, 7000L).inOrder()
         val first = stage.items[0] as LyricLineGroup
         val second = stage.items[1] as LyricLineGroup
         assertThat(first.lead?.text).isEqualTo("First chronologically")
         assertThat(first.subLineIndex).isEqualTo(1)
         assertThat(second.lead?.text).isEqualTo("Second chronologically")
         assertThat(second.subLineIndex).isEqualTo(0)
-        assertThat(stage.activeIndex(2500L)).isEqualTo(0)
-        assertThat(stage.activeIndex(5500L)).isEqualTo(1)
-        assertThat(stage.activeIndex(8500L)).isEqualTo(2)
+        assertThat(stage.activeIndex(1500L)).isEqualTo(0)
+        assertThat(stage.activeIndex(4500L)).isEqualTo(1)
+        assertThat(stage.activeIndex(7500L)).isEqualTo(2)
     }
 }
