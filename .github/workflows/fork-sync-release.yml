@@ -255,16 +255,24 @@ jobs:
           grep -q "syncExternalPublicMirrorIfNewer" app/src/main/java/com/lastwave/app/data/playlist/PlaylistRepository.kt
 
           run_test_suite() {
+            local log_file
+            log_file="$(mktemp)"
             if ! ./gradlew :app:testDebugUnitTest "$@" \
               -PupdateGithubRepo="${{ github.repository }}" \
               -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g" \
               -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC" \
-              --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --info --stacktrace 2>&1 | tail -n 120; then
-              echo "=== JVM crash / test failure diagnostics ==="
+              --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --console=plain >"$log_file" 2>&1; then
+              tail -n 120 "$log_file"
+              echo "=== Compiler / test failure summary ==="
+              grep -E '^(e: |> Task |FAILURE:|What went wrong|Caused by: )' "$log_file" | head -n 80 || true
+              echo "=== JVM crash / XML failure diagnostics ==="
               find . -name "hs_err_pid*" -exec head -n 60 {} + || true
               find app/build/test-results -name "TEST-*.xml" -exec grep -l -E '<failure|<error' {} + | xargs -r cat || true
+              rm -f "$log_file"
               return 1
             fi
+            tail -n 60 "$log_file"
+            rm -f "$log_file"
           }
 
           run_test_suite \
