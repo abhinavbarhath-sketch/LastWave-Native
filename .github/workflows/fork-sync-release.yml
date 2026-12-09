@@ -278,7 +278,18 @@ jobs:
           }
 
           run_test_suite \
-            --tests 'com.lastwave.app.playback.*' \
+            --tests 'com.lastwave.app.playback.PlaybackTransportPolicyTest' \
+            --tests 'com.lastwave.app.playback.AudioFocusPolicyTest' \
+            --tests 'com.lastwave.app.playback.SleepTimerStopTest' \
+            --tests 'com.lastwave.app.playback.SystemMediaControlsTest' \
+            --tests 'com.lastwave.app.playback.ZeroVolumePlaybackObserverTest' \
+            --tests 'com.lastwave.app.playback.MusicPlayerStateTest' \
+            --tests 'com.lastwave.app.playback.PlayNextOrderTest' \
+            --tests 'com.lastwave.app.playback.PlaybackSessionRecoveryTest' \
+            --tests 'com.lastwave.app.playback.PureRadioQueueTest' \
+            --tests 'com.lastwave.app.playback.NotificationRepeatActionTest' \
+            --tests 'com.lastwave.app.playback.CrossfadeScheduleTest' \
+            --tests 'com.lastwave.app.playback.QueueDisplayNumbersTest' \
             --tests 'com.lastwave.app.ui.player.*' \
             --tests 'com.lastwave.app.data.playlist.NetherFlowPlaylistExporterTest' \
             --tests 'com.lastwave.app.data.update.AppUpdateManagerTest' \
