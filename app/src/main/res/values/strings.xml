@@ -404,6 +404,11 @@
     <string name="dl_storage_used">Storage: %1$s</string>
     <string name="dl_files">Files</string>
     <string name="dl_empty_title">No Downloaded Songs</string>
+    <string name="dl_sync_storage">Sync Downloads from Storage</string>
+    <string name="dl_sync_imported">Imported %1$d download(s) from storage</string>
+    <string name="dl_sync_up_to_date">Downloads are up to date</string>
+    <string name="dl_audio_permission_banner">Allow audio access to share downloaded tracks from LastWave in Music/%1$s.</string>
+    <string name="dl_grant_access">Grant</string>
     <string name="dl_menu_structured">%1$s • Music/%2$s</string>
     <string name="dl_struct_flat_title">Download folder only</string>
     <string name="dl_struct_flat_short">Flat</string>

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
 import com.google.common.truth.Truth.assertThat
 import com.lastwave.app.data.local.MiscSettings
 import com.lastwave.app.data.local.SettingsPreferences
@@ -73,6 +74,12 @@ class AudioRestoreScanTest {
             val def = secondArg<Boolean>()
             (inMemoryPrefs[key] as? Boolean) ?: def
         }
+        every { prefs.getStringSet(any(), any()) } answers {
+            val key = firstArg<String>()
+            val def = secondArg<Set<String>?>()
+            @Suppress("UNCHECKED_CAST")
+            (inMemoryPrefs[key] as? Set<String>) ?: def
+        }
         every { prefs.edit() } returns editor
         every { editor.putBoolean(any(), any()) } answers {
             val key = firstArg<String>()
@@ -80,13 +87,26 @@ class AudioRestoreScanTest {
             inMemoryPrefs[key] = v
             editor
         }
+        every { editor.putStringSet(any(), any()) } answers {
+            val key = firstArg<String>()
+            val v = secondArg<Set<String>?>()
+            inMemoryPrefs[key] = v?.toSet()
+            editor
+        }
         every { editor.apply() } answers { }
+        every { editor.commit() } returns true
 
         coEvery { dao.getAllList() } coAnswers { stored.toList() }
         coEvery { dao.insert(any()) } coAnswers {
             val track = firstArg<DownloadedTrackEntity>()
+            stored.removeAll { it.trackKey == track.trackKey }
             stored.add(track)
             track.id
+        }
+        coEvery { dao.delete(any()) } coAnswers {
+            val track = firstArg<DownloadedTrackEntity>()
+            stored.removeAll { it.trackKey == track.trackKey && it.filePath == track.filePath }
+            Unit
         }
         coEvery { dao.findByTrackKey(any()) } answers {
             val key = firstArg<String>()
@@ -149,5 +169,63 @@ class AudioRestoreScanTest {
         val result = manager.restoreDownloadsAfterReinstall()
         assertThat(result).isFalse()
         assertThat(manager.isDownloadsScanned()).isFalse()
+    }
+
+    @Test
+    fun syncDownloadsFromStorageWithCount_importsTrackCoverAndMirroredLrcOnce() = runBlocking {
+        every { context.checkPermission(Manifest.permission.READ_MEDIA_AUDIO, any(), any()) } returns PackageManager.PERMISSION_GRANTED
+        val musicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "LastWave").apply { mkdirs() }
+        val downloadsLrcDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "LastWave/Music").apply { mkdirs() }
+        val songId = "dQw4w9WgXcQ"
+        val audioFile = File(musicDir, "Daft Punk - Harder Better [$songId].flac").apply {
+            writeBytes(ByteArray(2048) { 0x42 })
+        }
+        val lrcFile = File(downloadsLrcDir, "Daft Punk - Harder Better [$songId].lrc").apply {
+            writeText("[00:01.00]Work it\n[00:02.00]Make it")
+        }
+        try {
+            val firstCount = manager.syncDownloadsFromStorageWithCount()
+            assertThat(firstCount).isEqualTo(1)
+            assertThat(stored).hasSize(1)
+
+            val track = stored.single()
+            assertThat(track.title).isEqualTo("Harder Better")
+            assertThat(track.artist).isEqualTo("Daft Punk")
+            assertThat(track.artworkUrl).isEqualTo("https://i.ytimg.com/vi/$songId/hqdefault.jpg")
+            assertThat(track.hasLyrics).isTrue()
+            assertThat(track.syncedLyrics).contains("Work it")
+
+            // Second sync skips already-imported tracks without duplicating.
+            val secondCount = manager.syncDownloadsFromStorageWithCount()
+            assertThat(secondCount).isEqualTo(0)
+            assertThat(stored).hasSize(1)
+        } finally {
+            audioFile.delete()
+            lrcFile.delete()
+        }
+    }
+
+    @Test
+    fun syncDownloadsFromStorageWithCount_respectsHiddenHistory() = runBlocking {
+        every { context.checkPermission(Manifest.permission.READ_MEDIA_AUDIO, any(), any()) } returns PackageManager.PERMISSION_GRANTED
+        manager.markDownloadsScanned()
+
+        val musicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "LastWave").apply { mkdirs() }
+        val audioFile = File(musicDir, "Artist - Hidden Track.flac").apply {
+            writeBytes(ByteArray(2048) { 0x55 })
+        }
+        try {
+            assertThat(manager.syncDownloadsFromStorageWithCount()).isEqualTo(1)
+            val imported = stored.single()
+
+            manager.removeFromHistoryOnly(imported)
+            assertThat(stored).isEmpty()
+
+            // Hidden history prevents immediate re-import during background storage sync.
+            assertThat(manager.syncDownloadsFromStorageWithCount()).isEqualTo(0)
+            assertThat(stored).isEmpty()
+        } finally {
+            audioFile.delete()
+        }
     }
 }

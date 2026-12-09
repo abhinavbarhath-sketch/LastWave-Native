@@ -74,6 +74,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         if (isGranted) {
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { trackDownloadManager.get().restoreDownloadsAfterReinstall() }
+                runCatching { trackDownloadManager.get().syncDownloadsFromStorage() }
             }
         }
     }
@@ -392,6 +393,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         if (checkSelfPermission(requiredPermission) == PackageManager.PERMISSION_GRANTED) {
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { trackDownloadManager.get().restoreDownloadsAfterReinstall() }
+                runCatching { trackDownloadManager.get().syncDownloadsFromStorage() }
             }
             return
         }

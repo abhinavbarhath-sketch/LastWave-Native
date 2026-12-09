@@ -245,11 +245,14 @@ jobs:
           grep -q "exportToNetherFlow" app/src/main/java/com/lastwave/app/ui/playlist/PlaylistViewModel.kt
           grep -q "BuildConfig.UPDATE_GITHUB_REPO" app/src/main/java/com/lastwave/app/data/update/AppUpdateManager.kt
           grep -q "forkAppIdSuffix" app/build.gradle.kts
+          grep -q "syncDownloadsFromStorageWithCount" app/src/main/java/com/lastwave/app/data/download/TrackDownloadManagerStorage.kt
+          grep -q "syncStorageDownloads" app/src/main/java/com/lastwave/app/ui/settings/DownloadsScreen.kt
 
           ./gradlew :app:testDebugUnitTest \
             --tests 'com.lastwave.app.playback.SleepTimerStopTest' \
             --tests 'com.lastwave.app.data.playlist.NetherFlowPlaylistExporterTest' \
             --tests 'com.lastwave.app.data.update.AppUpdateManagerTest' \
+            --tests 'com.lastwave.app.data.download.AudioRestoreScanTest' \
             --tests 'com.lastwave.app.ui.playlist.PlaylistMoveTracksTest' \
             --tests 'com.lastwave.app.ui.playlist.PlaylistReorderRequestsTest' \
             --tests 'com.lastwave.app.ui.settings.UiStringsTest' \
@@ -327,6 +330,7 @@ jobs:
           - Verified custom features after sync:
             - Sleep timer fully stops playback (ExoPlayer, Cast, Exclusive USB DAC) when expired
             - Export / Add playlist directly to NetherFlow
+            - Shared storage download sync & audio permission helper for Music/LastWave across installs
           EOF
 
           gh release create "$FORK_VERSION" \

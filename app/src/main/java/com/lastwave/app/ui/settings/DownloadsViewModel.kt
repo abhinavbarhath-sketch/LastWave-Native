@@ -7,6 +7,7 @@ import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lastwave.app.data.download.TrackDownloadManager
+import com.lastwave.app.data.download.hasStoragePermission
 import com.lastwave.app.data.local.db.DownloadedTrackDao
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
 import com.lastwave.app.data.network.NetworkMonitor
@@ -18,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -130,6 +132,12 @@ class DownloadsViewModel @Inject constructor(
 
     private val _deleteEvents = MutableSharedFlow<DeleteEvent>(extraBufferCapacity = 4)
     val deleteEvents: SharedFlow<DeleteEvent> = _deleteEvents.asSharedFlow()
+
+    private val _hasAudioPermission = MutableStateFlow(downloadManager.hasStoragePermission())
+    val hasAudioPermission: StateFlow<Boolean> = _hasAudioPermission.asStateFlow()
+
+    private val _syncEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val syncEvents: SharedFlow<Int> = _syncEvents.asSharedFlow()
 
     val downloadedTracks: StateFlow<List<DownloadedTrackEntity>> =
         downloadedTrackDao.getAll().withDownloadsFallback(emptyList()).stateIn(
@@ -379,9 +387,21 @@ class DownloadsViewModel @Inject constructor(
     }
 
     init {
+        syncStorageDownloads(notifyResult = false)
+    }
+
+    fun refreshAudioPermission() {
+        _hasAudioPermission.value = downloadManager.hasStoragePermission()
+    }
+
+    fun syncStorageDownloads(notifyResult: Boolean = false) {
+        _hasAudioPermission.value = downloadManager.hasStoragePermission()
         launchDownloadAction("sync downloads from storage") {
             downloadManager.restoreDownloadsAfterReinstall()
-            downloadManager.syncDownloadsFromStorage()
+            val imported = downloadManager.syncDownloadsFromStorageWithCount()
+            if (notifyResult) {
+                _syncEvents.emit(imported)
+            }
         }
     }
 

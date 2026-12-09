@@ -492,12 +492,14 @@ internal suspend fun TrackDownloadManager.restoreDownloadsAfterReinstallImpl(): 
             val dirName = currentDownloadDirName()
             val hasPermission = hasStoragePermission()
             if (!hasPermission) {
-                // If storage permission isn't granted yet, don't prompt just for this.
-                // Leave the flag unset and retry on a later launch, unless the folder
-                // is already directly readable on this device (e.g. legacy/custom storage).
+                // Leave the scanned flag unset when full audio permission isn't
+                // granted yet so another LastWave install's files in Music/ can
+                // still be discovered once the user grants READ_MEDIA_AUDIO.
                 val canDirectlyRead = runCatching {
                     downloadSearchDirs(dirName).any { dir ->
-                        dir.exists() && dir.canRead() && dir.listFiles()?.any { it.isFile && it.extension.lowercase() in AUDIO_EXTENSIONS } == true
+                        dir.exists() && dir.canRead() && dir.listFiles()?.any {
+                            it.isFile && it.extension.lowercase() in AUDIO_EXTENSIONS
+                        } == true
                     }
                 }.getOrDefault(false)
                 if (!canDirectlyRead) {
@@ -505,523 +507,447 @@ internal suspend fun TrackDownloadManager.restoreDownloadsAfterReinstallImpl(): 
                 }
             }
 
-            val existingEntities = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList()).toMutableList()
-            val existingPaths = existingEntities.map { it.filePath }.toMutableSet()
-            val existingUris = existingEntities.mapNotNull { it.mediaStoreUri }.toMutableSet()
-            val existingKeys = existingEntities.map { it.trackKey }.toMutableSet()
-            val existingSongIds = mutableSetOf<String>()
-
-            for (entity in existingEntities) {
-                extractSongId(File(entity.filePath).nameWithoutExtension)?.let { existingSongIds.add(it) }
-                extractSongId(entity.title)?.let { existingSongIds.add(it) }
-                entity.artworkUrl?.let { url ->
-                    if (url.contains("i.ytimg.com/vi/")) {
-                        val id = url.substringAfter("i.ytimg.com/vi/").substringBefore("/")
-                        if (id.length == 11) existingSongIds.add(id)
-                    }
-                }
+            syncMutex.withLock {
+                scanStorageDownloadsLocked(dirName = dirName, respectHiddenHistory = false)
             }
 
-            // 1. Scan public download directories on device (active folder + legacy default, incl. subfolders)
-            val musicDirs = downloadSearchDirs(dirName).filter { it.exists() && it.isDirectory }
-            val seenDirs = mutableSetOf<String>()
-            for (musicDir in musicDirs) {
-                if (!seenDirs.add(musicDir.absolutePath)) continue
-                val audioFiles = runCatching {
-                    musicDir.walkTopDown().maxDepth(6)
-                        .filter { file ->
-                            file.isFile &&
-                                file.extension.lowercase() in AUDIO_EXTENSIONS &&
-                                !file.name.lowercase().endsWith(".part") &&
-                                !file.name.lowercase().endsWith(".tmp") &&
-                                !file.name.lowercase().endsWith(".crdownload") &&
-                                !file.name.lowercase().endsWith(".download") &&
-                                !file.name.lowercase().contains(".part.") &&
-                                file.length() >= MIN_VALID_AUDIO_BYTES
-                        }
-                        .toList()
-                }.getOrNull().orEmpty()
-
-                for (file in audioFiles) {
-                    if (file.absolutePath in existingPaths) continue
-                    if (activeFiles.values.any { it.absolutePath == file.absolutePath }) continue
-
-                    val songId = extractSongId(file.nameWithoutExtension)
-                    if (songId != null && songId in existingSongIds) continue
-
-                    val retriever = android.media.MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(file.absolutePath)
-                        val metaTitle = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
-                            ?.trim()?.takeIf { it.isNotBlank() }
-                        val metaArtist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                            ?.trim()?.takeIf { it.isNotBlank() }
-                        val metaAlbum = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                            ?.trim().orEmpty()
-
-                        val (parsedArtist, parsedTitle) = parseArtistAndTitleFromFilename(file.nameWithoutExtension, songId)
-
-                        val rawTitle = metaTitle ?: parsedTitle
-                        val cleanTitle = cleanSongTitle(rawTitle, songId)
-                        val title = cleanTitle.ifBlank { file.nameWithoutExtension }
-
-                        var artist = metaArtist?.takeUnless { ArtistHelper.isPlayCountOrStat(it) }
-                        if (artist.isNullOrBlank()) {
-                            val parentName = file.parentFile?.name.orEmpty()
-                            artist = parentName.takeUnless {
-                                it.isBlank() || it.equals("Singles", ignoreCase = true) ||
-                                    it.equals(dirName, ignoreCase = true) ||
-                                    it.equals(LEGACY_PUBLIC_DIR_NAME, ignoreCase = true) ||
-                                    it.equals("Music", ignoreCase = true) ||
-                                    ArtistHelper.isPlayCountOrStat(it)
-                            } ?: parsedArtist.takeUnless { ArtistHelper.isPlayCountOrStat(it) }
-                            ?: "Unknown Artist"
-                        }
-                        artist = artist.trim().ifBlank { "Unknown Artist" }
-
-                        val trackKey = makeDownloadKey(title, artist)
-                        if (trackKey in existingKeys) continue
-                        if (activeKeys.contains(trackKey)) continue
-
-                        val album = metaAlbum.takeUnless { ArtistHelper.isPlayCountOrStat(it) }.orEmpty()
-                        val durStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        val durMs = durStr?.toLongOrNull() ?: 0L
-                        val bitRateStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)
-                        val bitrateKbps = bitRateStr?.toIntOrNull()?.let { it / 1000 }
-
-                        val ext = file.extension.lowercase()
-                        val isFlac = ext == "flac"
-                        val badge = when (ext) {
-                            "flac" -> "FLAC"
-                            "m4a", "mp4", "aac" -> "M4A AAC"
-                            "mp3" -> if (bitrateKbps != null && bitrateKbps >= 300) "320k MP3" else "MP3"
-                            "opus", "ogg" -> "OPUS"
-                            "wav" -> "WAV"
-                            else -> "AUDIO"
-                        }
-
-                        // Extract embedded cover art or fall back to songId / local image
-                        var artworkUrl: String? = null
-                        val pictureBytes = retriever.embeddedPicture
-                        if (pictureBytes != null && pictureBytes.isNotEmpty()) {
-                            try {
-                                val coversDir = File(context.filesDir, "download_covers").apply { mkdirs() }
-                                val coverFile = File(coversDir, "${trackKey.hashCode().toUInt().toString(16)}.jpg")
-                                if (!coverFile.exists() || coverFile.length() == 0L) {
-                                    coverFile.writeBytes(pictureBytes)
-                                }
-                                artworkUrl = Uri.fromFile(coverFile).toString()
-                            } catch (_: Exception) { }
-                        }
-                        if (artworkUrl == null && !songId.isNullOrBlank()) {
-                            artworkUrl = "https://i.ytimg.com/vi/$songId/hqdefault.jpg"
-                        }
-                        if (artworkUrl == null) {
-                            val companionCover = File(file.parentFile ?: musicDir, "${file.nameWithoutExtension}.jpg")
-                                .takeIf { it.exists() && it.length() > 0 }
-                                ?: File(file.parentFile ?: musicDir, "cover.jpg").takeIf { it.exists() && it.length() > 0 }
-                            if (companionCover != null) {
-                                artworkUrl = Uri.fromFile(companionCover).toString()
-                            }
-                        }
-
-                        // Check companion .lrc lyrics file
-                        val lrcFile = File(file.parentFile ?: musicDir, file.nameWithoutExtension + ".lrc")
-                        val altLrcFile = File(file.parentFile ?: musicDir, sanitizeFilename("$artist - $title") + ".lrc")
-                        val effectiveLrc = when {
-                            lrcFile.exists() && lrcFile.length() > 0 -> lrcFile
-                            altLrcFile.exists() && altLrcFile.length() > 0 -> altLrcFile
-                            else -> null
-                        }
-                        val hasLyrics = effectiveLrc != null
-                        val lrcText = effectiveLrc?.let { runCatching { it.readText() }.getOrNull() }
-
-                        val entity = DownloadedTrackEntity(
-                            trackKey = trackKey,
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            artworkUrl = artworkUrl,
-                            filePath = file.absolutePath,
-                            fileSizeBytes = file.length(),
-                            formatBadge = badge,
-                            durationMs = durMs,
-                            bitrateKbps = bitrateKbps,
-                            isLossless = isFlac,
-                            hasLyrics = hasLyrics,
-                            syncedLyrics = if (lrcText?.contains("[") == true) lrcText else null,
-                            plainLyrics = if (lrcText?.contains("[") != true) lrcText else null,
-                            lrcFilePath = effectiveLrc?.absolutePath,
-                            downloadedAtMillis = file.lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(),
-                        )
-                        downloadedTrackDao.insert(entity)
-                        existingPaths.add(file.absolutePath)
-                        existingKeys.add(trackKey)
-                        if (songId != null) existingSongIds.add(songId)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (oom: OutOfMemoryError) {
-                        android.util.Log.e("TrackDownloadManager", "Skipping file after OOM: ${file.name}", oom)
-                    } catch (e: Exception) {
-                        android.util.Log.e("TrackDownloadManager", "Failed to restore file: ${file.name}", e)
-                    } finally {
-                        runCatching { retriever.release() }
-                    }
-                }
+            // Only mark as completely scanned when storage permission is granted
+            // so cross-app public Music/ entries aren't permanently skipped.
+            if (hasPermission) {
+                markDownloadsScanned()
             }
-
-            // 2. Query MediaStore for audio items in the download folders (active + legacy)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val projection = arrayOf(
-                    MediaStore.Audio.Media._ID,
-                    MediaStore.Audio.Media.TITLE,
-                    MediaStore.Audio.Media.ARTIST,
-                    MediaStore.Audio.Media.ALBUM,
-                    MediaStore.Audio.Media.DURATION,
-                    MediaStore.Audio.Media.SIZE,
-                    MediaStore.Audio.Media.MIME_TYPE,
-                    MediaStore.Audio.Media.RELATIVE_PATH,
-                    MediaStore.Audio.Media.DISPLAY_NAME,
-                    MediaStore.Audio.Media.DATE_ADDED,
-                )
-                val selection: String
-                val selectionArgs: Array<String>
-                if (dirName != LEGACY_PUBLIC_DIR_NAME) {
-                    selection = "(${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?)"
-                    selectionArgs = arrayOf("Music/$dirName%", "Music/$LEGACY_PUBLIC_DIR_NAME%")
-                } else {
-                    selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
-                    selectionArgs = arrayOf("Music/$dirName%")
-                }
-
-                runCatching {
-                    context.contentResolver.query(
-                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                        projection,
-                        selection,
-                        selectionArgs,
-                        null,
-                    )?.use { cursor ->
-                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                        val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                        val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                        val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                        val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                        val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-                        val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
-                        val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-                        val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
-
-                        while (cursor.moveToNext()) {
-                            val id = cursor.getLong(idCol)
-                            val uri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString())
-                            if (uri.toString() in existingUris) continue
-                            if (activeUris.values.any { it.toString() == uri.toString() }) continue
-
-                            val displayName = cursor.getString(nameCol).orEmpty()
-                            val songId = extractSongId(displayName.substringBeforeLast('.'))
-                            if (songId != null && songId in existingSongIds) continue
-
-                            val rawTitle = cursor.getString(titleCol) ?: displayName.substringBeforeLast('.').ifBlank { "Unknown Track" }
-                            val rawArtist = cursor.getString(artistCol) ?: "Unknown Artist"
-                            val rawAlbum = cursor.getString(albumCol).orEmpty()
-
-                            val cleanTitle = cleanSongTitle(rawTitle, songId)
-                            val title = cleanTitle.ifBlank { "Unknown Track" }
-                            val artist = rawArtist.trim()
-                                .takeUnless { ArtistHelper.isPlayCountOrStat(it) }
-                                ?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
-                            val trackKey = makeDownloadKey(title, artist)
-                            if (trackKey in existingKeys) continue
-                            if (activeKeys.contains(trackKey)) continue
-
-                            val album = rawAlbum.trim().takeUnless { ArtistHelper.isPlayCountOrStat(it) }.orEmpty()
-                            val durMs = cursor.getLong(durCol)
-                            val size = cursor.getLong(sizeCol)
-                            if (size < MIN_VALID_AUDIO_BYTES) continue
-
-                            val mime = cursor.getString(mimeCol).orEmpty().lowercase()
-                            val date = cursor.getLong(dateCol) * 1000L
-
-                            val isFlac = mime.contains("flac")
-                            val isM4a = mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")
-                            val isMp3 = mime.contains("mp3") || mime.contains("mpeg")
-                            val isOpus = mime.contains("opus") || mime.contains("ogg")
-
-                            val badge = when {
-                                isFlac -> "FLAC"
-                                isM4a -> "M4A AAC"
-                                isMp3 -> "320k MP3"
-                                isOpus -> "OPUS"
-                                else -> "AUDIO"
-                            }
-
-                            var artworkUrl: String? = null
-                            val retriever = android.media.MediaMetadataRetriever()
-                            try {
-                                retriever.setDataSource(context, uri)
-                                val pictureBytes = retriever.embeddedPicture
-                                if (pictureBytes != null && pictureBytes.isNotEmpty()) {
-                                    val coversDir = File(context.filesDir, "download_covers").apply { mkdirs() }
-                                    val coverFile = File(coversDir, "${trackKey.hashCode().toUInt().toString(16)}.jpg")
-                                    if (!coverFile.exists() || coverFile.length() == 0L) {
-                                        coverFile.writeBytes(pictureBytes)
-                                    }
-                                    artworkUrl = Uri.fromFile(coverFile).toString()
-                                }
-                            } catch (_: Exception) {
-                            } finally {
-                                runCatching { retriever.release() }
-                            }
-                            if (artworkUrl == null && !songId.isNullOrBlank()) {
-                                artworkUrl = "https://i.ytimg.com/vi/$songId/hqdefault.jpg"
-                            }
-
-                            val entity = DownloadedTrackEntity(
-                                trackKey = trackKey,
-                                title = title,
-                                artist = artist,
-                                album = album,
-                                artworkUrl = artworkUrl,
-                                filePath = uri.toString(),
-                                mediaStoreUri = uri.toString(),
-                                fileSizeBytes = size,
-                                formatBadge = badge,
-                                durationMs = durMs,
-                                isLossless = isFlac,
-                                downloadedAtMillis = if (date > 0) date else System.currentTimeMillis(),
-                            )
-                            downloadedTrackDao.insert(entity)
-                            existingUris.add(uri.toString())
-                            existingKeys.add(trackKey)
-                            if (songId != null) existingSongIds.add(songId)
-                        }
-                    }
-                }
-            }
-
-            // Only mark as successfully scanned when the complete routine finishes without uncaught error
-            markDownloadsScanned()
-            true
+            hasPermission
         }
     }
 
-internal suspend fun TrackDownloadManager.syncDownloadsFromStorageImpl() = withContext(Dispatchers.IO) {
+internal suspend fun TrackDownloadManager.syncDownloadsFromStorageImpl() {
+        syncDownloadsFromStorageWithCountImpl()
+    }
+
+internal suspend fun TrackDownloadManager.syncDownloadsFromStorageWithCountImpl(): Int = withContext(Dispatchers.IO) {
         runCatching { restoreDownloadsAfterReinstall() }
         runCatching { repairCorruptedDownloadMetadata() }
-        val existingEntities = downloadedTrackDao.getAllList().toMutableList()
-        // Storage scans can discover new downloads, but must also reconcile
-        // rows whose files were removed outside LastWave (for example in a
-        // file manager). Otherwise Room keeps showing a song that no longer
-        // exists on disk forever.
-        val missingTracks = existingEntities.filter { recordedAudioAvailability(it) == false }
-        for (track in missingTracks) {
-            // The audio is gone; drop its companion lyrics file too.
-            runCatching { deleteFileIfRecorded(track.lrcFilePath) }
-            forgetOfflineSidecar(track)
-            downloadedTrackDao.delete(track)
+        syncMutex.withLock {
+            val existingEntities = downloadedTrackDao.getAllList()
+            // Reconcile rows whose files were removed outside LastWave.
+            val missingTracks = existingEntities.filter { recordedAudioAvailability(it) == false }
+            for (track in missingTracks) {
+                runCatching { deleteFileIfRecorded(track.lrcFilePath) }
+                forgetOfflineSidecar(track)
+                downloadedTrackDao.delete(track)
+            }
+            val dirName = currentDownloadDirName()
+            scanStorageDownloadsLocked(dirName = dirName, respectHiddenHistory = true)
         }
-        existingEntities.removeAll(missingTracks.toSet())
-        val existingPaths = existingEntities.map { it.filePath }.toMutableSet()
-        val existingUris = existingEntities.mapNotNull { it.mediaStoreUri }.toMutableSet()
-        val existingKeys = existingEntities.map { makeDownloadKey(it.title, it.artist) }.toMutableSet()
-        // Songs removed with "History only" keep their file; don't re-import them.
-        val hidden = hiddenHistory()
-        val dirName = currentDownloadDirName()
+    }
 
-        // 1. Scan download directories on device (active folder + legacy default, incl. subfolders)
-        val musicDirs = downloadSearchDirs(dirName).filter { it.exists() && it.isDirectory }
-        val seenDirs = mutableSetOf<String>()
-        val audioExtensions = setOf("flac", "m4a", "mp3", "opus", "ogg", "webm")
-        for (musicDir in musicDirs) {
-            if (!seenDirs.add(musicDir.absolutePath)) continue
-            val audioFiles = musicDir.walkTopDown().maxDepth(6)
-                .filter { file -> file.isFile && file.extension.lowercase() in audioExtensions }
+/**
+ * Shared public-storage scanner used by both initial reinstall restore and ongoing
+ * storage/cross-app sync. Caller must hold [syncMutex]. Returns the number of newly
+ * imported tracks.
+ */
+private suspend fun TrackDownloadManager.scanStorageDownloadsLocked(
+    dirName: String,
+    respectHiddenHistory: Boolean,
+): Int {
+    val existingEntities = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+    val existingPaths = existingEntities.map { it.filePath }.toMutableSet()
+    val existingUris = existingEntities.mapNotNull { it.mediaStoreUri }.toMutableSet()
+    val existingKeys = existingEntities.flatMap {
+        listOf(it.trackKey, makeDownloadKey(it.title, it.artist))
+    }.filter { it.isNotBlank() }.toMutableSet()
+    val existingSongIds = mutableSetOf<String>()
+
+    for (entity in existingEntities) {
+        extractSongId(File(entity.filePath).nameWithoutExtension)?.let { existingSongIds.add(it) }
+        extractSongId(entity.title)?.let { existingSongIds.add(it) }
+        entity.artworkUrl?.let { url ->
+            if (url.contains("i.ytimg.com/vi/")) {
+                val id = url.substringAfter("i.ytimg.com/vi/").substringBefore("/")
+                if (id.length == 11) existingSongIds.add(id)
+            }
+        }
+    }
+
+    val hidden = if (respectHiddenHistory) hiddenHistory() else null
+    var importedCount = 0
+
+    // 1. Scan public download directories on device (active folder + legacy default, incl. subfolders)
+    val musicDirs = downloadSearchDirs(dirName).filter { it.exists() && it.isDirectory }
+    val seenDirs = mutableSetOf<String>()
+    for (musicDir in musicDirs) {
+        if (!seenDirs.add(musicDir.absolutePath)) continue
+        val audioFiles = runCatching {
+            musicDir.walkTopDown().maxDepth(6)
+                .filter { file ->
+                    file.isFile &&
+                        file.extension.lowercase() in AUDIO_EXTENSIONS &&
+                        !file.name.lowercase().endsWith(".part") &&
+                        !file.name.lowercase().endsWith(".tmp") &&
+                        !file.name.lowercase().endsWith(".crdownload") &&
+                        !file.name.lowercase().endsWith(".download") &&
+                        !file.name.lowercase().contains(".part.") &&
+                        file.length() >= MIN_VALID_AUDIO_BYTES
+                }
                 .toList()
+        }.getOrNull().orEmpty()
 
-            for (file in audioFiles) {
-                if (file.absolutePath in existingPaths) continue
-                if (file.absolutePath in hidden.refs) continue
+        for (file in audioFiles) {
+            if (file.absolutePath in existingPaths) continue
+            if (hidden != null && file.absolutePath in hidden.refs) continue
+            if (activeFiles.values.any { it.absolutePath == file.absolutePath }) continue
+
+            val songId = extractSongId(file.nameWithoutExtension)
+            if (songId != null && songId in existingSongIds) continue
+
+            try {
+                var metaTitle: String? = null
+                var metaArtist: String? = null
+                var metaAlbum = ""
+                var durMs = 0L
+                var bitrateKbps: Int? = null
+                var embeddedPicture: ByteArray? = null
 
                 val retriever = android.media.MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(file.absolutePath)
-                    val rawTitle = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
-                        ?.ifBlank { null } ?: file.nameWithoutExtension.substringAfter(" - ").ifBlank { file.nameWithoutExtension }
-                    val rawArtist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                        ?.ifBlank { null } ?: file.nameWithoutExtension.substringBefore(" - ").ifBlank { "Unknown Artist" }
-                    val rawAlbum = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty()
-                    // Never import counter strings as metadata; fall back to
-                    // filename/folder rather than "15 ml listens".
-                    val title = rawTitle.trim().takeIf { it.isNotBlank() } ?: file.nameWithoutExtension
-                    var artist = rawArtist.trim().takeUnless { ArtistHelper.isPlayCountOrStat(it) }
-                    if (artist.isNullOrBlank()) {
-                        val parentName = file.parentFile?.name.orEmpty()
-                        artist = parentName.takeUnless {
-                            it.isBlank() || it.equals("Singles", ignoreCase = true) ||
-                                it.equals(dirName, ignoreCase = true) ||
-                                it.equals("Music", ignoreCase = true) ||
-                                ArtistHelper.isPlayCountOrStat(it)
-                        } ?: file.nameWithoutExtension.substringBefore(" - ")
-                            .takeUnless { ArtistHelper.isPlayCountOrStat(it) }
+                    metaTitle = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
+                        ?.trim()?.takeIf { it.isNotBlank() }
+                    metaArtist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                        ?.trim()?.takeIf { it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) }
+                    metaAlbum = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                        ?.trim().orEmpty()
+                    durMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 0L
+                    bitrateKbps = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                        ?.toIntOrNull()?.let { it / 1000 }
+                    embeddedPicture = runCatching { retriever.embeddedPicture }.getOrNull()
+                } catch (_: Exception) {
+                    // Fall back to filename / folder / companion files when MediaMetadataRetriever rejects a file.
+                } finally {
+                    runCatching { retriever.release() }
+                }
+
+                val (parsedArtist, parsedTitle) = parseArtistAndTitleFromFilename(file.nameWithoutExtension, songId)
+                val rawTitle = metaTitle ?: parsedTitle
+                val title = cleanSongTitle(rawTitle, songId).ifBlank { file.nameWithoutExtension }
+
+                var artist = metaArtist?.takeUnless { ArtistHelper.isPlayCountOrStat(it) }
+                if (artist.isNullOrBlank()) {
+                    val parentName = file.parentFile?.name.orEmpty()
+                    artist = parentName.takeUnless {
+                        it.isBlank() || it.equals("Singles", ignoreCase = true) ||
+                            it.equals(dirName, ignoreCase = true) ||
+                            it.equals(LEGACY_PUBLIC_DIR_NAME, ignoreCase = true) ||
+                            it.equals("Music", ignoreCase = true) ||
+                            ArtistHelper.isPlayCountOrStat(it)
+                    } ?: parsedArtist.takeUnless { ArtistHelper.isPlayCountOrStat(it) }
                         ?: "Unknown Artist"
+                }
+                artist = artist.trim().ifBlank { "Unknown Artist" }
+
+                val trackKey = makeDownloadKey(title, artist)
+                if (trackKey in existingKeys) continue
+                if (hidden != null && (trackKey in hidden.keys || makeDownloadKey(rawTitle, artist) in hidden.keys)) continue
+                if (activeKeys.contains(trackKey)) continue
+
+                val album = metaAlbum.takeUnless { ArtistHelper.isPlayCountOrStat(it) }.orEmpty()
+                val ext = file.extension.lowercase()
+                val isFlac = ext == "flac"
+                val badge = formatBadgeForExtension(ext, bitrateKbps)
+
+                var artworkUrl = persistEmbeddedCover(embeddedPicture, trackKey)
+                if (artworkUrl == null && !songId.isNullOrBlank()) {
+                    artworkUrl = "https://i.ytimg.com/vi/$songId/hqdefault.jpg"
+                }
+                if (artworkUrl == null) {
+                    val companionCover = File(file.parentFile ?: musicDir, "${file.nameWithoutExtension}.jpg")
+                        .takeIf { it.exists() && it.length() > 0 }
+                        ?: File(file.parentFile ?: musicDir, "cover.jpg").takeIf { it.exists() && it.length() > 0 }
+                    if (companionCover != null) {
+                        artworkUrl = Uri.fromFile(companionCover).toString()
                     }
-                    artist = artist!!.trim().ifBlank { "Unknown Artist" }
+                }
+
+                val effectiveLrc = findCompanionLrcFile(file, musicDir, dirName, artist, title)
+                val hasLyrics = effectiveLrc != null
+                val lrcText = effectiveLrc?.let { runCatching { it.readText() }.getOrNull() }
+
+                val entity = DownloadedTrackEntity(
+                    trackKey = trackKey,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    artworkUrl = artworkUrl,
+                    filePath = file.absolutePath,
+                    fileSizeBytes = file.length(),
+                    formatBadge = badge,
+                    durationMs = durMs,
+                    bitrateKbps = bitrateKbps,
+                    isLossless = isFlac,
+                    hasLyrics = hasLyrics,
+                    syncedLyrics = if (lrcText?.contains("[") == true) lrcText else null,
+                    plainLyrics = if (lrcText?.contains("[") != true) lrcText else null,
+                    lrcFilePath = effectiveLrc?.absolutePath,
+                    downloadedAtMillis = file.lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(),
+                )
+                downloadedTrackDao.insert(entity)
+                existingPaths.add(file.absolutePath)
+                existingKeys.add(trackKey)
+                if (songId != null) existingSongIds.add(songId)
+                importedCount++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (oom: OutOfMemoryError) {
+                android.util.Log.e("TrackDownloadManager", "Skipping file after OOM: ${file.name}", oom)
+            } catch (e: Exception) {
+                android.util.Log.e("TrackDownloadManager", "Failed to sync file: ${file.name}", e)
+            }
+        }
+    }
+
+    // 2. Query MediaStore for audio items in the download folders (active + legacy)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.DATE_ADDED,
+        )
+        val selection: String
+        val selectionArgs: Array<String>
+        if (dirName != LEGACY_PUBLIC_DIR_NAME) {
+            selection = "(${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?)"
+            selectionArgs = arrayOf("Music/$dirName%", "Music/$LEGACY_PUBLIC_DIR_NAME%")
+        } else {
+            selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
+            selectionArgs = arrayOf("Music/$dirName%")
+        }
+
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
+                val relPathCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val uri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString())
+                    if (uri.toString() in existingUris) continue
+                    if (hidden != null && uri.toString() in hidden.refs) continue
+                    if (activeUris.values.any { it.toString() == uri.toString() }) continue
+
+                    val displayName = cursor.getString(nameCol).orEmpty()
+                    val baseName = displayName.substringBeforeLast('.')
+                    val songId = extractSongId(baseName)
+                    if (songId != null && songId in existingSongIds) continue
+
+                    val (parsedArtist, parsedTitle) = parseArtistAndTitleFromFilename(baseName, songId)
+                    val metaTitle = cursor.getString(titleCol)?.trim()?.takeIf { it.isNotBlank() }
+                    val metaArtist = cursor.getString(artistCol)?.trim()
+                        ?.takeIf { it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) }
+                    val rawTitle = metaTitle ?: parsedTitle.ifBlank { "Unknown Track" }
+                    val title = cleanSongTitle(rawTitle, songId).ifBlank { "Unknown Track" }
+                    val artist = (metaArtist ?: parsedArtist)
+                        .trim()
+                        .takeUnless { ArtistHelper.isPlayCountOrStat(it) }
+                        ?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
                     val trackKey = makeDownloadKey(title, artist)
                     if (trackKey in existingKeys) continue
-                    if (trackKey in hidden.keys) continue
+                    if (hidden != null && (trackKey in hidden.keys || makeDownloadKey(rawTitle, artist) in hidden.keys)) continue
+                    if (activeKeys.contains(trackKey)) continue
 
-                    val album = rawAlbum.trim().takeUnless { ArtistHelper.isPlayCountOrStat(it) }.orEmpty()
-                    val durStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    val durMs = durStr?.toLongOrNull() ?: 0L
-                    val bitRateStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)
-                    val bitrateKbps = bitRateStr?.toIntOrNull()?.let { it / 1000 }
+                    val album = cursor.getString(albumCol).orEmpty().trim()
+                        .takeUnless { ArtistHelper.isPlayCountOrStat(it) }.orEmpty()
+                    val durMs = cursor.getLong(durCol)
+                    val size = cursor.getLong(sizeCol)
+                    if (size < MIN_VALID_AUDIO_BYTES) continue
 
-                    val ext = file.extension.lowercase()
-                    val badge = when (ext) {
-                        "flac" -> "FLAC"
-                        "m4a", "mp4", "aac" -> "M4A AAC"
-                        "mp3" -> "320k MP3"
-                        "opus", "ogg" -> "OPUS"
-                        else -> "AUDIO"
+                    val mime = cursor.getString(mimeCol).orEmpty().lowercase()
+                    val relPath = cursor.getString(relPathCol).orEmpty()
+                    val date = cursor.getLong(dateCol) * 1000L
+
+                    val isFlac = mime.contains("flac")
+                    val badge = formatBadgeForMime(mime)
+
+                    var artworkUrl: String? = null
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, uri)
+                        artworkUrl = persistEmbeddedCover(retriever.embeddedPicture, trackKey)
+                    } catch (_: Exception) {
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                    if (artworkUrl == null && !songId.isNullOrBlank()) {
+                        artworkUrl = "https://i.ytimg.com/vi/$songId/hqdefault.jpg"
                     }
 
-                    val lrcFile = File(file.parentFile ?: musicDir, file.nameWithoutExtension + ".lrc")
-                    val hasLyrics = lrcFile.exists() && lrcFile.length() > 0
-                    val lrcText = if (hasLyrics) runCatching { lrcFile.readText() }.getOrNull() else null
+                    val effectiveLrc = findCompanionLrcFromRelativePath(relPath, baseName, dirName, artist, title)
+                    val hasLyrics = effectiveLrc != null
+                    val lrcText = effectiveLrc?.let { runCatching { it.readText() }.getOrNull() }
 
                     val entity = DownloadedTrackEntity(
                         trackKey = trackKey,
                         title = title,
                         artist = artist,
                         album = album,
-                        filePath = file.absolutePath,
-                        fileSizeBytes = file.length(),
+                        artworkUrl = artworkUrl,
+                        filePath = uri.toString(),
+                        mediaStoreUri = uri.toString(),
+                        fileSizeBytes = size,
                         formatBadge = badge,
                         durationMs = durMs,
-                        bitrateKbps = bitrateKbps,
-                        isLossless = ext == "flac",
+                        isLossless = isFlac,
                         hasLyrics = hasLyrics,
                         syncedLyrics = if (lrcText?.contains("[") == true) lrcText else null,
                         plainLyrics = if (lrcText?.contains("[") != true) lrcText else null,
-                        lrcFilePath = if (hasLyrics) lrcFile.absolutePath else null,
-                        downloadedAtMillis = file.lastModified(),
+                        lrcFilePath = effectiveLrc?.absolutePath,
+                        downloadedAtMillis = if (date > 0) date else System.currentTimeMillis(),
                     )
                     downloadedTrackDao.insert(entity)
-                    existingPaths.add(file.absolutePath)
+                    existingUris.add(uri.toString())
                     existingKeys.add(trackKey)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (oom: OutOfMemoryError) {
-                    // One corrupt/huge file's metadata must not abort the
-                    // whole sync or kill the process — skip it.
-                    android.util.Log.e("TrackDownloadManager", "Skipping file after OOM: ${file.name}", oom)
-                } catch (e: Exception) {
-                    android.util.Log.e("TrackDownloadManager", "Failed to import file: ${file.name}", e)
-                } finally {
-                    runCatching { retriever.release() }
-                }
-            }
-        }
-
-        // 2. Query MediaStore for items in the download folders (active + legacy)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val projection = arrayOf(
-                MediaStore.Audio.Media._ID,
-                MediaStore.Audio.Media.TITLE,
-                MediaStore.Audio.Media.ARTIST,
-                MediaStore.Audio.Media.ALBUM,
-                MediaStore.Audio.Media.DURATION,
-                MediaStore.Audio.Media.SIZE,
-                MediaStore.Audio.Media.MIME_TYPE,
-                MediaStore.Audio.Media.RELATIVE_PATH,
-                MediaStore.Audio.Media.DATE_ADDED,
-            )
-            val selection: String
-            val selectionArgs: Array<String>
-            if (dirName != LEGACY_PUBLIC_DIR_NAME) {
-                selection = "(${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?)"
-                selectionArgs = arrayOf("Music/$dirName%", "Music/$LEGACY_PUBLIC_DIR_NAME%")
-            } else {
-                selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
-                selectionArgs = arrayOf("Music/$dirName%")
-            }
-
-            runCatching {
-                context.contentResolver.query(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                    projection,
-                    selection,
-                    selectionArgs,
-                    null,
-                )?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                    val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                    val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                    val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-                    val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
-                    val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
-
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(idCol)
-                        val uri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString())
-                        if (uri.toString() in existingUris) continue
-                        if (uri.toString() in hidden.refs) continue
-
-                        val rawTitle = cursor.getString(titleCol) ?: "Unknown Track"
-                        val rawArtist = cursor.getString(artistCol) ?: "Unknown Artist"
-                        val rawAlbum = cursor.getString(albumCol).orEmpty()
-                        val title = rawTitle.trim().takeIf { it.isNotBlank() } ?: "Unknown Track"
-                        val artist = rawArtist.trim()
-                            .takeUnless { ArtistHelper.isPlayCountOrStat(it) }
-                            ?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
-                        val trackKey = makeDownloadKey(title, artist)
-                        if (trackKey in existingKeys) continue
-                        if (trackKey in hidden.keys) continue
-
-                        val album = rawAlbum.trim()
-                            .takeUnless { ArtistHelper.isPlayCountOrStat(it) }.orEmpty()
-                        val durMs = cursor.getLong(durCol)
-                        val size = cursor.getLong(sizeCol)
-                        val mime = cursor.getString(mimeCol).orEmpty().lowercase()
-                        val date = cursor.getLong(dateCol) * 1000L
-
-                        val isFlac = mime.contains("flac")
-                        val isM4a = mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")
-                        val isMp3 = mime.contains("mp3") || mime.contains("mpeg")
-                        val isOpus = mime.contains("opus") || mime.contains("ogg")
-
-                        val badge = when {
-                            isFlac -> "FLAC"
-                            isM4a -> "M4A AAC"
-                            isMp3 -> "320k MP3"
-                            isOpus -> "OPUS"
-                            else -> "AUDIO"
-                        }
-
-                        val entity = DownloadedTrackEntity(
-                            trackKey = trackKey,
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            filePath = uri.toString(),
-                            mediaStoreUri = uri.toString(),
-                            fileSizeBytes = size,
-                            formatBadge = badge,
-                            durationMs = durMs,
-                            isLossless = isFlac,
-                            downloadedAtMillis = if (date > 0) date else System.currentTimeMillis(),
-                        )
-                downloadedTrackDao.insert(entity)
-                        existingUris.add(uri.toString())
-                        existingKeys.add(trackKey)
-                    }
+                    if (songId != null) existingSongIds.add(songId)
+                    importedCount++
                 }
             }
         }
     }
+
+    return importedCount
+}
+
+private fun TrackDownloadManager.persistEmbeddedCover(pictureBytes: ByteArray?, trackKey: String): String? {
+    if (pictureBytes == null || pictureBytes.isEmpty()) return null
+    return runCatching {
+        val coversDir = File(context.filesDir, "download_covers").apply { mkdirs() }
+        val coverFile = File(coversDir, "${trackKey.hashCode().toUInt().toString(16)}.jpg")
+        if (!coverFile.exists() || coverFile.length() == 0L) {
+            coverFile.writeBytes(pictureBytes)
+        }
+        Uri.fromFile(coverFile).toString()
+    }.getOrNull()
+}
+
+private fun formatBadgeForExtension(ext: String, bitrateKbps: Int?): String = when (ext) {
+    "flac" -> "FLAC"
+    "m4a", "mp4", "aac" -> "M4A AAC"
+    "mp3" -> if (bitrateKbps != null && bitrateKbps >= 300) "320k MP3" else "MP3"
+    "opus", "ogg" -> "OPUS"
+    "wav" -> "WAV"
+    else -> "AUDIO"
+}
+
+private fun formatBadgeForMime(mime: String): String = when {
+    mime.contains("flac") -> "FLAC"
+    mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") -> "M4A AAC"
+    mime.contains("mp3") || mime.contains("mpeg") -> "320k MP3"
+    mime.contains("opus") || mime.contains("ogg") -> "OPUS"
+    mime.contains("wav") -> "WAV"
+    else -> "AUDIO"
+}
+
+private fun TrackDownloadManager.findCompanionLrcFile(
+    audioFile: File,
+    musicDir: File,
+    dirName: String,
+    artist: String,
+    title: String,
+): File? {
+    val parent = audioFile.parentFile ?: musicDir
+    val subpath = runCatching {
+        val rel = parent.relativeToOrNull(musicDir)?.path?.replace('\\', '/')?.trim('/')
+        if (rel.isNullOrBlank() || rel == ".") "" else rel
+    }.getOrDefault("")
+    return findLrcInCandidateDirs(
+        candidateDirs = buildLrcCandidateDirs(parent, dirName, subpath),
+        baseName = audioFile.nameWithoutExtension,
+        artist = artist,
+        title = title,
+    )
+}
+
+private fun TrackDownloadManager.findCompanionLrcFromRelativePath(
+    relativePath: String,
+    baseName: String,
+    dirName: String,
+    artist: String,
+    title: String,
+): File? {
+    val cleanRel = relativePath.replace('\\', '/').trim('/')
+    val subpath = cleanRel.removePrefix("Music/$dirName")
+        .removePrefix("Music/$LEGACY_PUBLIC_DIR_NAME")
+        .trim('/')
+    val musicDir = runCatching {
+        if (cleanRel.isNotBlank()) {
+            File(Environment.getExternalStorageDirectory(), cleanRel)
+        } else null
+    }.getOrNull()
+    return findLrcInCandidateDirs(
+        candidateDirs = buildLrcCandidateDirs(musicDir, dirName, subpath),
+        baseName = baseName,
+        artist = artist,
+        title = title,
+    )
+}
+
+private fun TrackDownloadManager.buildLrcCandidateDirs(
+    primaryDir: File?,
+    dirName: String,
+    subpath: String,
+): List<File> = buildList {
+    if (primaryDir != null) add(primaryDir)
+    val downloadsRoot = runCatching {
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    }.getOrNull()
+    if (downloadsRoot != null) {
+        val folderNames = listOf(dirName, LEGACY_PUBLIC_DIR_NAME).distinct()
+        for (folder in folderNames) {
+            val base = File(downloadsRoot, "$folder/Music")
+            add(if (subpath.isNotBlank()) File(base, subpath) else base)
+        }
+    }
+}
+
+private fun TrackDownloadManager.findLrcInCandidateDirs(
+    candidateDirs: List<File>,
+    baseName: String,
+    artist: String,
+    title: String,
+): File? {
+    val names = listOf(
+        "$baseName.lrc",
+        sanitizeFilename("$artist - $title") + ".lrc",
+    ).distinct()
+    for (dir in candidateDirs) {
+        if (!dir.isDirectory) continue
+        for (name in names) {
+            val f = File(dir, name)
+            if (f.exists() && f.isFile && f.length() > 0L) return f
+        }
+    }
+    return null
+}
 
     /**
      * Returns true if any recorded audio reference is still readable, false

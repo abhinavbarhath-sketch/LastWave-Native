@@ -301,6 +301,7 @@ class TrackDownloadManager internal constructor(
     internal val downloadSlots = Semaphore(MAX_CONCURRENT_DOWNLOADS)
     internal val youtubeResolveGate = Semaphore(MAX_CONCURRENT_YOUTUBE_RESOLVES)
     internal val restoreMutex = Mutex()
+    internal val syncMutex = Mutex()
 
     internal val _downloads = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
     val downloads: StateFlow<Map<String, DownloadProgress>> = _downloads.asStateFlow()
@@ -310,7 +311,10 @@ class TrackDownloadManager internal constructor(
     internal val hiddenRefsLock = Any()
 
     suspend fun restoreDownloadsAfterReinstall(): Boolean = restoreDownloadsAfterReinstallImpl()
-    suspend fun syncDownloadsFromStorage() = syncDownloadsFromStorageImpl()
+    suspend fun syncDownloadsFromStorage() {
+        syncDownloadsFromStorageWithCountImpl()
+    }
+    suspend fun syncDownloadsFromStorageWithCount(): Int = syncDownloadsFromStorageWithCountImpl()
     suspend fun removeFromHistoryOnly(track: DownloadedTrackEntity) = removeFromHistoryOnlyImpl(track)
     suspend fun clearHistoryOnly() = clearHistoryOnlyImpl()
     suspend fun deleteDownloadedTrack(track: DownloadedTrackEntity) = deleteDownloadedTrackImpl(track)

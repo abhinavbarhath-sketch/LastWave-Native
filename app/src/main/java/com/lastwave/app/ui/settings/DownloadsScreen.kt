@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
@@ -82,11 +83,15 @@ import androidx.compose.material3.TextButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 
 import androidx.compose.ui.Modifier
@@ -156,6 +161,7 @@ fun DownloadsScreen(
     val useAlbumArtistForFolders by viewModel.useAlbumArtistForFolders.collectAsStateWithLifecycle()
     val primaryArtistOnly by viewModel.primaryArtistOnly.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
     val activeDownloads = activeDownloadsMap.values.filter { !it.isFinished && it.error == null }
 
     val haptic = LocalHapticFeedback.current
@@ -184,6 +190,34 @@ fun DownloadsScreen(
     var showLocationDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.refreshAudioPermission()
+        if (granted) {
+            viewModel.syncStorageDownloads(notifyResult = true)
+        }
+    }
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.syncStorageDownloads(notifyResult = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.syncEvents.collect { importedCount ->
+            val msg = if (importedCount > 0) {
+                context.getString(R.string.dl_sync_imported, importedCount)
+            } else {
+                context.getString(R.string.dl_sync_up_to_date)
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     val downloadTreeUri by viewModel.downloadTreeUri.collectAsStateWithLifecycle()
     val hasCustomLocation = downloadTreeUri.isNotBlank()
     // Human-readable custom label; null when on the default location or the
@@ -443,6 +477,20 @@ fun DownloadsScreen(
                                     showOrganizationDialog = true
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.dl_sync_storage)) },
+                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                onClick = {
+                                    showOptionsMenu = false
+                                    if (hasAudioPermission) {
+                                        viewModel.syncStorageDownloads(notifyResult = true)
+                                    } else {
+                                        audioPermissionLauncher.launch(
+                                            com.lastwave.app.data.download.TrackDownloadManager.getRequiredAudioPermission(),
+                                        )
+                                    }
+                                },
+                            )
                             if (tracks.isNotEmpty()) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.dl_clear_history_only)) },
@@ -492,6 +540,45 @@ fun DownloadsScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
+                    }
+                }
+            }
+
+            // Audio permission banner (needed on Android 10+ to share Music/LastWave downloads across installs)
+            if (!hasAudioPermission) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.dl_audio_permission_banner, downloadFolder),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                audioPermissionLauncher.launch(
+                                    com.lastwave.app.data.download.TrackDownloadManager.getRequiredAudioPermission(),
+                                )
+                            },
+                        ) {
+                            Text(stringResource(R.string.dl_grant_access))
+                        }
                     }
                 }
             }
