@@ -483,11 +483,14 @@ fun TrackDownloadManager.getRequiredAudioPermission(): String = TrackDownloadMan
 fun TrackDownloadManager.hasStoragePermission(): Boolean =
         ContextCompat.checkSelfPermission(context, getRequiredAudioPermission()) == PackageManager.PERMISSION_GRANTED
 
-internal suspend fun TrackDownloadManager.restoreDownloadsAfterReinstallImpl(): Boolean = withContext(Dispatchers.IO) {
-        if (isDownloadsScanned()) return@withContext true
+internal suspend fun TrackDownloadManager.restoreDownloadsAfterReinstallImpl(): Boolean =
+        restoreDownloadsAfterReinstallWithCount().first
+
+private suspend fun TrackDownloadManager.restoreDownloadsAfterReinstallWithCount(): Pair<Boolean, Int> = withContext(Dispatchers.IO) {
+        if (isDownloadsScanned()) return@withContext true to 0
 
         restoreMutex.withLock {
-            if (isDownloadsScanned()) return@withContext true
+            if (isDownloadsScanned()) return@withContext true to 0
 
             val dirName = currentDownloadDirName()
             val hasPermission = hasStoragePermission()
@@ -503,11 +506,11 @@ internal suspend fun TrackDownloadManager.restoreDownloadsAfterReinstallImpl(): 
                     }
                 }.getOrDefault(false)
                 if (!canDirectlyRead) {
-                    return@withContext false
+                    return@withContext false to 0
                 }
             }
 
-            syncMutex.withLock {
+            val imported = syncMutex.withLock {
                 scanStorageDownloadsLocked(dirName = dirName, respectHiddenHistory = false)
             }
 
@@ -516,7 +519,7 @@ internal suspend fun TrackDownloadManager.restoreDownloadsAfterReinstallImpl(): 
             if (hasPermission) {
                 markDownloadsScanned()
             }
-            hasPermission
+            hasPermission to imported
         }
     }
 
@@ -525,9 +528,9 @@ internal suspend fun TrackDownloadManager.syncDownloadsFromStorageImpl() {
     }
 
 internal suspend fun TrackDownloadManager.syncDownloadsFromStorageWithCountImpl(): Int = withContext(Dispatchers.IO) {
-        runCatching { restoreDownloadsAfterReinstall() }
+        val restoreImported = runCatching { restoreDownloadsAfterReinstallWithCount().second }.getOrDefault(0)
         runCatching { repairCorruptedDownloadMetadata() }
-        syncMutex.withLock {
+        val syncImported = syncMutex.withLock {
             val existingEntities = downloadedTrackDao.getAllList()
             // Reconcile rows whose files were removed outside LastWave.
             val missingTracks = existingEntities.filter { recordedAudioAvailability(it) == false }
@@ -539,6 +542,7 @@ internal suspend fun TrackDownloadManager.syncDownloadsFromStorageWithCountImpl(
             val dirName = currentDownloadDirName()
             scanStorageDownloadsLocked(dirName = dirName, respectHiddenHistory = true)
         }
+        restoreImported + syncImported
     }
 
 /**

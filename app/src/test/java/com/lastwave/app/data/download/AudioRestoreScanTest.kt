@@ -106,7 +106,6 @@ class AudioRestoreScanTest {
         coEvery { dao.delete(any()) } coAnswers {
             val track = firstArg<DownloadedTrackEntity>()
             stored.removeAll { it.trackKey == track.trackKey && it.filePath == track.filePath }
-            Unit
         }
         coEvery { dao.findByTrackKey(any()) } answers {
             val key = firstArg<String>()
