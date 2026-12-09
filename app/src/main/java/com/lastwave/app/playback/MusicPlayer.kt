@@ -2439,41 +2439,39 @@ class MusicPlayer @Inject constructor(
                             _state.update { it.copy(positionMs = playhead) }
                         }
                     }
-                    if (!isCasting && exclusiveUsbOutput.isActive()) {
+                    val sleepEval = SleepTimerPolicy.evaluate(sleepTimerDeadlineMs, SystemClock.elapsedRealtime())
+                    val sleepRemaining = sleepEval.remainingMs
+                    if (sleepEval.shouldStop) {
+                        sleepTimerDeadlineMs = null
+                        sleepTimerStep = 0
+                        stopAndClear(clearSession = false)
+                    } else if (!isCasting && exclusiveUsbOutput.isActive()) {
                         // Never touch ExoPlayer here. Its playback thread holds
                         // the player lock inside the blocking USB write, so a
                         // currentPosition read froze the seek bar after the
                         // first buffer and left drift on "measuringâ€¦".
                         publishExclusiveDrift()
+                        if (_state.value.sleepTimerRemainingMs != sleepRemaining) {
+                            _state.update { it.copy(sleepTimerRemainingMs = sleepRemaining) }
+                        }
                         cadenceMs = if (exclusiveUsbOutput.isPaused()) 250L else 60L
                     } else if (isCasting) {
-                        val remaining = sleepTimerDeadlineMs?.minus(SystemClock.elapsedRealtime())
-                        if (remaining != null && remaining <= 0) {
-                            sleepTimerDeadlineMs = null
-                            sleepTimerStep = 0
-                            pause()
+                        if (_state.value.sleepTimerRemainingMs != sleepRemaining) {
+                            _state.update { it.copy(sleepTimerRemainingMs = sleepRemaining) }
                         }
-                        _state.update { it.copy(sleepTimerRemainingMs = remaining?.coerceAtLeast(0)) }
                         cadenceMs = 500L
                     } else if (_state.value.current != null && playerDelegate.isInitialized()) {
-                        val remaining = sleepTimerDeadlineMs?.minus(SystemClock.elapsedRealtime())
-                        if (remaining != null && remaining <= 0) {
-                            sleepTimerDeadlineMs = null
-                            sleepTimerStep = 0
-                            player.pause()
-                        }
                         if (outgoingPlayer != null) {
                             updateCrossfade(player.currentPosition.coerceAtLeast(0L))
                             cadenceMs = 50L
                         }
                         if (!isCurrentMediaMatch(player, _state.value.current) && !player.isPlaying) {
-                            _state.update { it.copy(sleepTimerRemainingMs = remaining?.coerceAtLeast(0)) }
+                            _state.update { it.copy(sleepTimerRemainingMs = sleepRemaining) }
                             cadenceMs = 60L
                         } else {
                             val dur = effectiveDuration(player.duration, player, _state.value.durationMs)
                             val pos = _state.value.positionMs
                             val buf = player.bufferedPosition.coerceAtLeast(0)
-                            val sleepRemaining = remaining?.coerceAtLeast(0)
                             maybeAdaptQualityForBuffer(player, pos, buf)
 
                             val upcomingIdx = player.nextMediaItemIndex
@@ -2743,6 +2741,9 @@ class MusicPlayer @Inject constructor(
                             }
                             }
                         }
+                    } else if (_state.value.sleepTimerRemainingMs != sleepRemaining) {
+                        _state.update { it.copy(sleepTimerRemainingMs = sleepRemaining) }
+                        cadenceMs = 500L
                     }
                 } catch (cancellation: kotlinx.coroutines.CancellationException) {
                     throw cancellation
@@ -4544,10 +4545,10 @@ class MusicPlayer @Inject constructor(
     fun setSleepTimerMinutes(minutes: Int) = onMain {
         if (minutes < 0) return@onMain
         sleepTimerStep = SLEEP_TIMER_MINUTES.indexOf(minutes).coerceAtLeast(0)
-        sleepTimerDeadlineMs = minutes.takeIf { it > 0 }
-            ?.let { SystemClock.elapsedRealtime() + it * 60_000L }
+        val now = SystemClock.elapsedRealtime()
+        sleepTimerDeadlineMs = SleepTimerPolicy.deadlineForMinutes(minutes, now)
         _state.update {
-            it.copy(sleepTimerRemainingMs = sleepTimerDeadlineMs?.minus(SystemClock.elapsedRealtime()))
+            it.copy(sleepTimerRemainingMs = sleepTimerDeadlineMs?.minus(now))
         }
     }
     fun clearUpcoming() = onMain {
@@ -4576,11 +4577,17 @@ class MusicPlayer @Inject constructor(
      *   time the app opens.
      */
     fun stopAndClear(clearSession: Boolean = true) = onMain {
+        cancelPauseFade()
         zeroVolumePlaybackObserver.onManualAction()
         // Captured before the player is torn down: afterwards it reports 0.
-        val stoppedAtMs = runCatching {
-            if (playerDelegate.isInitialized() && player.mediaItemCount > 0) player.currentPosition else null
-        }.getOrNull()?.takeIf { it > 0L } ?: _state.value.positionMs
+        // Skip ExoPlayer reads while exclusive USB or Cast owns the playhead.
+        val stoppedAtMs = if (!isCasting && !exclusiveUsbOutput.isActive() &&
+            playerDelegate.isInitialized() && player.mediaItemCount > 0
+        ) {
+            runCatching { player.currentPosition }.getOrNull()?.takeIf { it > 0L }
+        } else {
+            null
+        } ?: _state.value.positionMs
         if (isCasting) castPlayback?.disconnect()
         cancelCrossfade()
         resolutionRequests.values.forEach { it.second.cancel() }
@@ -4598,8 +4605,14 @@ class MusicPlayer @Inject constructor(
         // ever abandon the focus we still hold — do it explicitly, or every
         // other media app keeps ducking to a stopped player.
         abandonMediaAudioFocus()
-        player.stop()
-        player.clearMediaItems()
+        if (exclusiveUsbOutput.isActive()) {
+            // Wake any blocked USB write before stopping ExoPlayer's playback thread.
+            exclusiveUsbOutput.setPaused(true)
+        }
+        if (playerDelegate.isInitialized()) {
+            player.stop()
+            player.clearMediaItems()
+        }
         // Release the USB DAC and re-attach snd-usb-audio so other apps can use it immediately.
         releaseExclusiveUsbOnServiceDestroy()
         // Shuffle is engine state that survives stop()/clearMediaItems(): without
@@ -4607,7 +4620,9 @@ class MusicPlayer @Inject constructor(
         // fresh state says off â€” until the first refresh() flips it back on.
         logicalShuffleEnabled = false
         unshuffledQueueOrder = null
-        player.shuffleModeEnabled = false
+        if (playerDelegate.isInitialized()) {
+            player.shuffleModeEnabled = false
+        }
         oneTimeShuffleActive = false
         originalUnshuffledQueue = null
         preparedStreams.clear()
@@ -4619,7 +4634,14 @@ class MusicPlayer @Inject constructor(
             // Keep the song where it stopped, for resume() and for the saved
             // session that restores it after the process is gone.
             resumeAfterStopPositionMs = stoppedAtMs.coerceAtLeast(0L)
-            _state.update { it.copy(isPlaying = false, isBuffering = false, positionMs = stoppedAtMs.coerceAtLeast(0L)) }
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    positionMs = stoppedAtMs.coerceAtLeast(0L),
+                    sleepTimerRemainingMs = null,
+                )
+            }
             persistPlaybackSession()
         }
         if (clearSession) resumeAfterStopPositionMs = null
