@@ -224,12 +224,13 @@ jobs:
             audio/decent-usb-audio-driver/.cxx
           key: ${{ runner.os }}-cxx-fork-release-${{ hashFiles('app/src/main/cpp/CMakeLists.txt', 'app/src/main/cpp/**/*.cpp', 'app/src/main/cpp/**/*.h', 'audio/decent-usb-audio-driver/src/main/jni/**', 'app/build.gradle.kts', 'audio/decent-usb-audio-driver/build.gradle.kts') }}
 
-      - name: Ensure Android SDK platform 37 and CMake 3.22.1
+      - name: Ensure Android SDK platform 37, NDK, and CMake 3.22.1
         if: steps.plan.outputs.should_release == 'true'
         run: |
           SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "cmake;3.22.1" >/dev/null || \
-            yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "cmake;3.22.1" >/dev/null || true
+          yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "cmake;3.22.1" "ndk;28.2.13676358" >/dev/null || \
+            yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "cmake;3.22.1" "ndk;28.2.13676358" >/dev/null || true
 
       - name: Verify custom features & fork updater after upstream sync
         if: steps.plan.outputs.should_release == 'true'
