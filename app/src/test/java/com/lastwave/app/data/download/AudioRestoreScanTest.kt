@@ -229,7 +229,7 @@ class AudioRestoreScanTest {
     }
 
     @Test
-    fun syncDownloadsFromStorageWithCount_importsDistinctSongsEndingInElevenLetterWord() = runBlocking {
+    fun syncDownloadsFromStorageWithCount_importsDistinctSongsEndingInElevenLetterWord(): Unit = runBlocking {
         every { context.checkPermission(Manifest.permission.READ_MEDIA_AUDIO, any(), any()) } returns PackageManager.PERMISSION_GRANTED
         val musicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "LastWave").apply { mkdirs() }
         val siaFile = File(musicDir, "Sia - Unstoppable.flac").apply { writeBytes(ByteArray(2048) { 0x11 }) }
@@ -245,7 +245,7 @@ class AudioRestoreScanTest {
     }
 
     @Test
-    fun syncDownloadsFromStorageWithCount_promotesLosslessAndScansDownloadsFallback() = runBlocking {
+    fun syncDownloadsFromStorageWithCount_promotesLosslessAndScansDownloadsFallback(): Unit = runBlocking {
         every { context.checkPermission(Manifest.permission.READ_MEDIA_AUDIO, any(), any()) } returns PackageManager.PERMISSION_GRANTED
         val dlMusicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "LastWave/Music").apply { mkdirs() }
         val musicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "LastWave").apply { mkdirs() }
