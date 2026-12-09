@@ -2020,7 +2020,12 @@ class MusicPlayer @Inject constructor(
                             ?: fallbackDepth
                     }
                     val isSpatial = isSpatialAudioCodec(_state.value.audioCodec)
-                    val isLiveDeck = if (activePlayer == null) handleAudioFocus else (this@apply === activePlayer)
+                    val live = activePlayer
+                    val isLiveDeck = when {
+                        live == null -> handleAudioFocus
+                        builtPlayerRef != null -> builtPlayerRef === live
+                        else -> handleAudioFocus
+                    }
                     createdSink.setBitPerfectRequested(!isSpatial && bitPerfectEnabled)
                     createdSink.syncExclusiveUsb(isLiveDeck && exclusiveUsbWanted())
                     createdSink.syncInternalDirect(isLiveDeck && !isSpatial && internalDirectWanted())
