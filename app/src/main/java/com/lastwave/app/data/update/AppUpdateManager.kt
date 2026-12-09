@@ -124,9 +124,10 @@ class AppUpdateManager @Inject constructor(
                     message = if (!isSilent) "Checking for updates..." else it.message,
                 )
             }
+            val endpoints = releaseEndpointsFor(BuildConfig.UPDATE_GITHUB_REPO)
             try {
                 val request = Request.Builder()
-                    .url("https://api.github.com/repos/Clash-Projects/LastWave-native/releases/latest")
+                    .url(endpoints.latestReleaseApiUrl)
                     .header("Accept", "application/vnd.github.v3+json")
                     .header("User-Agent", "LastWave-Android")
                     .build()
@@ -149,7 +150,7 @@ class AppUpdateManager @Inject constructor(
                 val body = response.body?.string().orEmpty()
                 val json = JSONObject(body)
                 val tagName = json.optString("tag_name", "")
-                val releaseUrl = json.optString("html_url", "https://github.com/Clash-Projects/LastWave-native/releases")
+                val releaseUrl = json.optString("html_url", endpoints.releasesPageUrl)
                 val releaseNotes = json.optString("body", "")
                 val releaseTitle = json.optString("name", "")
                 val publishedAt = json.optString("published_at", "")
@@ -244,7 +245,7 @@ class AppUpdateManager @Inject constructor(
     /** The release page, for the dialog's GitHub button. */
     fun openReleasePage(context: Context) {
         val targetUrl = _updateInfo.value.releaseUrl.ifBlank {
-            "https://github.com/Clash-Projects/LastWave-native/releases"
+            releaseEndpointsFor(BuildConfig.UPDATE_GITHUB_REPO).releasesPageUrl
         }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -417,27 +418,43 @@ class AppUpdateManager @Inject constructor(
         } catch (_: Exception) { }
     }
 
-    fun isNewerVersion(remote: String, local: String): Boolean {
-        if (remote.isBlank() || local.isBlank()) return false
-        val cleanRemote = remote.removePrefix("v").removePrefix("V").substringBefore("-")
-        val cleanLocal = local.removePrefix("v").removePrefix("V").substringBefore("-")
-        if (cleanRemote == cleanLocal) return false
+    fun isNewerVersion(remote: String, local: String): Boolean = Companion.isNewerVersion(remote, local)
 
-        val rParts = cleanRemote.split(".").mapNotNull { it.toIntOrNull() }
-        val cParts = cleanLocal.split(".").mapNotNull { it.toIntOrNull() }
-
-        val maxLen = maxOf(rParts.size, cParts.size)
-        for (i in 0 until maxLen) {
-            val r = rParts.getOrElse(i) { 0 }
-            val c = cParts.getOrElse(i) { 0 }
-            if (r > c) return true
-            if (r < c) return false
-        }
-        return false
-    }
+    internal data class ReleaseEndpoints(
+        val latestReleaseApiUrl: String,
+        val releasesPageUrl: String,
+    )
 
     companion object {
         private const val MIN_FREE_SPACE_BYTES = 16L * 1024 * 1024
+        private const val DEFAULT_GITHUB_REPO = "Clash-Projects/LastWave-Native"
+
+        fun isNewerVersion(remote: String, local: String): Boolean {
+            if (remote.isBlank() || local.isBlank()) return false
+            val cleanRemote = remote.removePrefix("v").removePrefix("V").substringBefore("-")
+            val cleanLocal = local.removePrefix("v").removePrefix("V").substringBefore("-")
+            if (cleanRemote == cleanLocal) return false
+
+            val rParts = cleanRemote.split(".").mapNotNull { it.toIntOrNull() }
+            val cParts = cleanLocal.split(".").mapNotNull { it.toIntOrNull() }
+
+            val maxLen = maxOf(rParts.size, cParts.size)
+            for (i in 0 until maxLen) {
+                val r = rParts.getOrElse(i) { 0 }
+                val c = cParts.getOrElse(i) { 0 }
+                if (r > c) return true
+                if (r < c) return false
+            }
+            return false
+        }
+
+        internal fun releaseEndpointsFor(repoSlug: String): ReleaseEndpoints {
+            val cleanSlug = repoSlug.trim().trim('/').ifBlank { DEFAULT_GITHUB_REPO }
+            return ReleaseEndpoints(
+                latestReleaseApiUrl = "https://api.github.com/repos/$cleanSlug/releases/latest",
+                releasesPageUrl = "https://github.com/$cleanSlug/releases",
+            )
+        }
 
         /** [digest] is GitHub's asset digest, "sha256:<64 hex>". Anything else never matches. */
         fun digestMatches(file: File, digest: String): Boolean {

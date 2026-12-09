@@ -1,0 +1,335 @@
+name: Sync Upstream & Release Fork APK
+
+# Automatically merges updates from Clash-Projects/LastWave-Native (main),
+# verifies that custom features (Sleep Timer Stop & NetherFlow Playlist Export)
+# remain intact and pass unit tests, builds signed APKs pointing the in-app
+# updater to this fork, and publishes a GitHub Release for in-app updates.
+#
+# Required repository secrets on your fork for signed, in-place updatable APKs:
+#   SIGNING_KEY              - Base64-encoded PKCS12/JKS release keystore
+#   RELEASE_STORE_PASSWORD   - Keystore password
+#   RELEASE_KEY_ALIAS        - Key alias (defaults to release_key)
+#   RELEASE_KEY_PASSWORD     - Key password (defaults to RELEASE_STORE_PASSWORD)
+# Optional secret:
+#   SYNC_PAT                 - Personal Access Token with repo+workflow scope
+#                              (only needed if upstream edits .github/workflows/)
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: Build and publish a fork release even if no new commits arrived
+        type: boolean
+        default: false
+      sync_upstream:
+        description: Merge upstream Clash-Projects/LastWave-Native main before testing/building
+        type: boolean
+        default: true
+
+concurrency:
+  group: fork-sync-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO_URL: https://github.com/Clash-Projects/LastWave-Native.git
+  CMAKE_BUILD_PARALLEL_LEVEL: '4'
+  GRADLE_MAX_WORKERS: '4'
+  GRADLE_HEAP: '-Xmx6g'
+  KOTLIN_HEAP: '-Xmx3g'
+  NINJA_STATUS: "[%f/%t %es] "
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+  CCACHE_BASEDIR: ${{ github.workspace }}
+
+jobs:
+  sync-and-release:
+    name: Sync Upstream, Verify Features & Release
+    if: ${{ github.repository != 'Clash-Projects/LastWave-Native' }}
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout fork repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Sync upstream dev updates (preserving custom features)
+        id: sync
+        env:
+          DO_SYNC: ${{ github.event_name == 'schedule' || inputs.sync_upstream }}
+        run: |
+          set -euo pipefail
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream "$UPSTREAM_REPO_URL"
+          git fetch upstream main --tags
+          git fetch origin --tags --force || true
+
+          BRANCH="${GITHUB_REF_NAME:-main}"
+          BEFORE_SHA="$(git rev-parse HEAD)"
+          UPSTREAM_SHA="$(git rev-parse upstream/main)"
+          echo "before_sha=$BEFORE_SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+
+          AHEAD_UPSTREAM="$(git rev-list --count HEAD..upstream/main)"
+          echo "Commits on upstream/main not in fork: $AHEAD_UPSTREAM"
+
+          if [ "$DO_SYNC" = "true" ] && [ "$AHEAD_UPSTREAM" -gt 0 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if ! git merge --no-edit upstream/main; then
+              git merge --abort || true
+              echo "::error::Merge conflict while syncing upstream/main ($UPSTREAM_SHA). Resolve conflicts locally and push to $BRANCH."
+              exit 1
+            fi
+            if ! git push origin "HEAD:$BRANCH"; then
+              echo "::warning::Could not push merge commit (if upstream touched .github/workflows/, add a SYNC_PAT secret with workflow scope or click 'Sync fork' in GitHub UI)."
+              echo "push_blocked=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "push_blocked=false" >> "$GITHUB_OUTPUT"
+            fi
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            echo "push_blocked=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          AFTER_SHA="$(git rev-parse HEAD)"
+          echo "head_sha=$AFTER_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Decide whether a new release APK should be built
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_RELEASE: ${{ inputs.force_release == true }}
+          HEAD_SHA: ${{ steps.sync.outputs.head_sha }}
+          PUSH_BLOCKED: ${{ steps.sync.outputs.push_blocked }}
+        run: |
+          set -euo pipefail
+          if [ "$PUSH_BLOCKED" = "true" ]; then
+            echo "::error::Upstream merge updated workflow files and could not be pushed with GITHUB_TOKEN. Sync once via GitHub UI or configure SYNC_PAT, then re-run."
+            exit 1
+          fi
+
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          head_sha = os.environ["HEAD_SHA"]
+          force = os.environ.get("FORCE_RELEASE", "false").lower() == "true"
+
+          gradle_text = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          code_m = re.search(r"^\s*versionCode\s*=\s*(\d+)", gradle_text, re.M)
+          name_m = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', gradle_text, re.M)
+          base_code = int(code_m.group(1)) if code_m else 40
+          base_name = name_m.group(1) if name_m else "5.3.6"
+
+          raw = subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/releases?per_page=30"],
+              text=True,
+          )
+          releases = json.loads(raw)
+          latest_tag = releases[0]["tag_name"] if releases else ""
+          latest_commit = releases[0].get("target_commitish", "") if releases else ""
+
+          latest_sha = ""
+          if latest_tag:
+              try:
+                  latest_sha = subprocess.check_output(
+                      ["git", "rev-parse", f"refs/tags/{latest_tag}^{{commit}}"],
+                      text=True, stderr=subprocess.DEVNULL,
+                  ).strip()
+              except subprocess.CalledProcessError:
+                  latest_sha = latest_commit
+
+          need_build = force or (not releases) or (latest_sha != head_sha)
+
+          max_patch = 0
+          max_code = 0
+          prefix = re.escape(base_name) + r"\.(\d+)$"
+          for rel in releases:
+              tag = rel.get("tag_name", "").lstrip("vV")
+              m = re.match(prefix, tag)
+              if m:
+                  max_patch = max(max_patch, int(m.group(1)))
+              body = rel.get("body", "") or ""
+              cm = re.search(r"versionCode:\s*`?(\d+)`?", body)
+              if cm:
+                  max_code = max(max_code, int(cm.group(1)))
+
+          next_patch = max_patch + 1
+          fork_name = f"{base_name}.{next_patch}"
+          fork_code = max(base_code * 1000 + next_patch, max_code + 1)
+
+          print(f"should_release={'true' if need_build else 'false'}")
+          print(f"base_version_name={base_name}")
+          print(f"base_version_code={base_code}")
+          print(f"fork_version_name={fork_name}")
+          print(f"fork_version_code={fork_code}")
+          print(f"previous_tag={latest_tag}")
+          PY
+
+          cat "$GITHUB_OUTPUT"
+
+      - name: Check signing secrets before building
+        if: steps.plan.outputs.should_release == 'true'
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEY" ] || [ -z "$RELEASE_STORE_PASSWORD" ]; then
+            echo "::error::Missing SIGNING_KEY or RELEASE_STORE_PASSWORD secret in fork repository settings. Add your keystore secrets so future releases can update in-place without uninstalling."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        if: steps.plan.outputs.should_release == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        if: steps.plan.outputs.should_release == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Android build cache
+        if: steps.plan.outputs.should_release == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/build-cache
+          key: ${{ runner.os }}-android-build-cache-${{ hashFiles('gradle/libs.versions.toml', '**/build.gradle.kts') }}
+          restore-keys: ${{ runner.os }}-android-build-cache-
+
+      - name: Setup ccache for NDK C/C++
+        if: steps.plan.outputs.should_release == 'true'
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ runner.os }}-ndk-fork-release
+          max-size: 500M
+          update-package-index: true
+
+      - name: Cache CMake/NDK .cxx build state
+        if: steps.plan.outputs.should_release == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/.cxx
+            audio/decent-usb-audio-driver/.cxx
+          key: ${{ runner.os }}-cxx-fork-release-${{ hashFiles('app/src/main/cpp/CMakeLists.txt', 'app/src/main/cpp/**/*.cpp', 'app/src/main/cpp/**/*.h', 'audio/decent-usb-audio-driver/src/main/jni/**', 'app/build.gradle.kts', 'audio/decent-usb-audio-driver/build.gradle.kts') }}
+
+      - name: Ensure Android SDK platform 37 and CMake 3.22.1
+        if: steps.plan.outputs.should_release == 'true'
+        run: |
+          SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "cmake;3.22.1" >/dev/null || \
+            yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "cmake;3.22.1" >/dev/null || true
+
+      - name: Verify custom features & fork updater after upstream sync
+        if: steps.plan.outputs.should_release == 'true'
+        env:
+          UPDATE_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          # Confirm custom integration points survived upstream merge
+          grep -q "SleepTimerPolicy.evaluate" app/src/main/java/com/lastwave/app/playback/MusicPlayer.kt
+          grep -q "stopAndClear(clearSession = false)" app/src/main/java/com/lastwave/app/playback/MusicPlayer.kt
+          grep -q "ExportFormat.NETHERFLOW" app/src/main/java/com/lastwave/app/ui/playlist/PlaylistExportSheet.kt
+          grep -q "exportToNetherFlow" app/src/main/java/com/lastwave/app/ui/playlist/PlaylistViewModel.kt
+          grep -q "BuildConfig.UPDATE_GITHUB_REPO" app/src/main/java/com/lastwave/app/data/update/AppUpdateManager.kt
+          grep -q "forkAppIdSuffix" app/build.gradle.kts
+
+          ./gradlew :app:testDebugUnitTest \
+            --tests 'com.lastwave.app.playback.SleepTimerStopTest' \
+            --tests 'com.lastwave.app.data.playlist.NetherFlowPlaylistExporterTest' \
+            --tests 'com.lastwave.app.data.update.AppUpdateManagerTest' \
+            --tests 'com.lastwave.app.ui.playlist.PlaylistMoveTracksTest' \
+            --tests 'com.lastwave.app.ui.playlist.PlaylistReorderRequestsTest' \
+            --tests 'com.lastwave.app.ui.settings.UiStringsTest' \
+            -PupdateGithubRepo="${{ github.repository }}" \
+            -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g" \
+            -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC" \
+            --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --stacktrace
+
+      - name: Build signed fork release APKs
+        if: steps.plan.outputs.should_release == 'true'
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ALIAS || secrets.RELEASE_KEY_ALIAS || 'release_key' }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
+          UPDATE_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          ./gradlew :app:assembleRelease :app:assembleRawRelease \
+            -PforkVersionCode="${{ steps.plan.outputs.fork_version_code }}" \
+            -PforkVersionName="${{ steps.plan.outputs.fork_version_name }}" \
+            -PupdateGithubRepo="${{ github.repository }}" \
+            -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g" \
+            -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC" \
+            --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --stacktrace
+
+      - name: Stage, verify signatures, and compute checksums
+        if: steps.plan.outputs.should_release == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.fork_version_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p final_apk
+          if [ -f "app/build/outputs/apk/release/app-release-signed.apk" ]; then
+            cp app/build/outputs/apk/release/app-release-signed.apk "final_apk/LastWave-v${VERSION}-universal.apk"
+          else
+            cp app/build/outputs/apk/release/app-release.apk "final_apk/LastWave-v${VERSION}-universal.apk"
+          fi
+          if [ -f "app/build/outputs/apk/rawRelease/app-rawRelease-signed.apk" ]; then
+            cp app/build/outputs/apk/rawRelease/app-rawRelease-signed.apk "final_apk/LastWave-v${VERSION}-universal-uncompressed.apk"
+          else
+            cp app/build/outputs/apk/rawRelease/app-rawRelease.apk "final_apk/LastWave-v${VERSION}-universal-uncompressed.apk"
+          fi
+
+          SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$SDKROOT/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | head -n1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $SDKROOT"
+            exit 1
+          fi
+          for apk in final_apk/*.apk; do
+            "$APKSIGNER" verify --print-certs "$apk" > /dev/null
+          done
+          (cd final_apk && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh final_apk/
+
+      - name: Publish GitHub Release on fork
+        if: steps.plan.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORK_VERSION: ${{ steps.plan.outputs.fork_version_name }}
+          FORK_CODE: ${{ steps.plan.outputs.fork_version_code }}
+          UPSTREAM_SHA: ${{ steps.sync.outputs.upstream_sha }}
+          HEAD_SHA: ${{ steps.sync.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          UPSTREAM_SHORT="${UPSTREAM_SHA:0:7}"
+          cat > release_notes.md <<EOF
+          Automated fork build synced with [Clash-Projects/LastWave-Native](https://github.com/Clash-Projects/LastWave-Native) (\`$UPSTREAM_SHORT\`).
+
+          - versionCode: \`$FORK_CODE\`
+          - Package ID: \`com.lastwave.app.custom\` (installs side-by-side without removing official LastWave)
+          - Updater repository: \`${{ github.repository }}\`
+          - Verified custom features after sync:
+            - Sleep timer fully stops playback (ExoPlayer, Cast, Exclusive USB DAC) when expired
+            - Export / Add playlist directly to NetherFlow
+          EOF
+
+          gh release create "$FORK_VERSION" \
+            final_apk/*.apk final_apk/SHA256SUMS.txt \
+            --target "$HEAD_SHA" \
+            --title "LastWave v${FORK_VERSION} (Fork)" \
+            --notes-file release_notes.md

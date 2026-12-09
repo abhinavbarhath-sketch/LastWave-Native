@@ -241,6 +241,25 @@ android {
     // on many phones, while com.tencent.qqmusic is user-confirmed to show on the
     // island and is almost never already installed outside China.
     val vivoOrigin = (project.findProperty("vivoOrigin") as? String)?.toBoolean() == true
+    val forkVersionCode = (project.findProperty("forkVersionCode") as? String)?.toIntOrNull()
+    val forkVersionName = (project.findProperty("forkVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    val forkAppIdSuffix = (
+        System.getenv("FORK_APP_ID_SUFFIX")
+            ?: (project.findProperty("forkAppIdSuffix") as? String)
+            ?: localProps.getProperty("FORK_APP_ID_SUFFIX")
+    )?.trim()?.let { raw ->
+        when {
+            raw.equals("none", ignoreCase = true) -> ""
+            raw.matches(Regex("^\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")) -> raw
+            else -> null
+        }
+    } ?: ".custom"
+    val updateGithubRepo = (
+        System.getenv("UPDATE_GITHUB_REPO")
+            ?: (project.findProperty("updateGithubRepo") as? String)
+            ?: localProps.getProperty("UPDATE_GITHUB_REPO")
+    )?.trim()?.takeIf { it.matches(Regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")) }
+        ?: "Clash-Projects/LastWave-Native"
 
     defaultConfig {
         applicationId = if (vivoOrigin) "com.tencent.qqmusic" else "com.lastwave.app"
@@ -271,6 +290,13 @@ android {
                 cppFlags += "-Wl,-z,max-page-size=16384"
             }
         }
+
+        buildConfigField("String", "UPDATE_GITHUB_REPO", "\"$updateGithubRepo\"")
+        if (!vivoOrigin && forkAppIdSuffix.isNotEmpty()) {
+            applicationId = (applicationId ?: "com.lastwave.app") + forkAppIdSuffix
+        }
+        forkVersionCode?.let { versionCode = it }
+        forkVersionName?.let { versionName = it }
     }
 
     splits {

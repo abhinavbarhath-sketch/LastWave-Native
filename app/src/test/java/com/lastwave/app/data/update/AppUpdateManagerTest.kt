@@ -168,4 +168,27 @@ class AppUpdateManagerTest {
         assertThat(AppUpdateManager.digestMatches(file, abcSha256)).isFalse()
         assertThat(AppUpdateManager.digestMatches(file, "")).isFalse()
     }
+
+    @Test
+    fun releaseEndpointsFor_supportsCustomForkSlugAndDefaultsCleanly() {
+        val custom = AppUpdateManager.releaseEndpointsFor("my-user/LastWave-Native/")
+        assertThat(custom.latestReleaseApiUrl)
+            .isEqualTo("https://api.github.com/repos/my-user/LastWave-Native/releases/latest")
+        assertThat(custom.releasesPageUrl)
+            .isEqualTo("https://github.com/my-user/LastWave-Native/releases")
+
+        val fallback = AppUpdateManager.releaseEndpointsFor("  ")
+        assertThat(fallback.latestReleaseApiUrl)
+            .isEqualTo("https://api.github.com/repos/Clash-Projects/LastWave-Native/releases/latest")
+    }
+
+    @Test
+    fun isNewerVersion_handlesForkFourPartVersionsAndUpstreamBumps() {
+        assertThat(AppUpdateManager.isNewerVersion("5.3.6.2", "5.3.6.1")).isTrue()
+        assertThat(AppUpdateManager.isNewerVersion("5.3.6.10", "5.3.6.9")).isTrue()
+        assertThat(AppUpdateManager.isNewerVersion("5.3.7.1", "5.3.6.10")).isTrue()
+        assertThat(AppUpdateManager.isNewerVersion("5.3.6.1", "5.3.6")).isTrue()
+        assertThat(AppUpdateManager.isNewerVersion("5.3.6.1", "5.3.6.1")).isFalse()
+        assertThat(AppUpdateManager.isNewerVersion("5.3.6.1", "5.3.7")).isFalse()
+    }
 }
