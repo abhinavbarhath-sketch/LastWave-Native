@@ -248,7 +248,7 @@ jobs:
           grep -q "syncDownloadsFromStorageWithCount" app/src/main/java/com/lastwave/app/data/download/TrackDownloadManagerStorage.kt
           grep -q "syncStorageDownloads" app/src/main/java/com/lastwave/app/ui/settings/DownloadsScreen.kt
 
-          ./gradlew :app:testDebugUnitTest \
+          if ! ./gradlew :app:testDebugUnitTest \
             --tests 'com.lastwave.app.playback.SleepTimerStopTest' \
             --tests 'com.lastwave.app.data.playlist.NetherFlowPlaylistExporterTest' \
             --tests 'com.lastwave.app.data.update.AppUpdateManagerTest' \
@@ -259,7 +259,12 @@ jobs:
             -PupdateGithubRepo="${{ github.repository }}" \
             -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g" \
             -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC" \
-            --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --stacktrace
+            --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --stacktrace; then
+            echo "=== JVM crash / test failure diagnostics ==="
+            find . -name "hs_err_pid*" -exec head -n 60 {} + || true
+            find app/build/test-results -name "TEST-*.xml" -exec grep -l -E '<failure|<error' {} + -exec cat {} + || true
+            exit 1
+          fi
 
       - name: Build signed fork release APKs
         if: steps.plan.outputs.should_release == 'true'
