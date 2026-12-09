@@ -16,6 +16,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.zip.Inflater
 import javax.crypto.Cipher
@@ -128,16 +129,23 @@ class NetherFlowPlaylistExporterTest {
         assertThat(second[3].jsonPrimitive.int).isEqualTo(180)
     }
 
-    @Test
-    fun `large playlist encrypts AES-GCM payload to NetherFlow relay and returns short link`() = runTest {
-        val tracks = (1..120).map { i ->
+    private fun highEntropyTracks(count: Int): List<GeneratedTrack> {
+        val md = MessageDigest.getInstance("SHA-256")
+        return (1..count).map { i ->
+            val digest = md.digest("track-seed-$i".toByteArray())
+                .joinToString("") { "%02x".format(it) }
             GeneratedTrack(
-                name = "Track Number $i With Long Title For Compression Check",
-                artist = "Artist $i",
-                url = "https://music.youtube.com/watch?v=" + "%011d".format(i),
-                durationMs = 200_000L + i * 1000L,
+                name = "Song ${digest.substring(0, 18)}",
+                artist = "Artist ${digest.substring(18, 34)}",
+                url = "https://music.youtube.com/watch?v=${digest.substring(0, 11)}",
+                durationMs = 180_000L + i * 1000L,
             )
         }
+    }
+
+    @Test
+    fun `large playlist encrypts AES-GCM payload to NetherFlow relay and returns short link`() = runTest {
+        val tracks = highEntropyTracks(200)
         var uploadedBody: ByteArray? = null
         var deleteHashHeader: String? = null
         var uploadedUrl: String? = null
@@ -179,19 +187,12 @@ class NetherFlowPlaylistExporterTest {
         val inflated = inflateRaw(cipher.doFinal(cipherText))
         val json = Json.parseToJsonElement(inflated).jsonObject
         assertThat(json["n"]!!.jsonPrimitive.content).isEqualTo("Big Mix")
-        assertThat(json["t"]!!.jsonArray).hasSize(120)
+        assertThat(json["t"]!!.jsonArray).hasSize(200)
     }
 
     @Test
     fun `large playlist falls back to full inline link when relay is unreachable`() = runTest {
-        val tracks = (1..120).map { i ->
-            GeneratedTrack(
-                name = "Offline Track $i With Unique Details ${i * 17}",
-                artist = "Offline Artist $i",
-                url = "https://music.youtube.com/watch?v=" + "%011d".format(i),
-                durationMs = 185_000L,
-            )
-        }
+        val tracks = highEntropyTracks(200)
         val failingClient = OkHttpClient.Builder().addInterceptor { chain ->
             Response.Builder()
                 .request(chain.request())
