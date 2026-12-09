@@ -11,14 +11,20 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.app.Activity
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.lastwave.app.data.generate.GeneratedTrack
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 import javax.inject.Inject
@@ -161,14 +167,56 @@ class FileExportHelper @Inject constructor(
 
     /** Plain-text share fallback (used if file sharing isn't available for
      *  some reason) — mirrors shareText(). */
-    fun shareText(text: String, subject: String) {
+    fun shareText(text: String, subject: String, chooserTitle: String = "Share") {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, text)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(intent, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent.createChooser(intent, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Sends [text] directly to [targetPackage] via ACTION_SEND when installed,
+     *  falling back to the system share sheet otherwise. Returns true when sent directly. */
+    fun shareToPackageOrChooser(
+        text: String,
+        subject: String,
+        targetPackage: String,
+        chooserTitle: String = "Share",
+    ): Boolean {
+        val directIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+            setPackage(targetPackage)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (directIntent.resolveActivity(context.packageManager) != null) {
+            val startedDirect = runCatching {
+                context.startActivity(directIntent)
+                true
+            }.getOrDefault(false)
+            if (startedDirect) return true
+        }
+        shareText(text, subject, chooserTitle)
+        return false
+    }
+
+    fun copyTextToClipboard(label: String, text: String): Boolean {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        manager.setPrimaryClip(ClipData.newPlainText(label, text))
+        return true
+    }
+
+    internal fun resolveOkHttpClient(): OkHttpClient = runCatching {
+        EntryPointAccessors.fromApplication(context.applicationContext, OkHttpEntryPoint::class.java).okHttpClient()
+    }.getOrElse { OkHttpClient() }
+
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    internal interface OkHttpEntryPoint {
+        fun okHttpClient(): OkHttpClient
     }
 
     /**

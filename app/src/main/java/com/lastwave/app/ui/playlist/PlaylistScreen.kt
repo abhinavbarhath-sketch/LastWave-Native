@@ -653,6 +653,7 @@ fun PlaylistScreen(
                                     },
                                     onDelete = { viewModel.requestDelete(playlist.id) },
                                     onMakeLocal = { viewModel.makeLocal(playlist.id) },
+                                    onAddToNetherFlow = { viewModel.exportToNetherFlow(playlist.id) },
                                     onPlay = {
                                         musicPlayer.playQueue(
                                             playlist.tracks.map(GeneratedTrack::toPlayableTrack),
@@ -718,6 +719,8 @@ fun PlaylistScreen(
             onSaveM3u = { viewModel.exportSave(id, ExportFormat.M3U) },
             onShareCsv = { viewModel.exportShare(id, ExportFormat.CSV) },
             onShareM3u = { viewModel.exportShare(id, ExportFormat.M3U) },
+            onCopyNetherFlowLink = { viewModel.copyNetherFlowLink(id) },
+            onSendNetherFlow = { viewModel.exportToNetherFlow(id) },
         )
     }
 

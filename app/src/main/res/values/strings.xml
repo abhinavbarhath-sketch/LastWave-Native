@@ -797,6 +797,11 @@
     <string name="pl_regenerating">Regenerating…</string>
     <string name="pl_format_csv_desc">Spreadsheet-compatible</string>
     <string name="pl_format_m3u_desc">Media-player playlist file</string>
+    <string name="pl_format_netherflow_title">NetherFlow</string>
+    <string name="pl_format_netherflow_desc">Send playlist to NetherFlow</string>
+    <string name="pl_add_to_netherflow">Add to NetherFlow</string>
+    <string name="pl_netherflow_copy_link">Copy link</string>
+    <string name="pl_netherflow_send">Send</string>
 
     <!-- Playlist detail -->
     <string name="pd_search_hint">Search in playlist</string>

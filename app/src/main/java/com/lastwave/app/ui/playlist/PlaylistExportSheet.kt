@@ -140,6 +140,8 @@ internal fun ExportBottomSheet(
     onSaveM3u: () -> Unit,
     onShareCsv: () -> Unit,
     onShareM3u: () -> Unit,
+    onCopyNetherFlowLink: () -> Unit = {},
+    onSendNetherFlow: () -> Unit = {},
 ) {
     var selected by remember { mutableStateOf(ExportFormat.CSV) }
 
@@ -160,10 +162,17 @@ internal fun ExportBottomSheet(
                 )
                 ExpressiveSegmentedOptionRow(
                     selected = selected == ExportFormat.M3U,
-                    position = GroupPosition.BOTTOM,
+                    position = GroupPosition.MIDDLE,
                     title = "M3U",
                     subtitle = stringResource(R.string.pl_format_m3u_desc),
                     onClick = { selected = ExportFormat.M3U },
+                )
+                ExpressiveSegmentedOptionRow(
+                    selected = selected == ExportFormat.NETHERFLOW,
+                    position = GroupPosition.BOTTOM,
+                    title = stringResource(R.string.pl_format_netherflow_title),
+                    subtitle = stringResource(R.string.pl_format_netherflow_desc),
+                    onClick = { selected = ExportFormat.NETHERFLOW },
                 )
             }
 
@@ -176,18 +185,38 @@ internal fun ExportBottomSheet(
                     Text(stringResource(R.string.common_cancel))
                 }
                 FilledTonalButton(
-                    onClick = { if (selected == ExportFormat.CSV) onSaveCsv() else onSaveM3u() },
+                    onClick = {
+                        when (selected) {
+                            ExportFormat.CSV -> onSaveCsv()
+                            ExportFormat.M3U -> onSaveM3u()
+                            ExportFormat.NETHERFLOW -> onCopyNetherFlowLink()
+                        }
+                    },
                     shape = CircleShape,
                     modifier = Modifier.weight(1f).height(48.dp),
                 ) {
-                    Text(stringResource(R.string.common_save), fontWeight = FontWeight.Bold)
+                    Text(
+                        if (selected == ExportFormat.NETHERFLOW) stringResource(R.string.pl_netherflow_copy_link)
+                        else stringResource(R.string.common_save),
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
                 androidx.compose.material3.Button(
-                    onClick = { if (selected == ExportFormat.CSV) onShareCsv() else onShareM3u() },
+                    onClick = {
+                        when (selected) {
+                            ExportFormat.CSV -> onShareCsv()
+                            ExportFormat.M3U -> onShareM3u()
+                            ExportFormat.NETHERFLOW -> onSendNetherFlow()
+                        }
+                    },
                     shape = CircleShape,
                     modifier = Modifier.weight(1f).height(48.dp),
                 ) {
-                    Text(stringResource(R.string.common_share), fontWeight = FontWeight.Bold)
+                    Text(
+                        if (selected == ExportFormat.NETHERFLOW) stringResource(R.string.pl_netherflow_send)
+                        else stringResource(R.string.common_share),
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }

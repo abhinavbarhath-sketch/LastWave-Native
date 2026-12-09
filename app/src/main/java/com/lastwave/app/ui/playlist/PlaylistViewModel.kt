@@ -9,6 +9,7 @@ import com.lastwave.app.data.generate.GeneratedTrack
 import com.lastwave.app.data.generate.RECOMMENDATION_TRACK_COUNT
 import com.lastwave.app.data.generate.sameSongAs
 import com.lastwave.app.data.naming.PlaylistNamer
+import com.lastwave.app.data.playlist.NetherFlowPlaylistExporter
 import com.lastwave.app.data.playlist.PlaylistRepository
 import com.lastwave.app.data.playlist.PlaylistExportEvents
 import com.lastwave.app.data.playlist.SavedPlaylist
@@ -45,7 +46,7 @@ import com.lastwave.app.data.playlist.SpotifyPlaylistImporter
 import com.lastwave.app.data.spotify.SpotifyPreferences
 import com.lastwave.app.data.local.SettingsPreferences
 
-enum class ExportFormat { CSV, M3U }
+enum class ExportFormat { CSV, M3U, NETHERFLOW }
 enum class PlaylistSortMode { DATE_DESC, DATE_ASC, NAME, TRACK_COUNT }
 
 @Immutable
@@ -758,7 +759,13 @@ class PlaylistViewModel @Inject constructor(
     fun dismissExportSheet() = _uiState.update { it.copy(exportSheetForPlaylistId = null) }
 
     fun exportSave(id: Long, format: ExportFormat) {
-        val playlist = _uiState.value.playlists.firstOrNull { it.id == id } ?: return
+        if (format == ExportFormat.NETHERFLOW) {
+            copyNetherFlowLink(id)
+            return
+        }
+        val playlist = _uiState.value.playlists.firstOrNull { it.id == id }
+            ?: _uiState.value.detailPlaylist?.takeIf { it.id == id }
+            ?: return
         val filename = exportFilename(playlist, format)
         val content = exportContent(playlist, format)
         fileExportHelper.saveToDocuments(filename, content)
@@ -766,7 +773,13 @@ class PlaylistViewModel @Inject constructor(
     }
 
     fun exportShare(id: Long, format: ExportFormat) {
-        val playlist = _uiState.value.playlists.firstOrNull { it.id == id } ?: return
+        if (format == ExportFormat.NETHERFLOW) {
+            exportToNetherFlow(id)
+            return
+        }
+        val playlist = _uiState.value.playlists.firstOrNull { it.id == id }
+            ?: _uiState.value.detailPlaylist?.takeIf { it.id == id }
+            ?: return
         val filename = exportFilename(playlist, format)
         val content = exportContent(playlist, format)
         val mime = if (format == ExportFormat.CSV) "text/csv" else "audio/x-mpegurl"
@@ -774,17 +787,99 @@ class PlaylistViewModel @Inject constructor(
         _uiState.update { it.copy(exportSheetForPlaylistId = null) }
     }
 
+    fun exportToNetherFlow(id: Long) {
+        launchNetherFlowExport(id, emptyMessage = "No songs to send in this playlist") { playlist, result ->
+            if (result.fitsAndroidShare) {
+                runCatching {
+                    fileExportHelper.shareToPackageOrChooser(
+                        text = result.url,
+                        subject = playlist.title,
+                        targetPackage = NetherFlowPlaylistExporter.NETHERFLOW_PACKAGE,
+                        chooserTitle = "Add to NetherFlow",
+                    )
+                }.onFailure {
+                    fileExportHelper.copyTextToClipboard(playlist.title, result.url)
+                    _uiState.update { it.copy(toastMessage = "NetherFlow link copied to clipboard") }
+                }
+            } else {
+                fileExportHelper.copyTextToClipboard(playlist.title, result.url)
+                _uiState.update {
+                    it.copy(toastMessage = "NetherFlow link copied — paste it in NetherFlow Search")
+                }
+            }
+        }
+    }
+
+    fun copyNetherFlowLink(id: Long) {
+        launchNetherFlowExport(id, emptyMessage = "No songs in this playlist") { playlist, result ->
+            val copied = fileExportHelper.copyTextToClipboard(playlist.title, result.url)
+            _uiState.update {
+                it.copy(
+                    toastMessage = if (copied) "NetherFlow link copied" else "Couldn't copy NetherFlow link",
+                )
+            }
+        }
+    }
+
+    private fun launchNetherFlowExport(
+        id: Long,
+        emptyMessage: String,
+        onReady: (SavedPlaylist, NetherFlowPlaylistExporter.ExportResult.Ready) -> Unit,
+    ) {
+        _uiState.update { it.copy(exportSheetForPlaylistId = null) }
+        viewModelScope.launch {
+            val playlist = resolvePlaylistWithTracks(id)
+            if (playlist == null) {
+                _uiState.update { it.copy(toastMessage = "Playlist could not be loaded") }
+                return@launch
+            }
+            val exporter = NetherFlowPlaylistExporter(fileExportHelper.resolveOkHttpClient())
+            when (val result = exporter.createShareLink(playlist, allowRelay = true)) {
+                is NetherFlowPlaylistExporter.ExportResult.Empty -> {
+                    _uiState.update { it.copy(toastMessage = emptyMessage) }
+                }
+                is NetherFlowPlaylistExporter.ExportResult.Ready -> onReady(playlist, result)
+            }
+        }
+    }
+
     private fun exportFilename(playlist: SavedPlaylist, format: ExportFormat): String {
         val safeTitle = fileExportHelper.sanitizeFilename(playlist.title)
         return when (format) {
             ExportFormat.CSV -> "$safeTitle.csv"
             ExportFormat.M3U -> "$safeTitle(${PlaylistExportFormat.templateLabelFor(playlist.mode)}).m3u"
+            ExportFormat.NETHERFLOW -> "$safeTitle.txt"
         }
     }
 
     private fun exportContent(playlist: SavedPlaylist, format: ExportFormat): String = when (format) {
         ExportFormat.CSV -> PlaylistExportFormat.toCsv(playlist.tracks)
         ExportFormat.M3U -> PlaylistExportFormat.toM3u(playlist.title, playlist.tracks)
+        ExportFormat.NETHERFLOW -> ""
+    }
+
+    private suspend fun resolvePlaylistWithTracks(playlistId: Long): SavedPlaylist? {
+        var playlist = _uiState.value.playlists.firstOrNull { it.id == playlistId }
+            ?: _uiState.value.detailPlaylist?.takeIf { it.id == playlistId }
+            ?: runCatching { playlistRepository.getById(playlistId) }.getOrNull()
+        if (playlist == null && playlistId < 0L) {
+            playlist = runCatching { ytMusicLibraryManager.loadDetail(playlistId) }.getOrNull()
+        }
+        if (playlist != null && playlist.tracks.isEmpty() && playlist.isYouTubeOnly) {
+            val refreshed = runCatching { ytMusicLibraryManager.loadDetail(playlistId) }.getOrNull()
+            if (refreshed != null && refreshed.tracks.isNotEmpty()) {
+                playlist = refreshed
+                _uiState.update { current ->
+                    current.copy(
+                        detailPlaylist = if (current.detailPlaylist?.id == playlistId) refreshed else current.detailPlaylist,
+                        playlists = current.playlists.map { existing ->
+                            if (existing.id == refreshed.id) refreshed else existing
+                        },
+                    )
+                }
+            }
+        }
+        return playlist
     }
 
     fun dismissToast() = _uiState.update { it.copy(toastMessage = null) }
@@ -794,31 +889,12 @@ class PlaylistViewModel @Inject constructor(
      *  tracks are skipped so tapping this twice never duplicates files. */
     fun downloadPlaylist(playlistId: Long) {
         viewModelScope.launch {
-            var playlist = _uiState.value.playlists.firstOrNull { it.id == playlistId }
-                ?: _uiState.value.detailPlaylist?.takeIf { it.id == playlistId }
-                ?: runCatching { playlistRepository.getById(playlistId) }.getOrNull()
-            if (playlist == null && playlistId < 0L) {
-                playlist = runCatching { ytMusicLibraryManager.loadDetail(playlistId) }.getOrNull()
-            }
+            val playlist = resolvePlaylistWithTracks(playlistId)
             if (playlist == null) {
                 _uiState.update { it.copy(toastMessage = "Playlist could not be loaded") }
                 return@launch
             }
-            var tracks = playlist.tracks
-            if (tracks.isEmpty() && playlist.isYouTubeOnly) {
-                val refreshed = runCatching { ytMusicLibraryManager.loadDetail(playlistId) }.getOrNull()
-                if (refreshed != null && refreshed.tracks.isNotEmpty()) {
-                    tracks = refreshed.tracks
-                    _uiState.update { current ->
-                        current.copy(
-                            detailPlaylist = if (current.detailPlaylist?.id == playlistId) refreshed else current.detailPlaylist,
-                            playlists = current.playlists.map { existing ->
-                                if (existing.id == refreshed.id) refreshed else existing
-                            },
-                        )
-                    }
-                }
-            }
+            val tracks = playlist.tracks
             if (tracks.isEmpty()) {
                 _uiState.update { it.copy(toastMessage = "No songs to download in this playlist") }
                 return@launch

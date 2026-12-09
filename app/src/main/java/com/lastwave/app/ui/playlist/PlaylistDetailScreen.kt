@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -1219,6 +1220,14 @@ fun PlaylistDetailScreen(
                                     overflowMenuOpen = false
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.pl_add_to_netherflow)) },
+                                leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
+                                onClick = {
+                                    viewModel.exportToNetherFlow(playlistId)
+                                    overflowMenuOpen = false
+                                },
+                            )
                             if (!playlist.isYouTubeOnly) {
                                 val isSyncedToYt = syncedPlaylistIds == null || playlistId in (syncedPlaylistIds ?: emptySet())
                                 DropdownMenuItem(
@@ -1479,6 +1488,8 @@ fun PlaylistDetailScreen(
             onSaveM3u = { viewModel.exportSave(id, ExportFormat.M3U) },
             onShareCsv = { viewModel.exportShare(id, ExportFormat.CSV) },
             onShareM3u = { viewModel.exportShare(id, ExportFormat.M3U) },
+            onCopyNetherFlowLink = { viewModel.copyNetherFlowLink(id) },
+            onSendNetherFlow = { viewModel.exportToNetherFlow(id) },
         )
     }
 
