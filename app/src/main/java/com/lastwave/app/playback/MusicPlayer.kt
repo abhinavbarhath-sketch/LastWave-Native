@@ -328,7 +328,7 @@ class MusicPlayer @Inject constructor(
     internal val playbackPersistenceLock = Any()
     private var ticker: Job? = null
     internal var playRequest: Job? = null
-    @Volatile private var pausedResolutionMediaId: String? = null
+    @Volatile internal var pausedResolutionMediaId: String? = null
     /**
      * Keep-alive for a stream that died mid-track: re-resolves in place with
      * backoff while the track stays buffered, instead of parking the player on
@@ -688,7 +688,7 @@ class MusicPlayer @Inject constructor(
     }
     private var audioFocusRequest: AudioFocusRequest? = null
     /** True while a focus pause waits for GAIN to restore playback. */
-    @Volatile private var focusPauseAwaitingRecovery = false
+    @Volatile internal var focusPauseAwaitingRecovery = false
     /** Guard so pause() inside pauseForAudioFocus doesn't drop the restore flag. */
     @Volatile private var pausingForAudioFocus = false
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -1864,8 +1864,7 @@ class MusicPlayer @Inject constructor(
                                     track.videoId?.let { stagePendingQuality(it, resolved) }
                                     val isCurrentlyPlaying = track.mediaIdKey() == _state.value.current?.mediaIdKey() &&
                                         playerDelegate.isInitialized() &&
-                                        this@apply === player &&
-                                        this@apply.playWhenReady
+                                        player.playWhenReady
                                     if (isCurrentlyPlaying) {
                                         publishResolvedQuality(resolved, expectedMediaId = track.mediaIdKey())
                                         // The loader never waits on the addon, so a
