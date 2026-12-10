@@ -181,15 +181,9 @@ internal fun LiveListenTimer(viewModel: HomeViewModel) {
         viewModel.listenElapsedSeconds.collectAsStateWithLifecycle().value
     } else 0
     val stats = uiState.stats
-    val estimatedFromScrobbles = (stats?.scrobbles ?: 0L) * 210L
-    val baseSeconds = when {
-        stats == null -> 0L
-        (stats.knownListeningSeconds ?: 0L) > 0L &&
-            (stats.scrobbles <= 0L || (stats.knownListeningSeconds ?: 0L) >= estimatedFromScrobbles / 2L) ->
-            stats.knownListeningSeconds!!
-        stats.scrobbles > 0L -> estimatedFromScrobbles
-        else -> stats.timerBaseSeconds
-    }
+    // Last.fm gives play counts, not listening durations. Keep the lifetime
+    // total blank unless the selected stats source provides an actual duration.
+    val baseSeconds = stats?.knownListeningSeconds ?: 0L
     val totalSeconds = baseSeconds + listenElapsedSeconds.toLong()
     val isPlaying = uiState.nowPlaying != null
 
@@ -219,15 +213,8 @@ internal fun LiveListenTimer(viewModel: HomeViewModel) {
 }
 
 internal fun formatTimer(totalSeconds: Long): String {
-    // This is an ESTIMATED LIFETIME total (scrobble count × an average
-    // track length — see HomeRepository.HomeStats.timerBaseSeconds), not a
-    // session/session-elapsed timer, so it legitimately runs into weeks or
-    // months for anyone with a large scrobble history — 18,838 scrobbles
-    // at ~3.5 min average really is ~46 days of total listening. The raw
-    // "DD:HH:MM:SS" digits made that read as a broken/runaway counter
-    // instead of what it actually is; spelling out the units (matching how
-    // the rest of the app writes durations elsewhere) makes the same
-    // number immediately legible as "45 days" instead of a wall of colons.
+    // This combines provider supplied lifetime duration, when available,
+    // with the current session timer.
     if (totalSeconds <= 0) return "--"
     val d = totalSeconds / 86400
     val h = (totalSeconds % 86400) / 3600

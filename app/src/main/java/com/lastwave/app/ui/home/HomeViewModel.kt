@@ -1229,11 +1229,13 @@ class HomeViewModel @Inject constructor(
     /** Call from a lifecycle-aware LaunchedEffect(repeatOnLifecycle(STARTED)) so it stops
      *  the moment the screen backgrounds. */
     suspend fun pollWhileActive() = coroutineScope {
-        // Retry Last.fm automatically when Home resumes while stuck in an
-        // offline fallback for a signed-in user; already-loaded Last.fm sessions
-        // stay manual-refresh only.
+        // Refresh the shared account on resume so scrobbles from another install
+        // appear without waiting for this device's next periodic poll.
         val current = _uiState.value
-        if (current.extraService != null && !current.isLoading) refreshSilently()
+        if (!current.isLoading &&
+            (current.extraService != null ||
+                (current.statsSource == HomeStatsSource.LAST_FM && !current.isLocalStatsMode))
+        ) refreshSilently()
         if (!current.isLoading &&
             (current.statsSource == HomeStatsSource.LOCAL ||
                 (current.isLocalStatsMode && current.statsSource == HomeStatsSource.LAST_FM))

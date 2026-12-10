@@ -36,10 +36,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Deferred
 
-/** playcount * 210s — the same fixed avg-track-length estimate home.js used
- *  to derive a "total lifetime listening time" from a raw scrobble count. */
-private const val AVG_TRACK_SECONDS = 210L
-
 @Immutable
 data class HomeStats(
     val scrobbles: Long,
@@ -50,7 +46,8 @@ data class HomeStats(
     val knownListeningSeconds: Long? = null,
     val countsAreLowerBounds: Boolean = false,
 ) {
-    val timerBaseSeconds: Long get() = knownListeningSeconds ?: (scrobbles * AVG_TRACK_SECONDS)
+    /** No duration is inferred from scrobble count because Last.fm does not provide one. */
+    val timerBaseSeconds: Long get() = knownListeningSeconds ?: 0L
 }
 
 data class RecentTracksPage(
