@@ -1,5 +1,6 @@
 package com.lastwave.app.data.canvas
 
+import android.content.Context
 import android.util.Log
 import com.lastwave.app.data.network.NetworkMonitor
 import com.lastwave.app.data.spotify.SpotifyPreferences
@@ -12,6 +13,8 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 import javax.inject.Singleton
+import dagger.hilt.android.qualifiers.ApplicationContext
+import org.json.JSONObject
 
 private const val REPO_LOG_TAG = "CanvasRepository"
 private const val MEMORY_CACHE_CAPACITY = 64
@@ -25,11 +28,13 @@ private val titleNoiseRegex = Regex(
 
 @Singleton
 class CanvasRepository @Inject constructor(
+    @ApplicationContext context: Context,
     private val okHttpClient: OkHttpClient,
     private val networkMonitor: NetworkMonitor,
     private val spotifyCanvas: SpotifyCanvas,
     private val spotifyPreferences: SpotifyPreferences,
 ) {
+    private val diskCache = context.getSharedPreferences("canvas_metadata", Context.MODE_PRIVATE)
     private class CachedResult(
         val artwork: CanvasArtwork?,
         val queriedWithAlbum: Boolean,
@@ -87,6 +92,10 @@ class CanvasRepository @Inject constructor(
         if (existing != null && existing.satisfies(hasAlbum)) {
             return existing.artwork
         }
+        loadPersisted(cacheKey)?.let { artwork ->
+            synchronized(cacheGuard) { lruCache[cacheKey] = CachedResult(artwork, hasAlbum) }
+            return artwork
+        }
 
         if (!cellularAllowed && networkMonitor.isOnCellular()) {
             Log.d(REPO_LOG_TAG, "Skipping online canvas fetch on cellular connection (cellularAllowed=false)")
@@ -110,7 +119,8 @@ class CanvasRepository @Inject constructor(
     fun cached(track: PlayableTrack): CanvasArtwork? {
         val resolvedId = track.videoId?.takeIf { it.isNotBlank() }
             ?: "${stripNoise(track.artist)}-${stripNoise(track.title)}"
-        return synchronized(cacheGuard) { lruCache["song|$resolvedId"]?.artwork }
+        val key = "song|$resolvedId"
+        return synchronized(cacheGuard) { lruCache[key]?.artwork } ?: loadPersisted(key)
     }
 
     fun cached(title: String, artist: String, trackId: String? = null): CanvasArtwork? {
@@ -118,14 +128,14 @@ class CanvasRepository @Inject constructor(
         return synchronized(cacheGuard) {
             val byId = if (idKey != null) lruCache[idKey]?.artwork else null
             byId ?: lruCache[nameKey]?.artwork
-        }
+        } ?: idKey?.let(::loadPersisted) ?: loadPersisted(nameKey)
     }
 
     fun hasResolved(title: String, artist: String, trackId: String? = null): Boolean {
         val (idKey, nameKey) = trackCacheKeys(title, artist, trackId)
         return synchronized(cacheGuard) {
             (idKey != null && lruCache.containsKey(idKey)) || lruCache.containsKey(nameKey)
-        }
+        } || (idKey?.let(::loadPersisted) != null || loadPersisted(nameKey) != null)
     }
 
     suspend fun canvasForAlbum(
@@ -231,8 +241,37 @@ class CanvasRepository @Inject constructor(
         synchronized(cacheGuard) {
             lruCache[cacheKey] = CachedResult(artwork, withAlbum)
         }
+        if (artwork != null) persist(cacheKey, artwork)
         artwork
     }
+
+    private fun persist(key: String, artwork: CanvasArtwork) {
+        val json = JSONObject().apply {
+            put("url", artwork.url)
+            put("fallback", artwork.fallbackUrl)
+            put("tall", artwork.tallUrl)
+            put("wide", artwork.wideUrl)
+            put("title", artwork.title)
+            put("artist", artwork.artist)
+            put("album", artwork.album)
+            put("source", artwork.source.name)
+        }
+        diskCache.edit().putString(key, json.toString()).apply()
+    }
+
+    private fun loadPersisted(key: String): CanvasArtwork? = runCatching {
+        val json = diskCache.getString(key, null)?.let(::JSONObject) ?: return null
+        CanvasArtwork(
+            url = json.getString("url"),
+            fallbackUrl = json.optString("fallback").takeIf { it.isNotBlank() },
+            tallUrl = json.optString("tall").takeIf { it.isNotBlank() },
+            wideUrl = json.optString("wide").takeIf { it.isNotBlank() },
+            title = json.optString("title").takeIf { it.isNotBlank() },
+            artist = json.optString("artist").takeIf { it.isNotBlank() },
+            album = json.optString("album").takeIf { it.isNotBlank() },
+            source = runCatching { CanvasSource.valueOf(json.optString("source")) }.getOrDefault(CanvasSource.APPLE),
+        )
+    }.getOrNull()
 
     private suspend fun selectMatchingArtwork(
         providers: List<suspend () -> CanvasArtwork?>,

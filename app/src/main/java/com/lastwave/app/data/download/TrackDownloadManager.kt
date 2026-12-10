@@ -44,6 +44,8 @@ import com.lastwave.app.data.local.SettingsPreferences
 import com.lastwave.app.data.local.sanitizeDownloadFolderName
 import com.lastwave.app.data.artwork.ArtworkNormalizer
 import com.lastwave.app.data.artwork.ArtworkRepository
+import com.lastwave.app.data.canvas.CanvasCache
+import com.lastwave.app.data.canvas.CanvasRepository
 import com.lastwave.app.playback.formatDetailedQualityBadge
 import com.lastwave.app.util.ArtistHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -106,6 +108,7 @@ class TrackDownloadManager internal constructor(
     @ApplicationContext internal val context: Context,
     internal val innerTube: InnerTubeMusicApi,
     internal val artworkRepository: ArtworkRepository,
+    internal val canvasRepository: CanvasRepository,
     internal val lyricsRepository: LyricsRepository,
     internal val audioTagWriter: AudioTagWriter,
     okHttpClient: OkHttpClient,
@@ -125,6 +128,7 @@ class TrackDownloadManager internal constructor(
         @ApplicationContext context: Context,
         innerTube: InnerTubeMusicApi,
         artworkRepository: ArtworkRepository,
+        canvasRepository: CanvasRepository,
         lyricsRepository: LyricsRepository,
         audioTagWriter: AudioTagWriter,
         okHttpClient: OkHttpClient,
@@ -142,6 +146,7 @@ class TrackDownloadManager internal constructor(
         context = context,
         innerTube = innerTube,
         artworkRepository = artworkRepository,
+        canvasRepository = canvasRepository,
         lyricsRepository = lyricsRepository,
         audioTagWriter = audioTagWriter,
         okHttpClient = okHttpClient,
@@ -358,8 +363,35 @@ class TrackDownloadManager internal constructor(
         )
     }
 
+    private fun cacheCanvasForDownload(
+        title: String,
+        artist: String,
+        album: String?,
+        videoId: String?,
+    ) {
+        applicationScope.launch(Dispatchers.IO) {
+            val canvas = runCatching {
+                canvasRepository.canvasFor(title, artist, album, videoId)
+            }.getOrNull() ?: return@launch
+            listOf(canvas.url, canvas.fallbackUrl, canvas.tallUrl, canvas.wideUrl)
+                .filterNotNull()
+                .distinct()
+                .forEach { url -> runCatching { CanvasCache.prefetch(context, url) } }
+        }
+    }
+
     init {
         createNotificationChannel()
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { downloadedTrackDao.getAllList() }.getOrNull().orEmpty().forEach { track ->
+                cacheCanvasForDownload(
+                    track.title,
+                    track.artist,
+                    track.album.takeIf { it.isNotBlank() },
+                    extractYouTubeIdFromUrlOrPath(track.filePath),
+                )
+            }
+        }
     }
 
     private fun createNotificationChannel() {
@@ -725,6 +757,7 @@ class TrackDownloadManager internal constructor(
                     }.getOrDefault(false)
                 }
                 if (fileStillPresent) {
+                    cacheCanvasForDownload(existing.title, existing.artist, existing.album.takeIf { it.isNotBlank() }, videoId)
                     downloadSlots.release()
                     forgetDownloadKey(key)
                     return
@@ -740,6 +773,7 @@ class TrackDownloadManager internal constructor(
                     // Removed from history but the file is still here: bring
                     // the existing file back instead of downloading it again.
                     if (unhideKey(key, found.absolutePath)) {
+                        cacheCanvasForDownload(title, artist, album, videoId)
                         try {
                             syncDownloadsFromStorage()
                         } catch (cancelled: CancellationException) {
@@ -2164,6 +2198,7 @@ class TrackDownloadManager internal constructor(
                 )
                 downloadedTrackDao.insert(entity)
                 unhideFromHistory(entity)
+                cacheCanvasForDownload(finalTitle, finalArtist, resolvedAlbum, resolvedYtVideoId)
                 if (forceUpgrade && existing != null) {
                     cleanupSupersededTrackAfterUpgrade(existing, entity)
                 }

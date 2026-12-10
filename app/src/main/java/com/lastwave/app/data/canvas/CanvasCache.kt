@@ -5,10 +5,16 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.common.C
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Disk cache for canvas clips — looping video clips played over cover art.
@@ -54,5 +60,22 @@ object CanvasCache {
             .setCache(activeCache)
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /** Downloads a motion-art clip into the same persistent cache used by the player. */
+    suspend fun prefetch(context: Context, url: String) = withContext(Dispatchers.IO) {
+        if (url.isBlank()) return@withContext
+        val upstream = DefaultDataSource.Factory(
+            context,
+            DefaultHttpDataSource.Factory().setUserAgent(CANVAS_UA).setAllowCrossProtocolRedirects(true),
+        )
+        val source = dataSourceFactory(context, upstream).createDataSource()
+        try {
+            source.open(DataSpec(android.net.Uri.parse(url)))
+            val buffer = ByteArray(32 * 1024)
+            while (source.read(buffer, 0, buffer.size) != C.RESULT_END_OF_INPUT) Unit
+        } finally {
+            runCatching { source.close() }
+        }
     }
 }
