@@ -205,7 +205,7 @@ const val DOWNLOAD_QUALITY_MATCH_PLAYING = -3
 enum class DownloadProvider(val id: String, val title: String, val subtitle: String) {
     AUTO("auto", "Automatic", "Best available provider, then YouTube Music fallback"),
     LOSSLESS("lossless", "Lossless providers", "Lossless/addon providers only"),
-    YOUTUBE("youtube", "YouTube Music", "YouTube Music audio streams only"),
+    YOUTUBE("youtube", "YouTube Music", "YouTube Music audio streams only");
 
     companion object {
         fun fromId(id: String?): DownloadProvider = entries.firstOrNull { it.id == id } ?: AUTO
