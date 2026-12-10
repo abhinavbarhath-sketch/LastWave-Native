@@ -33,7 +33,7 @@ jobs:
   regression-tests:
     name: Regression Unit Tests
     if: ${{ !inputs.build_only && github.ref_name != 'feature/android-tv' && github.head_ref != 'feature/android-tv' && !startsWith(github.ref_name, 'feature/wear-os') && !startsWith(github.head_ref, 'feature/wear-os') }}
-    runs-on: ${{ vars.USE_BLACKSMITH != 'false' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -142,7 +142,7 @@ jobs:
 
   build:
     name: Build Release APK
-    runs-on: ${{ vars.USE_BLACKSMITH != 'false' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     env:
       SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
