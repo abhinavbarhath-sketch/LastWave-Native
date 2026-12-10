@@ -275,7 +275,7 @@ android {
         buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
         minSdk = (project.findProperty("minSdk") as? String)?.toIntOrNull() ?: 29
         targetSdk = 35
-        versionCode = 42
+        versionCode = 41004
         versionName = "5.4.0.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
