@@ -678,6 +678,7 @@ fun DownloadsScreen(
                                     onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                                     onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
                                     onUpgradeTrack = { trackToUpgrade = it },
+                                    onRepairTrack = viewModel::repairTrack,
                                     onDeleteTrack = { trackToDelete = it },
                                     onCancelDownload = { viewModel.cancelDownload(it) },
                                     onOpenFileManager = { viewModel.openInFileManager() },
@@ -768,6 +769,7 @@ fun DownloadsScreen(
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb -> navigateTo(DownloadSubView.AlbumDetail(alb, currentSubView.artistName)) },
                         onUpgradeTrack = { trackToUpgrade = it },
+                        onRepairTrack = viewModel::repairTrack,
                         onDeleteTrack = { trackToDelete = it },
                     )
                 }
@@ -800,6 +802,7 @@ fun DownloadsScreen(
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
                         onUpgradeTrack = { trackToUpgrade = it },
+                        onRepairTrack = viewModel::repairTrack,
                         onDeleteTrack = { trackToDelete = it },
                     )
                 }

@@ -202,6 +202,16 @@ const val DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME = -2
 /** Sentinel stored in Auto-save Liked quality to match whatever quality tier is currently playing. */
 const val DOWNLOAD_QUALITY_MATCH_PLAYING = -3
 
+enum class DownloadProvider(val id: String, val title: String, val subtitle: String) {
+    AUTO("auto", "Automatic", "Best available provider, then YouTube Music fallback"),
+    LOSSLESS("lossless", "Lossless providers", "Lossless/addon providers only"),
+    YOUTUBE("youtube", "YouTube Music", "YouTube Music audio streams only"),
+
+    companion object {
+        fun fromId(id: String?): DownloadProvider = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 /** Concrete quality tiers valid for downloads and auto-save overrides. */
 internal val AUTO_SAVE_QUALITY_OVERRIDES = setOf(-1, 4, 5, 6, 7, 27, 28)
 
@@ -236,6 +246,8 @@ data class MiscSettings(
     val cellularStreamingQuality: Int = 5,
     /** Preferred quality preset for downloads (27: 24/192, 7: 24/96, 6: 16/44.1, 5: 320k, -1: YouTube Music). */
     val downloadQuality: Int = 27,
+    /** Provider family used when creating or replacing an offline file. */
+    val downloadProvider: DownloadProvider = DownloadProvider.AUTO,
     /** Optional studio-clarity curve. On by default; Bit-Perfect disables it. */
     val isStudioMasterClarityEnabled: Boolean = true,
     /** Clarity output preset index (0 Reference, 1 Speaker, 2 Headphone, 3 DAC). */
@@ -551,6 +563,7 @@ class SettingsPreferences @Inject constructor(
         val WIFI_STREAMING_QUALITY = intPreferencesKey("lw_wifi_streaming_quality")
         val CELLULAR_STREAMING_QUALITY = intPreferencesKey("lw_cellular_streaming_quality")
         val DOWNLOAD_QUALITY = intPreferencesKey("lw_download_quality")
+        val DOWNLOAD_PROVIDER = stringPreferencesKey("lw_download_provider")
         val MUSIC_ENHANCER = booleanPreferencesKey("lw_music_enhancer")
         val CLARITY_PRESET = intPreferencesKey("lw_clarity_preset")
         val CLARITY_ATMOS_BYPASS = booleanPreferencesKey("lw_clarity_atmos_bypass")
@@ -686,6 +699,7 @@ class SettingsPreferences @Inject constructor(
                     ?: p.readSafely(Keys.LOSSLESS_QUALITY)?.let(::normalizeStreamingQuality)
                     ?: 5,
                 downloadQuality = p.readSafely(Keys.DOWNLOAD_QUALITY)?.takeIf { it in DOWNLOAD_QUALITIES } ?: 27,
+                downloadProvider = DownloadProvider.fromId(p.readSafely(Keys.DOWNLOAD_PROVIDER)),
                 systemEffectsMode = p.readSafely(Keys.SYSTEM_EFFECTS_MODE) ?: false,
                 buttonNowPlayingEnabled = p.readSafely(Keys.BUTTON_NOW_PLAYING_ENABLED) ?: false,
                 miniPlayerTimelineEnabled = p.readSafely(Keys.MINI_PLAYER_TIMELINE_ENABLED) ?: false,
@@ -1107,6 +1121,10 @@ class SettingsPreferences @Inject constructor(
             val q = quality.takeIf { it in DOWNLOAD_QUALITIES } ?: 27
             it[Keys.DOWNLOAD_QUALITY] = q
         }
+    }
+
+    suspend fun setDownloadProvider(provider: DownloadProvider) {
+        dataStore.edit { it[Keys.DOWNLOAD_PROVIDER] = provider.id }
     }
 
     suspend fun setAutoSaveLikedOnPlay(enabled: Boolean) {

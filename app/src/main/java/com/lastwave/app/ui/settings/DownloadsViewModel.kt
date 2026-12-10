@@ -413,6 +413,10 @@ class DownloadsViewModel @Inject constructor(
         downloadManager.upgradeTrack(track, targetQuality)
     }
 
+    fun repairTrack(track: DownloadedTrackEntity) {
+        downloadManager.repairDownloadedTrack(track)
+    }
+
     fun upgradeAllDownloads(targetQuality: Int, nonLosslessOnly: Boolean) {
         val currentTracks = downloadedTracks.value
         val count = downloadManager.upgradeDownloads(currentTracks, targetQuality, nonLosslessOnly)

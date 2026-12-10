@@ -18,7 +18,9 @@ import java.io.File
  * causing 50 downloads of the same file.
  *
  * Wrapping the upstream in [CacheDataSource] ensures only the first loop reaches the network;
- * all subsequent loops and re-plays stream directly from disk.
+ * all subsequent loops and re-plays stream directly from disk. The cache lives in
+ * app files rather than the disposable cache directory, so a previously viewed
+ * live background remains available while offline.
  */
 @OptIn(UnstableApi::class)
 object CanvasCache {
@@ -34,7 +36,9 @@ object CanvasCache {
     @Synchronized
     fun init(context: Context) {
         if (cache != null) return
-        val cacheDir = File(context.cacheDir, "canvas")
+        // Canvas is an offline companion to downloaded/previously viewed music.
+        // Keep it outside cacheDir so Android's cache cleanup does not remove it.
+        val cacheDir = File(context.filesDir, "canvas")
         val evictor = LeastRecentlyUsedCacheEvictor(CACHE_LIMIT_BYTES)
         val dbProvider = StandaloneDatabaseProvider(context)
         cache = SimpleCache(cacheDir, evictor, dbProvider)

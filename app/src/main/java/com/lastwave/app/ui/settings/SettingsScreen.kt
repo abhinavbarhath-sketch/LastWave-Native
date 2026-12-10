@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Vibration
 import com.lastwave.app.data.local.CELLULAR_QUALITY_AUTO
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_MATCH_PLAYING
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME
+import com.lastwave.app.data.local.DownloadProvider
 import com.lastwave.app.data.local.musicHapticsConfig
 import com.lastwave.app.playback.haptics.MusicHapticsConfig
 import com.lastwave.app.playback.haptics.MusicHapticsEngineMode
@@ -564,6 +565,7 @@ fun SettingsScreen(
     var showQualityDialog by remember { mutableStateOf(false) }
     var editingCellularQuality by remember { mutableStateOf(false) }
     var showDownloadQualityDialog by remember { mutableStateOf(false) }
+    var showDownloadProviderDialog by remember { mutableStateOf(false) }
     var showAutoSaveQualityDialog by remember { mutableStateOf(false) }
     var showHiResStartDialog by remember { mutableStateOf(false) }
     var showSeekbarStyleDialog by remember { mutableStateOf(false) }
@@ -1056,6 +1058,18 @@ fun SettingsScreen(
                                 onClick = { showDownloadQualityDialog = true },
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "audio.download_quality"),
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.SwapHoriz,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "Download provider",
+                                subtitle = misc.downloadProvider.title,
+                                onClick = { showDownloadProviderDialog = true },
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "audio.download_provider"),
                             )
                         }
                         add { position ->
@@ -3500,6 +3514,45 @@ fun SettingsScreen(
             onDismiss = {
                 showDownloadQualityDialog = false
                 showAutoSaveQualityDialog = false
+            },
+        )
+    }
+
+    if (showDownloadProviderDialog) {
+        AlertDialog(
+            onDismissRequest = { showDownloadProviderDialog = false },
+            title = { Text("Download provider") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DownloadProvider.entries.forEach { provider ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.setDownloadProvider(provider)
+                                    showDownloadProviderDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = misc.downloadProvider == provider,
+                                onClick = null,
+                            )
+                            Column(Modifier.padding(start = 8.dp)) {
+                                Text(provider.title)
+                                Text(
+                                    provider.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDownloadProviderDialog = false }) { Text("Close") }
             },
         )
     }

@@ -1155,7 +1155,11 @@ internal fun TrackDownloadManager.recordedAudioAvailability(track: DownloadedTra
                 filePresence(File(reference))
             }
             when (presence) {
-                true -> return true
+                true -> {
+                    if (reference.startsWith("content://")) return true
+                    val file = File(reference)
+                    if (runCatching { detectValidContainer(file) != null }.getOrDefault(false)) return true
+                }
                 null -> accessUnknown = true
                 false -> Unit
             }

@@ -217,6 +217,7 @@ internal fun DownloadedTrackCard(
     onSelectArtist: () -> Unit,
     onSelectAlbum: () -> Unit,
     onUpgradeQuality: () -> Unit = {},
+    onRepair: () -> Unit = {},
     onDelete: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -435,6 +436,14 @@ internal fun DownloadedTrackCard(
                         onClick = {
                             menuExpanded = false
                             onUpgradeQuality()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Repair download") },
+                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onRepair()
                         },
                     )
                     DropdownMenuItem(

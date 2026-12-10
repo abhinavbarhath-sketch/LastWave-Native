@@ -344,6 +344,20 @@ class TrackDownloadManager internal constructor(
     suspend fun clearAllDownloadsWithConsent(): ClearAllDownloadsResult = clearAllDownloadsWithConsentImpl()
     suspend fun finishConsentedClearAllDownloads(tracks: List<DownloadedTrackEntity>): Boolean = finishConsentedClearAllDownloadsImpl(tracks)
 
+    fun repairDownloadedTrack(track: DownloadedTrackEntity) {
+        downloadTrack(
+            title = track.title,
+            artist = track.artist,
+            album = track.album.takeIf { it.isNotBlank() },
+            artworkUrl = track.artworkUrl,
+            videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
+                ?: extractYouTubeIdFromUrlOrPath(track.artworkUrl),
+            durationMs = track.durationMs.takeIf { it > 0L },
+            forceUpgrade = true,
+            existingToReplace = track,
+        )
+    }
+
     init {
         createNotificationChannel()
     }
@@ -918,7 +932,9 @@ class TrackDownloadManager internal constructor(
                     it in com.lastwave.app.data.local.AUTO_SAVE_QUALITY_OVERRIDES
                 } ?: misc.downloadQuality.takeUnless { it == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME }
                     ?: LosslessMusicApi.QUALITY_MAX_HI_RES
-                val isYouTubeRequested = requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE
+                val isYouTubeRequested = misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.YOUTUBE ||
+                    (misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.AUTO &&
+                        requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
 
                 // 1. Provider module (.lwp engine): progressive clear FLAC/MP3 or segmented DASH (Dolby Atmos / Tidal Hi-Res)
                 var moduleDescriptor: SegmentedStreamDescriptor? = null
@@ -946,7 +962,11 @@ class TrackDownloadManager internal constructor(
                 // 0. Reuse bytes already streamed/cached in MusicPlayer's SimpleCache when available
                 // and matching the requested quality tier (complete hit = 0 network bytes; partial hit = Range resume).
                 val cacheProvider = cachedPlaybackProvider
-                if (cacheProvider != null && !forceUpgrade) {
+                if (cacheProvider != null && !forceUpgrade &&
+                    misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.YOUTUBE &&
+                    !(misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS &&
+                        requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
+                ) {
                     val cacheRawFile = File.createTempFile("dl_cache_", ".tmp", context.cacheDir)
                     val cachedMatch = runCatching {
                         cacheProvider(finalTitle, finalArtist, resolvedYtVideoId, requestedDownloadQuality, cacheRawFile)
@@ -1507,6 +1527,10 @@ class TrackDownloadManager internal constructor(
                     }
                     if (downloadSucceeded) break
                     } // end quality retry loop
+                }
+
+                if (!downloadSucceeded && misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS) {
+                    throw IOException("No lossless provider stream available for $finalTitle by $finalArtist")
                 }
 
                 // 2. Fallback to YouTube Music if module was not requested or module download failed
