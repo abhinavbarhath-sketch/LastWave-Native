@@ -47,16 +47,14 @@ class PlaylistReorderRequestsTest {
     private val b = GeneratedTrack("B", "Artist")
     private val c = GeneratedTrack("C", "Artist")
     private val playlist = SavedPlaylist(1, "Playlist", "", "custom", listOf(a, b, c), 1)
-    private val firstWrite = CompletableDeferred<SavedPlaylist>()
-    private val secondWrite = CompletableDeferred<SavedPlaylist>()
+    private val write = CompletableDeferred<SavedPlaylist>()
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         coEvery { repository.getAll() } returns listOf(playlist, playlist.copy(id = 2, mode = LOCAL_SONGS_MODE))
         coEvery { repository.getById(playlist.id) } returns playlist
-        coEvery { repository.moveTrack(playlist.id, 0, 1) } coAnswers { firstWrite.await() }
-        coEvery { repository.moveTrack(playlist.id, 1, 2) } coAnswers { secondWrite.await() }
+        coEvery { repository.replaceTrackOrder(playlist.id, any()) } coAnswers { write.await() }
         every { repository.changes } returns MutableSharedFlow()
         every { ytPreferences.syncedPlaylistIds } returns MutableStateFlow(null)
         every { library.playlists } returns MutableStateFlow(emptyList())
@@ -80,7 +78,7 @@ class PlaylistReorderRequestsTest {
     }
 
     @Test
-    fun earlierSaveResponseDoesNotUndoLaterDragMove() = runTest(dispatcher) {
+    fun dragMovesAreOptimisticAndPersistOnceWithFinalOrderOnDrop() = runTest(dispatcher) {
         runCurrent()
         viewModel.loadDetail(playlist.id)
         runCurrent()
@@ -90,35 +88,41 @@ class PlaylistReorderRequestsTest {
         runCurrent()
         val latestOrder = listOf(b, c, a)
         assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
+        // Nothing is written per crossed row: only the drop persists, once,
+        // with the final order as a single snapshot.
+        coVerify(exactly = 0) { repository.replaceTrackOrder(playlist.id, any()) }
 
-        firstWrite.complete(playlist.copy(tracks = listOf(b, a, c)))
+        viewModel.finishTrackDrag(playlist.id)
         runCurrent()
-        assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
-        assertThat(viewModel.uiState.value.playlists.first { it.id == playlist.id }.tracks).isEqualTo(latestOrder)
+        coVerify(exactly = 1) { repository.replaceTrackOrder(playlist.id, latestOrder) }
 
-        // The debounced repository-change refresh may still read an earlier persisted order.
+        // A reload landing while the write is still in flight must keep the
+        // dragged order, not snap back to the pre-drag DB order.
         viewModel.load()
         runCurrent()
         assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
         assertThat(viewModel.uiState.value.playlists.first { it.id == playlist.id }.tracks).isEqualTo(latestOrder)
 
-        secondWrite.complete(playlist.copy(tracks = latestOrder))
+        write.complete(playlist.copy(tracks = latestOrder))
         runCurrent()
         assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
+        assertThat(viewModel.uiState.value.playlists.first { it.id == playlist.id }.tracks).isEqualTo(latestOrder)
     }
 
     @Test
-    fun leavingScreenDoesNotCancelAnAlreadyRequestedReorder() = runTest(dispatcher) {
+    fun leavingScreenDoesNotCancelAnAlreadyRequestedFlush() = runTest(dispatcher) {
         runCurrent()
         viewModel.loadDetail(playlist.id)
         runCurrent()
         viewModel.moveTrack(playlist.id, 0, 1)
         runCurrent()
+        viewModel.finishTrackDrag(playlist.id)
+        runCurrent()
         viewModel.viewModelScope.cancel()
-        firstWrite.complete(playlist.copy(tracks = listOf(b, a, c)))
+        write.complete(playlist.copy(tracks = listOf(b, a, c)))
         runCurrent()
 
-        coVerify(exactly = 1) { repository.moveTrack(playlist.id, 0, 1) }
+        coVerify(exactly = 1) { repository.replaceTrackOrder(playlist.id, listOf(b, a, c)) }
         assertThat(viewModel.uiState.value.detailPlaylist?.tracks).containsExactly(b, a, c).inOrder()
     }
 }

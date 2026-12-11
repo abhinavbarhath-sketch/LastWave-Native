@@ -842,6 +842,7 @@ fun PlaylistDetailScreen(
                     }
                     fun finishPlaylistDrag() {
                         cancelEdgeScroll()
+                        viewModel.finishTrackDrag(playlistId)
                         val offset = dragTranslationY
                         draggingKey = null
                         draggingIndex = -1

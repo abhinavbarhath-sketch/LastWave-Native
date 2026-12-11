@@ -434,21 +434,37 @@ class PlaylistRepository @Inject constructor(
     }
 
     /**
-     * Permanently moves a track within a local playlist and persists the new
-     * order to Room (source of truth). No-op for out-of-range indices.
-     * Serialized through [saveMutex]: a drag fires one persist per crossed
-     * row, and concurrent read-modify-writes would otherwise lose moves so
-     * the order snaps back instead of sticking.
+     * Persists a drag-reorder's final track order in one write. The drag
+     * optimistically previews every crossed row, but only the settled order
+     * is written: replaying each crossing as an index move raced itself
+     * (writes landing out of order, or a reload reading a half-applied
+     * sequence) and the playlist snapped back to its pre-drag order.
+     *
+     * Returns null without writing when the stored content changed under the
+     * drag (a song was added/removed meanwhile): writing the snapshot then
+     * would resurrect removed songs, so the caller reloads from the DB.
+     * Serialized through [saveMutex] like every other playlist write.
      */
-    suspend fun moveTrack(id: Long, fromIndex: Int, toIndex: Int): SavedPlaylist? {
-        if (fromIndex == toIndex) return getById(id)
+    suspend fun replaceTrackOrder(id: Long, orderedTracks: List<GeneratedTrack>): SavedPlaylist? {
         awaitStartupSync()
         return saveMutex.withLock {
             val entity = dao.getById(id) ?: return@withLock null
-            val playlist = entity.toDomain()
-            if (fromIndex !in playlist.tracks.indices || toIndex !in playlist.tracks.indices) return@withLock playlist
-            persist(entity.withTracks(playlist.tracks.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }))
+            val current = entity.toDomain()
+            if (current.tracks == orderedTracks) return@withLock current
+            if (!isPermutationOf(current.tracks, orderedTracks)) return@withLock null
+            persist(entity.withTracks(orderedTracks))
         }
+    }
+
+    private fun isPermutationOf(a: List<GeneratedTrack>, b: List<GeneratedTrack>): Boolean {
+        if (a.size != b.size) return false
+        val counts = HashMap<GeneratedTrack, Int>()
+        for (track in a) counts[track] = (counts[track] ?: 0) + 1
+        for (track in b) {
+            val remaining = counts[track] ?: return false
+            if (remaining == 1) counts.remove(track) else counts[track] = remaining - 1
+        }
+        return counts.isEmpty()
     }
 
     suspend fun getLocalSongs(): SavedPlaylist? = newestOfMode(LOCAL_SONGS_MODE)

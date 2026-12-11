@@ -118,6 +118,10 @@ class PlaylistViewModel @Inject constructor(
 
     private val trackMoveVersions = mutableMapOf<Long, Long>()
     private val pendingTrackMoves = mutableMapOf<Long, Int>()
+    // Latest optimistic order per playlist while a drag is unsaved; flushed
+    // to Room as one snapshot on drop (see finishTrackDrag).
+    private val pendingDragOrders = mutableMapOf<Long, List<GeneratedTrack>>()
+    private val dragFlushJobs = mutableMapOf<Long, kotlinx.coroutines.Job>()
 
     private fun keepDraggedOrder(id: Long, readVersions: Map<Long, Long>): Boolean =
         (pendingTrackMoves[id] ?: 0) > 0 || trackMoveVersions[id] != readVersions[id]
@@ -573,9 +577,13 @@ class PlaylistViewModel @Inject constructor(
 
     /**
      * Permanent drag-reorder for local playlists. Updates the open detail
-     * immediately (so the row stays under the finger) then persists the new
-     * order to Room. YouTube-only playlists have no remote move API, so they
-     * stay locked.
+     * immediately (so the row stays under the finger) and remembers the new
+     * order as the pending snapshot; the DB write happens once, on drop
+     * ([finishTrackDrag]), as a single atomic order replacement. Replaying
+     * every crossed row as its own index-move write raced itself — writes
+     * landing out of sequence left the stored order divergent from the UI,
+     * and the next reload snapped the playlist back to its pre-drag order.
+     * YouTube-only playlists have no remote move API, so they stay locked.
      */
     fun moveTrack(playlistId: Long, fromIndex: Int, toIndex: Int) {
         if (fromIndex == toIndex) return
@@ -590,6 +598,7 @@ class PlaylistViewModel @Inject constructor(
         }
         trackMoveVersions[playlistId] = (trackMoveVersions[playlistId] ?: 0L) + 1L
         pendingTrackMoves[playlistId] = (pendingTrackMoves[playlistId] ?: 0) + 1
+        pendingDragOrders[playlistId] = reordered
         _uiState.update { state ->
             state.copy(
                 detailPlaylist = current.copy(tracks = reordered),
@@ -598,30 +607,55 @@ class PlaylistViewModel @Inject constructor(
                 },
             )
         }
+        // Backstop flush in case the drop callback is missed (composition
+        // torn down mid-drag); a continuing drag keeps pushing it out.
+        dragFlushJobs[playlistId]?.cancel()
+        dragFlushJobs[playlistId] = viewModelScope.launch {
+            kotlinx.coroutines.delay(600L)
+            flushDragOrder(playlistId)
+        }
+    }
+
+    /** Persists the pending drag order now. Called by the UI when the drag ends or is cancelled. */
+    fun finishTrackDrag(playlistId: Long) {
+        flushDragOrder(playlistId)
+    }
+
+    private fun flushDragOrder(playlistId: Long) {
+        val snapshot = pendingDragOrders[playlistId] ?: return
+        dragFlushJobs.remove(playlistId)?.cancel()
         viewModelScope.launch {
             withContext(NonCancellable) {
                 var failed = false
                 try {
-                    val persisted = playlistRepository.moveTrack(playlistId, fromIndex, toIndex) ?: return@withContext
-                    _uiState.update { state ->
-                        state.copy(
-                            // Earlier crossed-row writes must not roll back a newer drag position.
-                            detailPlaylist = if (state.detailPlaylist?.id == playlistId && state.detailPlaylist.tracks == reordered) {
-                                persisted
-                            } else state.detailPlaylist,
-                            playlists = state.playlists.map { playlist ->
-                                if (playlist.id == playlistId && playlist.tracks == reordered) persisted else playlist
-                            },
-                        )
+                    val persisted = playlistRepository.replaceTrackOrder(playlistId, snapshot)
+                    if (persisted == null) {
+                        failed = true
+                        _uiState.update { it.copy(toastMessage = "Couldn't save new order") }
+                    } else {
+                        _uiState.update { state ->
+                            state.copy(
+                                // A newer drag position must not roll back to this snapshot.
+                                detailPlaylist = if (state.detailPlaylist?.id == playlistId && state.detailPlaylist.tracks == snapshot) {
+                                    persisted
+                                } else state.detailPlaylist,
+                                playlists = state.playlists.map { playlist ->
+                                    if (playlist.id == playlistId && playlist.tracks == snapshot) persisted else playlist
+                                },
+                            )
+                        }
                     }
                 } catch (error: Exception) {
                     currentCoroutineContext().ensureActive()
                     failed = true
                     _uiState.update { it.copy(toastMessage = "Couldn't save new order") }
                 } finally {
-                    val pending = (pendingTrackMoves[playlistId] ?: 1) - 1
-                    if (pending == 0) pendingTrackMoves.remove(playlistId) else pendingTrackMoves[playlistId] = pending
-                    if (failed && pending == 0) loadDetail(playlistId)
+                    // Only clear the dirty markers if no newer drag order arrived while writing.
+                    if (pendingDragOrders[playlistId] == snapshot) {
+                        pendingDragOrders.remove(playlistId)
+                        pendingTrackMoves.remove(playlistId)
+                    }
+                    if (failed && pendingDragOrders[playlistId] == null) loadDetail(playlistId)
                 }
             }
         }
