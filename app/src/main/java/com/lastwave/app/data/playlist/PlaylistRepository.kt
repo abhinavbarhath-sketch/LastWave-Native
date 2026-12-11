@@ -453,7 +453,14 @@ class PlaylistRepository @Inject constructor(
             val entity = dao.getById(id) ?: return@withLock null
             val current = entity.toDomain()
             if (current.tracks == orderedTracks) return@withLock current
-            if (!isPermutationOf(current.tracks, orderedTracks)) return@withLock null
+            if (!isPermutationOf(current.tracks, orderedTracks)) {
+                android.util.Log.w(
+                    "PlaylistRepository",
+                    "replaceTrackOrder refused id=$id stored=${current.tracks.size} snapshot=${orderedTracks.size} " +
+                        "storedIds=${current.tracks.take(3).map { songIdentityKey(it) }} snapshotIds=${orderedTracks.take(3).map { songIdentityKey(it) }}",
+                )
+                return@withLock null
+            }
             persist(entity.withTracks(orderedTracks))
         }
     }
@@ -482,12 +489,22 @@ class PlaylistRepository @Inject constructor(
         // Cross-form leftovers: one side pinned a videoId the other lacks.
         // Fall back to the normalized name|artist key for those.
         val byKey = leftoverA.groupBy { it.key }.mapValues { ArrayDeque(it.value) }
+        val stillLeftB = mutableListOf<GeneratedTrack>()
         for (track in leftoverB) {
             val queue = byKey[track.key]
-            if (queue.isNullOrEmpty()) return false
-            queue.removeFirst()
+            if (queue.isNullOrEmpty()) stillLeftB.add(track) else queue.removeFirst()
         }
-        return true
+        if (stillLeftB.isEmpty()) return true
+        // Last resort: title-drifted forms of the same song (e.g. an enriched
+        // "(Official Video)" suffix on one side). Greedy sameSongAs matching
+        // over the few leftovers only.
+        val pool = byKey.values.flatten().toMutableList()
+        for (track in stillLeftB) {
+            val idx = pool.indexOfFirst { it.sameSongAs(track) }
+            if (idx < 0) return false
+            pool.removeAt(idx)
+        }
+        return pool.isEmpty()
     }
 
     private fun songIdentityKey(track: GeneratedTrack): String =

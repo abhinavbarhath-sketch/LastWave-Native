@@ -635,6 +635,7 @@ class PlaylistViewModel @Inject constructor(
                 val snapshot = pendingDragOrders[playlistId] ?: return@withLock
                 var failed = false
                 try {
+                    android.util.Log.w("PlaylistViewModel", "Flushing drag order id=$playlistId tracks=${snapshot.size}")
                     val persisted = playlistRepository.replaceTrackOrder(playlistId, snapshot)
                     if (persisted != null) {
                         // Bump the move version on flush completion: a load()
