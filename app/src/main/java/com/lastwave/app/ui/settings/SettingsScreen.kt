@@ -32,6 +32,7 @@ import com.lastwave.app.ui.player.QualityGlyphs
 import com.lastwave.app.ui.support.SupportLinks
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
@@ -494,6 +495,7 @@ fun SettingsScreen(
     onOpenSpotifyLogin: () -> Unit = {},
     onOpenSpotifyTokenImport: () -> Unit = {},
     onOpenJam: () -> Unit = {},
+    onOpenCompanion: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
 ) {
@@ -807,8 +809,18 @@ fun SettingsScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SectionLabel(textContext.getString(R.string.set_collaboration_and_social))
-                                SettingsGroup(rowCount = 1) { _, position ->
-                                    SettingsActionCard(
+                                SettingsGroup(rowCount = 2) { index, position ->
+                                    if (index == 1) {
+                                        SettingsActionCard(
+                                            icon = Icons.Rounded.Computer,
+                                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            title = stringResource(R.string.companion_title),
+                                            subtitle = stringResource(R.string.companion_settings_subtitle),
+                                            onClick = onOpenCompanion,
+                                            position = position,
+                                        )
+                                    } else SettingsActionCard(
                                         icon = Icons.Rounded.Group,
                                         iconContainer = MaterialTheme.colorScheme.primaryContainer,
                                         iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1206,19 +1218,6 @@ fun SettingsScreen(
                                 onCheckedChange = viewModel::setStopPlaybackOnTaskRemoved,
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "audio.stop_on_recents"),
-                            )
-                        }
-                        add { position ->
-                            SettingsToggleCard(
-                                icon = Icons.AutoMirrored.Rounded.VolumeOff,
-                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                title = stringResource(R.string.settings_pause_on_zero_volume),
-                                subtitle = stringResource(R.string.settings_pause_on_zero_volume_desc),
-                                checked = misc.pauseOnZeroVolume,
-                                onCheckedChange = viewModel::setPauseOnZeroVolume,
-                                position = position,
-                                isHighlighted = (highlightedSettingId == "audio.pause_on_zero_volume"),
                             )
                         }
                         add { position ->
@@ -1895,7 +1894,7 @@ fun SettingsScreen(
                         item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SectionLabel(textContext.getString(R.string.set_bg_and_colors))
-                    SettingsGroup(rowCount = 4) { index, position ->
+                    SettingsGroup(rowCount = 5) { index, position ->
                         when (index) {
                             0 -> SettingsActionCard(
                                 icon = Icons.Rounded.Palette,
@@ -1931,7 +1930,7 @@ fun SettingsScreen(
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "appearance.dynamic_now_playing"),
                             )
-                            else -> SettingsToggleCard(
+                            3 -> SettingsToggleCard(
                                 icon = Icons.Rounded.Waves,
                                 iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1943,8 +1942,20 @@ fun SettingsScreen(
                                 },
                                 checked = misc.fluidBeatSyncEnabled,
                                 onCheckedChange = viewModel::setFluidBeatSyncEnabled,
+                                enabled = misc.nowPlayingBackgroundStyle == com.lastwave.app.data.local.NowPlayingBackgroundStyle.FLUID,
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "appearance.fluid_beat_sync"),
+                            )
+                            else -> SettingsToggleCard(
+                                icon = Icons.Rounded.BubbleChart,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = stringResource(R.string.settings_now_playing_media_glass),
+                                subtitle = stringResource(R.string.settings_now_playing_media_glass_sub),
+                                checked = misc.nowPlayingMediaGlassEnabled,
+                                onCheckedChange = viewModel::setNowPlayingMediaGlassEnabled,
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "now_playing.media_glass"),
                             )
                         }
                     }

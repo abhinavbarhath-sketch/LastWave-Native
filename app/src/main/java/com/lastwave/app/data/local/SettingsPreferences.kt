@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
@@ -307,6 +308,8 @@ data class MiscSettings(
     val rotatingBackgroundEnabled: Boolean = true,
     /** Background visual style behind Now Playing. */
     val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.FLUID,
+    /** Enable glass in Now Playing over videos or Canvas independently of the app theme. */
+    val nowPlayingMediaGlassEnabled: Boolean = false,
     /** Monet color source when Now Playing background uses Monet Dynamic Color. */
     val nowPlayingMonetMode: NowPlayingMonetMode = NowPlayingMonetMode.ARTWORK,
     /** Custom hex seed for Now Playing Monet Dynamic Color when [nowPlayingMonetMode] is CUSTOM. */
@@ -392,7 +395,6 @@ data class MiscSettings(
      *  tears down the playback service. When false, playback keeps running in
      *  the background after the task is removed. */
     val stopPlaybackOnTaskRemoved: Boolean = false,
-    val pauseOnZeroVolume: Boolean = false,
     val persistentShuffle: Boolean = false,
     val suppressYouTubeLoginPrompt: Boolean = false,
     val hasDismissedJoinSupportPrompt: Boolean = false,
@@ -576,6 +578,8 @@ class SettingsPreferences @Inject constructor(
         val STATS_PROVIDER = stringPreferencesKey("lw_stats_provider")
         val SPOTIFY_PLAYLISTS_SYNC_ENABLED = booleanPreferencesKey("lw_spotify_playlists_sync_enabled")
         val LYRICS_OFFSET_MS = longPreferencesKey("lw_lyrics_offset_ms")
+        val QUICK_PLAYLIST_ID = longPreferencesKey("lw_quick_playlist_id")
+        val QUICK_PLAYLIST_COUNTS = stringPreferencesKey("lw_quick_playlist_counts")
         val LYRICS_FONT_SCALE = floatPreferencesKey("lw_lyrics_font_scale")
         val LYRICS_CENTERED = booleanPreferencesKey("lw_lyrics_centered")
         val APP_VOLUME = floatPreferencesKey("lw_app_volume")
@@ -598,6 +602,7 @@ class SettingsPreferences @Inject constructor(
         val DOWNLOAD_SONG_SORT = stringPreferencesKey("lw_download_song_sort")
         val PLAYLIST_SORT_MODE = stringPreferencesKey("lw_playlist_sort_mode")
         val NOW_PLAYING_BG_STYLE = stringPreferencesKey("lw_now_playing_bg_style")
+        val NOW_PLAYING_MEDIA_GLASS_ENABLED = booleanPreferencesKey("lw_now_playing_media_glass_enabled")
         val NOW_PLAYING_MONET_MODE = stringPreferencesKey("lw_now_playing_monet_mode")
         val NOW_PLAYING_MONET_COLOR = stringPreferencesKey("lw_now_playing_monet_color")
         val DOWNLOAD_ARTIST_SORT = stringPreferencesKey("lw_download_artist_sort")
@@ -638,7 +643,6 @@ class SettingsPreferences @Inject constructor(
         val PODCASTS_ENABLED = booleanPreferencesKey("lw_podcasts_enabled")
         val WATCH_SYNCED_PLAYLIST_IDS = stringSetPreferencesKey("lw_watch_synced_playlist_ids")
         val STOP_PLAYBACK_ON_TASK_REMOVED = booleanPreferencesKey("lw_stop_playback_on_task_removed")
-        val PAUSE_ON_ZERO_VOLUME = booleanPreferencesKey("lw_pause_on_zero_volume")
         val PERSISTENT_SHUFFLE = booleanPreferencesKey("persistent_shuffle")
         val SUPPRESS_YOUTUBE_LOGIN_PROMPT = booleanPreferencesKey("lw_suppress_youtube_login_prompt")
         val HAS_DISMISSED_JOIN_SUPPORT_PROMPT = booleanPreferencesKey("lw_has_dismissed_join_support_prompt")
@@ -738,6 +742,7 @@ class SettingsPreferences @Inject constructor(
                     p.readSafely(Keys.ROTATING_BACKGROUND_ENABLED),
                 ),
                 nowPlayingMonetMode = NowPlayingMonetMode.fromId(p.readSafely(Keys.NOW_PLAYING_MONET_MODE)),
+                nowPlayingMediaGlassEnabled = p.readSafely(Keys.NOW_PLAYING_MEDIA_GLASS_ENABLED) ?: false,
                 nowPlayingMonetColorHex = p.readSafely(Keys.NOW_PLAYING_MONET_COLOR)
                     ?.takeIf { it.isNotBlank() } ?: "#7C4DFF",
                 lyricsRotatingBackgroundEnabled = p.readSafely(Keys.LYRICS_ROTATING_BACKGROUND_ENABLED) ?: false,
@@ -777,7 +782,6 @@ class SettingsPreferences @Inject constructor(
                 canvasOverCellular = p.readSafely(Keys.CANVAS_OVER_CELLULAR) ?: true,
                 podcastsEnabled = p.readSafely(Keys.PODCASTS_ENABLED) ?: true,
                 stopPlaybackOnTaskRemoved = p.readSafely(Keys.STOP_PLAYBACK_ON_TASK_REMOVED) ?: false,
-                pauseOnZeroVolume = p.readSafely(Keys.PAUSE_ON_ZERO_VOLUME) ?: false,
                 persistentShuffle = p.readSafely(Keys.PERSISTENT_SHUFFLE) ?: false,
                 suppressYouTubeLoginPrompt = p.readSafely(Keys.SUPPRESS_YOUTUBE_LOGIN_PROMPT) ?: false,
                 hasDismissedJoinSupportPrompt = p.readSafely(Keys.HAS_DISMISSED_JOIN_SUPPORT_PROMPT) ?: false,
@@ -1062,10 +1066,6 @@ class SettingsPreferences @Inject constructor(
         dataStore.edit { it[Keys.STOP_PLAYBACK_ON_TASK_REMOVED] = enabled }
     }
 
-    suspend fun setPauseOnZeroVolume(enabled: Boolean) {
-        dataStore.edit { it[Keys.PAUSE_ON_ZERO_VOLUME] = enabled }
-    }
-
     suspend fun setPersistentShuffle(enabled: Boolean) {
         dataStore.edit { it[Keys.PERSISTENT_SHUFFLE] = enabled }
     }
@@ -1221,6 +1221,24 @@ class SettingsPreferences @Inject constructor(
         dataStore.edit { it[Keys.LYRICS_OFFSET_MS] = offsetMs.coerceIn(-10000L, 10000L) }
     }
 
+    suspend fun quickPlaylistId(): Long? = dataStore.data.first()[Keys.QUICK_PLAYLIST_ID]
+
+    suspend fun setQuickPlaylistId(id: Long) {
+        dataStore.edit { it[Keys.QUICK_PLAYLIST_ID] = id }
+    }
+
+    /** Counts an add to [playlistId]; the add that reaches the threshold makes it the quick playlist. */
+    suspend fun recordPlaylistAdd(playlistId: Long) {
+        dataStore.edit { prefs ->
+            val (counts, promoted) = com.lastwave.app.data.playlist.QuickPlaylistCounts.record(
+                com.lastwave.app.data.playlist.QuickPlaylistCounts.decode(prefs[Keys.QUICK_PLAYLIST_COUNTS]),
+                playlistId,
+            )
+            prefs[Keys.QUICK_PLAYLIST_COUNTS] = com.lastwave.app.data.playlist.QuickPlaylistCounts.encode(counts)
+            if (promoted) prefs[Keys.QUICK_PLAYLIST_ID] = playlistId
+        }
+    }
+
     val appVolume: Flow<Float> = dataStore.data.map { it[Keys.APP_VOLUME] ?: 1.0f }
 
     suspend fun setAppVolume(volume: Float) {
@@ -1300,6 +1318,10 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setNowPlayingMonetMode(mode: NowPlayingMonetMode) {
         dataStore.edit { it[Keys.NOW_PLAYING_MONET_MODE] = mode.id }
+    }
+
+    suspend fun setNowPlayingMediaGlassEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.NOW_PLAYING_MEDIA_GLASS_ENABLED] = enabled }
     }
 
     suspend fun setNowPlayingMonetColorHex(hex: String) {
@@ -1492,9 +1514,13 @@ class SettingsPreferences @Inject constructor(
         dataStore.edit { it[Keys.CANVAS_OVER_CELLULAR] = enabled }
     }
 
-    val watchSyncedPlaylistIds: Flow<Set<String>> = dataStore.data
+    val watchSyncedPlaylistIdsSelection: Flow<Set<String>?> = dataStore.data
         .recoverPreferences("SettingsPreferences")
-        .map { it.readSafely(Keys.WATCH_SYNCED_PLAYLIST_IDS) ?: emptySet() }
+        .map { it.readSafely(Keys.WATCH_SYNCED_PLAYLIST_IDS) }
+        .distinctUntilChanged()
+
+    val watchSyncedPlaylistIds: Flow<Set<String>> = watchSyncedPlaylistIdsSelection
+        .map { it ?: emptySet() }
         .distinctUntilChanged()
 
     suspend fun setWatchSyncedPlaylistIds(ids: Set<String>) {

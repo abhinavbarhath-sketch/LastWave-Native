@@ -344,23 +344,6 @@ object SettingsSearchIndex {
             )
             add(
                 SettingsEntry(
-                    id = "audio.pause_on_zero_volume",
-                    title = "Pause Playback at Volume 0",
-                    subtitle = "Automatically pause playback when media volume reaches 0",
-                    keywords = listOf(
-                        "pause", "volume", "zero volume", "mute", "silent",
-                        "auto pause", "media volume", "volume 0"
-                    ),
-                    icon = Icons.AutoMirrored.Rounded.VolumeOff,
-                    iconContainer = { MaterialTheme.colorScheme.tertiaryContainer },
-                    iconTint = { MaterialTheme.colorScheme.onTertiaryContainer },
-                    parentTab = SettingsTab.AUDIO,
-                    section = "Audio & Playback",
-                    type = EntryType.TOGGLE,
-                )
-            )
-            add(
-                SettingsEntry(
                     id = "audio.auto_save_liked",
                     title = "Auto-save Liked Songs on play",
                     subtitle = "Automatically download played songs in Liked Songs",
@@ -800,6 +783,23 @@ object SettingsSearchIndex {
                     parentTab = SettingsTab.NOW_PLAYING,
                     section = "Now Playing",
                     type = EntryType.ACTION,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "now_playing.media_glass",
+                    title = "Liquid Glass for videos & Canvas",
+                    subtitle = "Use Liquid Glass in Now Playing over videos and Canvas, even when app-wide glass is off",
+                    keywords = listOf(
+                        "liquid glass", "video glass", "canvas glass", "spotify canvas",
+                        "music video", "automatic glass", "now playing glass"
+                    ),
+                    icon = Icons.Rounded.BubbleChart,
+                    iconContainer = { MaterialTheme.colorScheme.primaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onPrimaryContainer },
+                    parentTab = SettingsTab.NOW_PLAYING,
+                    section = "Background & Colors",
+                    type = EntryType.TOGGLE,
                 )
             )
             add(

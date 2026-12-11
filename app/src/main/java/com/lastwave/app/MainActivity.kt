@@ -95,6 +95,30 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         super.attachBaseContext(AppLocaleManager.wrap(newBase))
     }
 
+    // Discard corrupted Compose/SavedState bundles (e.g. across app upgrade or icon-alias swap).
+    private fun sanitizeSavedState(bundle: Bundle?): Bundle? {
+        bundle ?: return null
+        return try {
+            unparcelRecursively(bundle)
+            bundle
+        } catch (error: Throwable) {
+            android.util.Log.w(STARTUP_TAG, "Discarding incompatible savedInstanceState", error)
+            null
+        }
+    }
+
+    private fun unparcelRecursively(bundle: Bundle) {
+        bundle.classLoader = classLoader
+        @Suppress("DEPRECATION")
+        for (key in bundle.keySet()) {
+            val value = bundle.get(key)
+            if (value is Bundle) unparcelRecursively(value)
+            else if (value is ArrayList<*>) {
+                value.forEach { if (it is Bundle) unparcelRecursively(it) }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         StartupTrail.mark("activity.onCreate.start")
         setTheme(launchIcon.splashThemeRes)
@@ -102,7 +126,8 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         val splashScreen = runCatching { installSplashScreen() }
             .onFailure { android.util.Log.e(STARTUP_TAG, "Splash compatibility layer unavailable", it) }
             .getOrNull()
-        super.onCreate(savedInstanceState)
+        val restoredState = sanitizeSavedState(savedInstanceState)
+        super.onCreate(restoredState)
         AppIconManager.updateSplashTheme(this, launchIcon)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -135,7 +160,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
             handlePlaybackIntent(intent)
             handleNavigationIntent(intent)
         }
-        if (savedInstanceState == null) {
+        if (restoredState == null) {
             runCatching {
                 splashScreen?.setOnExitAnimationListener { provider ->
                     launchSplash = provider
@@ -173,7 +198,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null) {
+        if (restoredState == null) {
             val needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
 
@@ -231,7 +256,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
                             PlayerHost(
                                 hasBottomNavigation = hasBottomNavigation,
                                 material3NavigationEnabled = themeState.md3NavBar,
-                                hideMiniPlayer = isJamScreen || isWrappedScreen,
+                                hideMiniPlayer = isJamScreen || isWrappedScreen || currentRoute == Screen.DesktopRemote.route,
                                 webContentScreen = isWebLoginScreen,
                             ) {
                                 LastWaveNavHost(navController)
@@ -264,9 +289,18 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
+    /** Display mode id already applied to this window; avoids re-applying on every resume. */
+    private var appliedDisplayModeId: Int = -1
+
     override fun onResume() {
         super.onResume()
-        requestHighestSupportedRefreshRate()
+        // Apply the display-mode preference only after the first post-resume frame has been
+        // committed to HWUI's RenderThread, so changing window attributes does not race the
+        // surface being recreated (seen as a native SIGTRAP in libhwui on resume,
+        // LASTWAVE-ANDROID-1).
+        runAfterNextFrameCommit {
+            if (!isFinishing && !isDestroyed) requestHighestSupportedRefreshRate()
+        }
         val nowMs = android.os.SystemClock.elapsedRealtime()
         if (nowMs - lastForegroundSyncElapsedMs >= 15_000L) {
             lastForegroundSyncElapsedMs = nowMs
@@ -288,13 +322,29 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
     }
 
     /**
+     * Runs [action] once, on the UI thread, after the next frame has been committed to the
+     * RenderThread (one-shot ViewTreeObserver frame-commit callback, API 29 = default minSdk).
+     * Builds with a lower `-PminSdk` override fall back to a plain UI-thread post.
+     */
+    private fun runAfterNextFrameCommit(action: () -> Unit) {
+        val decorView = window.decorView
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            decorView.viewTreeObserver.registerFrameCommitCallback { action() }
+            // Make sure a frame is actually scheduled so the callback is not left waiting.
+            decorView.invalidate()
+        } else {
+            decorView.post { action() }
+        }
+    }
+
+    /**
      * Buffered log records are written on a 200ms cadence, so anything logged
      * just before the app leaves the foreground would otherwise sit unwritten
      * until the next launch.
      */
     override fun onStop() {
         super.onStop()
-        com.lastwave.app.diagnostics.AppLog.flush()
+        com.lastwave.app.diagnostics.AppLog.flushAsync()
     }
 
     /**
@@ -330,6 +380,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
                     it.physicalHeight == currentMode.physicalHeight
             }
             val highestMode = matchingModes.maxByOrNull { it.refreshRate } ?: currentMode
+            if (highestMode.modeId == appliedDisplayModeId) return@runCatching
             val attributes = window.attributes
             var changed = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && attributes.preferredDisplayModeId != highestMode.modeId) {
@@ -341,8 +392,19 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
                 changed = true
             }
             if (changed) {
+                io.sentry.Sentry.addBreadcrumb(
+                    io.sentry.Breadcrumb().apply {
+                        category = "ui.display"
+                        message = "preferred display mode change"
+                        level = io.sentry.SentryLevel.INFO
+                        setData("from_mode_id", currentMode.modeId)
+                        setData("to_mode_id", highestMode.modeId)
+                        setData("refresh_rate", highestMode.refreshRate)
+                    },
+                )
                 window.attributes = attributes
             }
+            appliedDisplayModeId = highestMode.modeId
         }
     }
 

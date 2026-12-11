@@ -533,6 +533,7 @@ dependencies {
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.okhttp.core)
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(libs.okhttp.logging)
     implementation(libs.jsoup)
 
@@ -554,6 +555,7 @@ dependencies {
     // Native in-app audio playback, background service, system media
     // controls, Bluetooth/headset controls and a MediaController-backed UI.
     implementation("androidx.media3:media3-exoplayer:1.9.0")
+    implementation("androidx.media3:media3-session:1.9.0")
     // CarConnection: is the phone projecting to Android Auto (recent versions no longer set car UI mode).
     implementation("androidx.car.app:app:1.7.0")
     implementation("androidx.media3:media3-datasource-okhttp:1.9.0")
@@ -585,8 +587,8 @@ dependencies {
     // InnerTubeX cipher-context fetches use Ktor's OkHttp engine so TLS follows
     // the same Android trust path as the app's working OkHttp requests. CIO
     // remains a fallback; the Android engine closed streams on cancellation.
-    runtimeOnly("io.ktor:ktor-client-okhttp:3.6.0")
-    runtimeOnly("io.ktor:ktor-client-cio:3.6.0")
+    runtimeOnly("io.ktor:ktor-client-okhttp:3.6.2")
+    runtimeOnly("io.ktor:ktor-client-cio:3.6.2")
 
     // Unit Testing dependencies
     testImplementation("junit:junit:4.13.2")
