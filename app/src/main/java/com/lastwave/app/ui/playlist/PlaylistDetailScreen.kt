@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -101,6 +102,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -120,6 +123,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -138,6 +143,7 @@ import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.GroupPosition
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.ExpressiveGroupTrackRow
+import com.lastwave.app.ui.common.ExpressiveMotion
 import com.lastwave.app.ui.common.OverflowMenuButton
 import com.lastwave.app.ui.common.PlaylistCover
 import com.lastwave.app.ui.common.TrackContextMenuSheet
@@ -315,8 +321,10 @@ fun PlaylistDetailScreen(
     val listState = rememberLazyListState()
 
     val dragScope = rememberCoroutineScope()
+    var draggingKey by remember(playlistId) { mutableStateOf<String?>(null) }
     var draggingIndex by remember(playlistId) { mutableIntStateOf(-1) }
     var dragOffsetY by remember(playlistId) { mutableFloatStateOf(0f) }
+    var dragStartOffsetY by remember(playlistId) { mutableFloatStateOf(0f) }
     // Single throttled edge auto-scroll job. The old code launched a fresh
     // `dragScope.launch { scrollBy() }` on EVERY drag callback inside the edge
     // zone — dozens of concurrent scrollBy() mutators racing layoutInfo reads
@@ -341,18 +349,43 @@ fun PlaylistDetailScreen(
     // wrong key per row, which crashes Lazy layout ("key was already used" /
     // anchor out of bounds) on fast edge flings. Duplicates get occurrence
     // suffixes; album disambiguates same name+artist across releases.
-    val displayKeys = remember(displayTracks) {
-        val counts = mutableMapOf<String, Int>()
-        displayTracks.map { track ->
-            val base = if (track.url.isNotBlank()) {
-                "url:${track.url}"
-            } else {
-                "t:${track.name.lowercase()}|${track.artist.lowercase()}|${track.album?.lowercase().orEmpty()}"
-            }
-            val n = counts.getOrDefault(base, 0)
-            counts[base] = n + 1
-            "$base#$n"
+    val displayKeys = remember(displayTracks) { playlistTrackDisplayKeys(displayTracks) }
+    val keyToDisplayIndex = remember(displayKeys) {
+        displayKeys.withIndex().associate { it.value to it.index }
+    }
+    // pointerInput() blocks are not restarted when their key is stable, so
+    // they keep reading the list/drag state captured at drag start. These
+    // always hand the drag callbacks the newest composition instead.
+    val currentDisplayTracks by rememberUpdatedState(displayTracks)
+    val currentDisplayKeys by rememberUpdatedState(displayKeys)
+    val currentKeyToDisplayIndex by rememberUpdatedState(keyToDisplayIndex)
+    fun moveDraggedPlaylistItem() {
+        val key = draggingKey ?: return
+        val source = currentDisplayKeys.indexOf(key)
+        if (source < 0 || source !in currentDisplayTracks.indices) return
+        val visible = runCatching { listState.layoutInfo.visibleItemsInfo }.getOrNull().orEmpty()
+        if (visible.isEmpty()) return
+        val draggedInfo = visible.firstOrNull { it.key == key } ?: return
+        // Wait for composition to acknowledge the last move; otherwise a
+        // pointer/scroll callback arriving on the stale layout moves the
+        // neighbour now sitting at the old index and the row fights back.
+        if (source != draggingIndex) return
+        val center = dragStartOffsetY + dragOffsetY + draggedInfo.size / 2f
+        // Swap only once the finger crosses the neighbour's midpoint, not its
+        // near edge — that dead zone stops the row flip-flopping back.
+        val slots = visible.map { PlaylistLayoutItemSlot(it.key, it.offset, it.size) }
+        val target = findPlaylistDragSwapTarget(slots, currentKeyToDisplayIndex, source, center) ?: return
+        if (target !in currentDisplayTracks.indices) return
+        // Identical neighbours swap keys by occurrence anyway; swapping them
+        // would only churn the drag identity without changing the song order.
+        if (currentDisplayTracks[source] == currentDisplayTracks[target]) return
+        // Keep the viewport fixed when moving the dragged row shifts indices.
+        runCatching {
+            listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
         }
+        draggingIndex = target
+        runCatching { viewModel.moveTrack(playlistId, source, target) }
+        runCatching { haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
     }
     // "Play" starts the first displayed row (sort/filter applied): warm the
     // opening rows while the user looks. Local files are skipped downstream.
@@ -360,11 +393,18 @@ fun PlaylistDetailScreen(
     LaunchedEffect(openingKeys) {
         musicPlayer.warmLikelyPlays(displayTracks.take(6).map(GeneratedTrack::toPlayableTrack))
     }
-    LaunchedEffect(playlist.tracks.size, displayTracks.size, reorderEnabled) {
-        if (!reorderEnabled || draggingIndex < 0 || draggingIndex >= displayTracks.size) {
+    // Abort a stale drag if the list changes underneath it (track removed,
+    // reorder locked, ...), and keep draggingIndex synced to the dragged
+    // row's fresh position so a rejected move can't stall the drag guard.
+    LaunchedEffect(displayKeys, reorderEnabled) {
+        val key = draggingKey ?: return@LaunchedEffect
+        if (!reorderEnabled || key !in displayKeys) {
             cancelEdgeScroll()
+            draggingKey = null
             draggingIndex = -1
             dragOffsetY = 0f
+        } else {
+            draggingIndex = displayKeys.indexOf(key)
         }
     }
     val scrollOffset by remember {
@@ -773,26 +813,58 @@ fun PlaylistDetailScreen(
                 }
                 itemsIndexed(
                     items = displayTracks,
-                    key = { index, track ->
-                        val origIdx = displayTrackIndices.getOrElse(index) { index }
-                        "track_${origIdx}_${track.url.ifBlank { "${track.name}_${track.artist}" }}"
-                    },
+                    // Content keys (displayKeys), never index-based: an index in
+                    // the key changes the moment the row swaps, which disposes
+                    // the row and restarts its pointerInput() — the drag died
+                    // after one step and the song "resisted" moving. The same
+                    // keys drive selection, so picked rows also match what the
+                    // move-to-playlist dialog (and Select all) compares against.
+                    key = { index, _ -> displayKeys.getOrElse(index) { "track_$index" } },
                     contentType = { _, _ -> "playlist_track" },
                 ) { index, track ->
                     val isPlayingThisSong = playbackState.isPlaying &&
                         playbackState.current?.title.equals(track.name, ignoreCase = true) &&
                         playbackState.current?.artist.equals(track.artist, ignoreCase = true)
-                    val isDragging = reorderEnabled && index == draggingIndex
                     val origIdx = displayTrackIndices.getOrElse(index) { index }
-                    val stableKey = "track_${origIdx}_${track.url.ifBlank { "${track.name}_${track.artist}" }}"
+                    val stableKey = displayKeys.getOrElse(index) { "track_$index" }
+                    val isDragging = reorderEnabled && stableKey == draggingKey
+                    val settleOffsetY = remember(stableKey) { Animatable(0f) }
+                    val dragTranslationY by remember(stableKey) {
+                        derivedStateOf {
+                            if (stableKey == draggingKey) {
+                                dragStartOffsetY + dragOffsetY - (runCatching { listState.layoutInfo.visibleItemsInfo }
+                                    .getOrNull()?.firstOrNull { it.key == stableKey }?.offset
+                                    ?: dragStartOffsetY.toInt())
+                            } else {
+                                0f
+                            }
+                        }
+                    }
+                    fun finishPlaylistDrag() {
+                        cancelEdgeScroll()
+                        val offset = dragTranslationY
+                        draggingKey = null
+                        draggingIndex = -1
+                        dragOffsetY = 0f
+                        if (offset != 0f) {
+                            dragScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                settleOffsetY.snapTo(offset)
+                                settleOffsetY.animateTo(0f, ExpressiveMotion.effectsDefault())
+                            }
+                        }
+                    }
                     val rowPosition = groupPositionFor(index, displayTracks.size)
 
                     Box(
                         modifier = Modifier
-                            .animateItem()
-                            .zIndex(if (isDragging) 1f else 0f)
+                            .animateItem(
+                                fadeInSpec = null,
+                                fadeOutSpec = null,
+                                placementSpec = if (isDragging) null else ExpressiveMotion.effectsDefault(),
+                            )
+                            .zIndex(if (isDragging || settleOffsetY.value != 0f) 1f else 0f)
                             .graphicsLayer {
-                                translationY = if (isDragging) dragOffsetY else 0f
+                                translationY = if (isDragging) dragTranslationY else settleOffsetY.value
                                 shadowElevation = if (isDragging) 18f else 0f
                                 val s = if (isDragging) 1.025f else 1f
                                 scaleX = s
@@ -869,59 +941,32 @@ fun PlaylistDetailScreen(
                                             .pointerInput(stableKey) {
                                                 detectDragGestures(
                                                     onDragStart = {
-                                                        draggingIndex = index
+                                                        val info = runCatching { listState.layoutInfo.visibleItemsInfo }
+                                                            .getOrNull()?.firstOrNull { it.key == stableKey }
+                                                            ?: return@detectDragGestures
+                                                        draggingKey = stableKey
+                                                        draggingIndex = currentKeyToDisplayIndex[stableKey] ?: index
+                                                        dragStartOffsetY = info.offset + settleOffsetY.value
                                                         dragOffsetY = 0f
+                                                        cancelEdgeScroll()
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     },
-                                                    onDragEnd = {
-                                                        cancelEdgeScroll()
-                                                        draggingIndex = -1
-                                                        dragOffsetY = 0f
-                                                    },
-                                                    onDragCancel = {
-                                                        cancelEdgeScroll()
-                                                        draggingIndex = -1
-                                                        dragOffsetY = 0f
-                                                    },
+                                                    onDragEnd = { finishPlaylistDrag() },
+                                                    onDragCancel = { finishPlaylistDrag() },
                                                     onDrag = { change, dragAmount ->
                                                         change.consume()
-                                                        val source = draggingIndex
-                                                        if (source < 0 || source !in displayTracks.indices) {
-                                                            cancelEdgeScroll()
-                                                            return@detectDragGestures
-                                                        }
+                                                        if (draggingKey != stableKey) return@detectDragGestures
                                                         dragOffsetY += dragAmount.y
+                                                        moveDraggedPlaylistItem()
                                                         // layoutInfo can throw while the list is
                                                         // recomposing under moveTrack(); never let a
                                                         // scroll-edge read crash the app.
                                                         val layoutInfo = runCatching { listState.layoutInfo }.getOrNull()
                                                             ?: return@detectDragGestures
-                                                        val visible = runCatching { layoutInfo.visibleItemsInfo }.getOrNull()
+                                                        val draggedInfo = runCatching { layoutInfo.visibleItemsInfo }
+                                                            .getOrNull()?.firstOrNull { it.key == stableKey }
                                                             ?: return@detectDragGestures
-                                                        if (visible.isEmpty()) return@detectDragGestures
-                                                        val draggedInfo = visible
-                                                            .firstOrNull { it.index == source + 1 }
-                                                            ?: return@detectDragGestures
-                                                        val draggedCenter = draggedInfo.offset + draggedInfo.size / 2 + dragOffsetY.toInt()
-                                                        // +1 offsets the hero header item at position 0.
-                                                        val target = visible.firstOrNull { info ->
-                                                            val trackIndex = info.index - 1
-                                                            info.index != source + 1 &&
-                                                                trackIndex in displayTracks.indices &&
-                                                                draggedCenter in info.offset..(info.offset + info.size)
-                                                        }?.index?.minus(1)
-                                                        if (target != null && target != source && target in displayTracks.indices) {
-                                                            runCatching { viewModel.moveTrack(playlistId, source, target) }
-                                                            val targetInfo = runCatching {
-                                                                listState.layoutInfo.visibleItemsInfo
-                                                                    .firstOrNull { it.index == target + 1 }
-                                                            }.getOrNull()
-                                                            if (targetInfo != null) {
-                                                                dragOffsetY += (draggedInfo.offset - targetInfo.offset).toFloat()
-                                                            }
-                                                            draggingIndex = target
-                                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
-                                                        }
+                                                        val draggedCenter = dragStartOffsetY + dragOffsetY + draggedInfo.size / 2f
                                                         val viewportStart = runCatching { layoutInfo.viewportStartOffset }.getOrDefault(0)
                                                         val viewportEnd = runCatching { layoutInfo.viewportEndOffset }.getOrDefault(0)
                                                         if (viewportEnd <= viewportStart) {
@@ -937,8 +982,29 @@ fun PlaylistDetailScreen(
                                                         if (direction == 0f) {
                                                             cancelEdgeScroll()
                                                         } else if (edgeScrollJob?.isActive != true) {
+                                                            // Loop per frame while the finger is held
+                                                            // at the edge: a single scrollBy() and stop
+                                                            // meant long drags stalled unless the
+                                                            // finger kept wiggling. Direction is
+                                                            // recomputed each frame, so leaving the
+                                                            // edge (or ending the drag) stops it.
                                                             edgeScrollJob = dragScope.launch {
-                                                                runCatching { listState.scrollBy(direction * 28f) }
+                                                                while (isActive) {
+                                                                    withFrameNanos { }
+                                                                    val info = runCatching { listState.layoutInfo }.getOrNull() ?: break
+                                                                    val dragged = runCatching { info.visibleItemsInfo }
+                                                                        .getOrNull()?.firstOrNull { it.key == draggingKey } ?: break
+                                                                    val center = dragStartOffsetY + dragOffsetY + dragged.size / 2f
+                                                                    val dir = when {
+                                                                        center < info.viewportStartOffset + edgeZone -> -1f
+                                                                        center > info.viewportEndOffset - edgeZone -> 1f
+                                                                        else -> 0f
+                                                                    }
+                                                                    if (dir == 0f) break
+                                                                    val scrolled = runCatching { listState.scrollBy(dir * 12f) }.getOrDefault(0f)
+                                                                    moveDraggedPlaylistItem()
+                                                                    if (scrolled == 0f) break
+                                                                }
                                                             }
                                                         }
                                                     },
