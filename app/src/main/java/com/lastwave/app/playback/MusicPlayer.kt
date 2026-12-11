@@ -1,5 +1,8 @@
 package com.lastwave.app.playback
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceInfo
@@ -10,6 +13,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.animation.LinearInterpolator
 import androidx.annotation.MainThread
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -3743,6 +3747,12 @@ class MusicPlayer @Inject constructor(
         } else {
             completePause()
         }
+    }
+
+    private fun cancelPauseFade() {
+        val animator = pauseFadeAnimator
+        pauseFadeAnimator = null
+        animator?.cancel()
     }
 
     internal fun stopHotSwapFadeAndRestore() {
