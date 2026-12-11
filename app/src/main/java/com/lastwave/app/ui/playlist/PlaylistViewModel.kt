@@ -128,6 +128,10 @@ class PlaylistViewModel @Inject constructor(
     private fun keepDraggedOrder(id: Long, readVersions: Map<Long, Long>): Boolean =
         (pendingTrackMoves[id] ?: 0) > 0 || trackMoveVersions[id] != readVersions[id]
 
+    /** Compact order fingerprint for drag-save diagnostics logging. */
+    private fun orderTag(tracks: List<GeneratedTrack>): String =
+        tracks.take(3).joinToString("|") { it.name }
+
     val syncedPlaylistIds: StateFlow<Set<Long>?> = ytMusicPreferences.syncedPlaylistIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -308,10 +312,19 @@ class PlaylistViewModel @Inject constructor(
                 } else {
                     current.detailPlaylist
                 }
+                val finalDetail = updatedDetail ?: current.detailPlaylist
+                if (finalDetail?.tracks != current.detailPlaylist?.tracks) {
+                    android.util.Log.w(
+                        "PlaylistViewModel",
+                        "load() applied order change id=$currentDetailId " +
+                            "from=${orderTag(current.detailPlaylist?.tracks.orEmpty())} to=${orderTag(finalDetail?.tracks.orEmpty())} " +
+                            "keptDragged=${currentDetailId?.let { keepDraggedOrder(it, readVersions) }}",
+                    )
+                }
                 current.copy(
                     isLoading = false,
                     playlists = refreshed,
-                    detailPlaylist = updatedDetail ?: current.detailPlaylist,
+                    detailPlaylist = finalDetail,
                     newestId = newest,
                     expandedIds = if (justGeneratedId != null) setOf(justGeneratedId) else current.expandedIds,
                     justSavedBannerVisible = justGeneratedId != null,
@@ -372,6 +385,13 @@ class PlaylistViewModel @Inject constructor(
             }
             _uiState.update {
                 if (keepDraggedOrder(playlistId, readVersions)) return@update it.copy(isDetailLoading = false)
+                if (pl != null && pl.tracks != it.detailPlaylist?.tracks) {
+                    android.util.Log.w(
+                        "PlaylistViewModel",
+                        "loadDetail() applied order change id=$playlistId " +
+                            "from=${orderTag(it.detailPlaylist?.tracks.orEmpty())} to=${orderTag(pl.tracks)}",
+                    )
+                }
                 it.copy(
                     isDetailLoading = false,
                     detailPlaylist = pl ?: it.detailPlaylist,
@@ -638,6 +658,10 @@ class PlaylistViewModel @Inject constructor(
                     android.util.Log.w("PlaylistViewModel", "Flushing drag order id=$playlistId tracks=${snapshot.size}")
                     val persisted = playlistRepository.replaceTrackOrder(playlistId, snapshot)
                     if (persisted != null) {
+                        android.util.Log.w(
+                            "PlaylistViewModel",
+                            "Flushed drag order OK id=$playlistId first3=${orderTag(snapshot)}",
+                        )
                         // Bump the move version on flush completion: a load()
                         // that captured versions before this write but reads
                         // the pre-write DB order must not apply that stale
