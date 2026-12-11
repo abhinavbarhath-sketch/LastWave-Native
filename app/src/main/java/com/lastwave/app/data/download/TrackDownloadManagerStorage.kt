@@ -1159,6 +1159,11 @@ internal fun TrackDownloadManager.recordedAudioAvailability(track: DownloadedTra
                     if (reference.startsWith("content://")) return true
                     val file = File(reference)
                     if (runCatching { detectValidContainer(file) != null }.getOrDefault(false)) return true
+                    // Present but unrecognized (WAV/RIFF, an .m4a whose first box
+                    // is not ftyp, ...): unknown, not confidently missing. Returning
+                    // false here made sync prune the row (and delete its .lrc) and
+                    // then re-import the same file, double-counting every sync.
+                    accessUnknown = true
                 }
                 null -> accessUnknown = true
                 false -> Unit
