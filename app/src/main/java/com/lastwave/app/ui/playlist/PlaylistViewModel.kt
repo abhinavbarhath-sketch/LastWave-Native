@@ -26,6 +26,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -122,6 +123,7 @@ class PlaylistViewModel @Inject constructor(
     // to Room as one snapshot on drop (see finishTrackDrag).
     private val pendingDragOrders = mutableMapOf<Long, List<GeneratedTrack>>()
     private val dragFlushJobs = mutableMapOf<Long, kotlinx.coroutines.Job>()
+    private val dragFlushMutex = kotlinx.coroutines.sync.Mutex()
 
     private fun keepDraggedOrder(id: Long, readVersions: Map<Long, Long>): Boolean =
         (pendingTrackMoves[id] ?: 0) > 0 || trackMoveVersions[id] != readVersions[id]
@@ -622,10 +624,15 @@ class PlaylistViewModel @Inject constructor(
     }
 
     private fun flushDragOrder(playlistId: Long) {
-        val snapshot = pendingDragOrders[playlistId] ?: return
         dragFlushJobs.remove(playlistId)?.cancel()
         viewModelScope.launch {
+            // Serialize flushes and always write the LATEST pending snapshot
+            // (re-read inside the lock): a second drag dropped while an
+            // earlier flush is still writing must win, not lose to it —
+            // out-of-order writes snapped back to the older order.
             withContext(NonCancellable) {
+              dragFlushMutex.withLock {
+                val snapshot = pendingDragOrders[playlistId] ?: return@withLock
                 var failed = false
                 try {
                     val persisted = playlistRepository.replaceTrackOrder(playlistId, snapshot)
@@ -665,6 +672,7 @@ class PlaylistViewModel @Inject constructor(
                     }
                     if (failed && pendingDragOrders[playlistId] == null) loadDetail(playlistId)
                 }
+              }
             }
         }
     }

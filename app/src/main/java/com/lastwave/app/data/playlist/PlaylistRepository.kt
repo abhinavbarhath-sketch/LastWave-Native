@@ -84,6 +84,8 @@ const val LIKED_YT_SONGS_TITLE = "Liked Yt Song"
 const val LEGACY_LIKED_SONGS_TITLE = "Liked Local Song"
 
 /** Built-in playlist holding audio files imported from the device. */
+private val PLAYLIST_VIDEO_ID_REGEX = Regex("[A-Za-z0-9_-]{11}")
+
 const val LOCAL_SONGS_MODE = "local"
 const val LOCAL_SONGS_TITLE = "Local songs"
 
@@ -456,15 +458,52 @@ class PlaylistRepository @Inject constructor(
         }
     }
 
+    /**
+     * True when both lists hold the same songs, matched by identity (videoId
+     * when present, else normalized name|artist) rather than full-object
+     * equality: the UI snapshot can carry enrichment the stored rows do not
+     * (artwork URLs, a since-pinned videoId), and rejecting it for that alone
+     * snapped the order back even though the song set was unchanged.
+     */
     private fun isPermutationOf(a: List<GeneratedTrack>, b: List<GeneratedTrack>): Boolean {
         if (a.size != b.size) return false
-        val counts = HashMap<GeneratedTrack, Int>()
-        for (track in a) counts[track] = (counts[track] ?: 0) + 1
-        for (track in b) {
-            val remaining = counts[track] ?: return false
-            if (remaining == 1) counts.remove(track) else counts[track] = remaining - 1
+        val buckets = HashMap<String, ArrayDeque<GeneratedTrack>>()
+        for (track in a) {
+            buckets.getOrPut(songIdentityKey(track)) { ArrayDeque() }.add(track)
         }
-        return counts.isEmpty()
+        val leftoverB = mutableListOf<GeneratedTrack>()
+        for (track in b) {
+            val bucket = buckets[songIdentityKey(track)]
+            if (bucket.isNullOrEmpty()) leftoverB.add(track) else bucket.removeFirst()
+        }
+        val leftoverA = buckets.values.flatten()
+        if (leftoverA.size != leftoverB.size) return false
+        if (leftoverB.isEmpty()) return true
+        // Cross-form leftovers: one side pinned a videoId the other lacks.
+        // Fall back to the normalized name|artist key for those.
+        val byKey = leftoverA.groupBy { it.key }.mapValues { ArrayDeque(it.value) }
+        for (track in leftoverB) {
+            val queue = byKey[track.key]
+            if (queue.isNullOrEmpty()) return false
+            queue.removeFirst()
+        }
+        return true
+    }
+
+    private fun songIdentityKey(track: GeneratedTrack): String =
+        pureVideoIdOf(track.url)?.let { "v:$it" } ?: "k:${track.key}"
+
+    /** String-only videoId extraction (no android.net.Uri) for identity matching. */
+    private fun pureVideoIdOf(url: String): String? {
+        val value = url.trim()
+        if (value.matches(PLAYLIST_VIDEO_ID_REGEX)) return value
+        val fromQuery = value.substringAfter("v=", "").substringBefore("&").trimEnd('/', '?')
+        if (fromQuery.matches(PLAYLIST_VIDEO_ID_REGEX)) return fromQuery
+        val fromShortLink = value.substringAfter("youtu.be/", "").substringBefore("?")
+            .substringBefore("&").trimEnd('/')
+        if (fromShortLink.matches(PLAYLIST_VIDEO_ID_REGEX)) return fromShortLink
+        val segment = value.substringAfterLast('/').substringBefore("?").substringBefore("&")
+        return segment.takeIf { it.matches(PLAYLIST_VIDEO_ID_REGEX) }
     }
 
     suspend fun getLocalSongs(): SavedPlaylist? = newestOfMode(LOCAL_SONGS_MODE)

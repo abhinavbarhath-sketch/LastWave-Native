@@ -47,14 +47,18 @@ class PlaylistReorderRequestsTest {
     private val b = GeneratedTrack("B", "Artist")
     private val c = GeneratedTrack("C", "Artist")
     private val playlist = SavedPlaylist(1, "Playlist", "", "custom", listOf(a, b, c), 1)
-    private val write = CompletableDeferred<SavedPlaylist>()
+    private val writes = mutableListOf<CompletableDeferred<SavedPlaylist>>()
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         coEvery { repository.getAll() } returns listOf(playlist, playlist.copy(id = 2, mode = LOCAL_SONGS_MODE))
         coEvery { repository.getById(playlist.id) } returns playlist
-        coEvery { repository.replaceTrackOrder(playlist.id, any()) } coAnswers { write.await() }
+        coEvery { repository.replaceTrackOrder(playlist.id, any()) } coAnswers {
+            val d = CompletableDeferred<SavedPlaylist>()
+            writes += d
+            d.await()
+        }
         every { repository.changes } returns MutableSharedFlow()
         every { ytPreferences.syncedPlaylistIds } returns MutableStateFlow(null)
         every { library.playlists } returns MutableStateFlow(emptyList())
@@ -103,7 +107,7 @@ class PlaylistReorderRequestsTest {
         assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
         assertThat(viewModel.uiState.value.playlists.first { it.id == playlist.id }.tracks).isEqualTo(latestOrder)
 
-        write.complete(playlist.copy(tracks = latestOrder))
+        writes[0].complete(playlist.copy(tracks = latestOrder))
         runCurrent()
         assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
         assertThat(viewModel.uiState.value.playlists.first { it.id == playlist.id }.tracks).isEqualTo(latestOrder)
@@ -133,11 +137,45 @@ class PlaylistReorderRequestsTest {
 
         viewModel.finishTrackDrag(playlist.id)
         runCurrent()
-        write.complete(playlist.copy(tracks = latestOrder))
+        writes[0].complete(playlist.copy(tracks = latestOrder))
         runCurrent()
 
         staleRead.complete(listOf(playlist, playlist.copy(id = 2, mode = LOCAL_SONGS_MODE)))
         runCurrent()
+        assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
+        assertThat(viewModel.uiState.value.playlists.first { it.id == playlist.id }.tracks).isEqualTo(latestOrder)
+    }
+
+    @Test
+    fun secondDragDroppedBeforeFirstFlushCompletesWins() = runTest(dispatcher) {
+        runCurrent()
+        viewModel.loadDetail(playlist.id)
+        runCurrent()
+        viewModel.moveTrack(playlist.id, 0, 1)
+        runCurrent()
+        viewModel.finishTrackDrag(playlist.id)
+        runCurrent()
+        // First flush is now in flight (suspended on the repository write).
+        assertThat(writes).hasSize(1)
+
+        // A second drag drops before the first write lands.
+        viewModel.moveTrack(playlist.id, 1, 2)
+        runCurrent()
+        val latestOrder = listOf(b, c, a)
+        assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
+        viewModel.finishTrackDrag(playlist.id)
+        runCurrent()
+
+        // First flush commits its (older) snapshot; the second flush must
+        // still write the latest order afterwards, not lose to the first.
+        writes[0].complete(playlist.copy(tracks = listOf(b, a, c)))
+        runCurrent()
+        assertThat(writes).hasSize(2)
+        writes[1].complete(playlist.copy(tracks = latestOrder))
+        runCurrent()
+
+        coVerify(exactly = 1) { repository.replaceTrackOrder(playlist.id, listOf(b, a, c)) }
+        coVerify(exactly = 1) { repository.replaceTrackOrder(playlist.id, latestOrder) }
         assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
         assertThat(viewModel.uiState.value.playlists.first { it.id == playlist.id }.tracks).isEqualTo(latestOrder)
     }
@@ -152,7 +190,7 @@ class PlaylistReorderRequestsTest {
         viewModel.finishTrackDrag(playlist.id)
         runCurrent()
         viewModel.viewModelScope.cancel()
-        write.complete(playlist.copy(tracks = listOf(b, a, c)))
+        writes[0].complete(playlist.copy(tracks = listOf(b, a, c)))
         runCurrent()
 
         coVerify(exactly = 1) { repository.replaceTrackOrder(playlist.id, listOf(b, a, c)) }
