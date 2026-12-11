@@ -170,6 +170,7 @@ jobs:
       RELEASE_KEY_ALIAS: ${{ secrets.ALIAS || secrets.RELEASE_KEY_ALIAS || 'release_key' }}
       RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
       EXPECTED_CERT_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
+      UPDATE_GITHUB_REPO: ${{ github.repository }}
 
     steps:
       - name: Checkout release preparation

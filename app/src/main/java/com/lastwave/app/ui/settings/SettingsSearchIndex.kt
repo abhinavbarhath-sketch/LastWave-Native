@@ -1,5 +1,6 @@
 package com.lastwave.app.ui.settings
 
+import com.lastwave.app.ui.support.SupportLinks
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -1817,7 +1818,7 @@ object SettingsSearchIndex {
                 SettingsEntry(
                     id = "about.source_code",
                     title = "Open Source Code",
-                    subtitle = "View repository at github.com/Clash-Projects/LastWave-native",
+                    subtitle = "View repository at ${SupportLinks.GITHUB_REPO_URL.removePrefix("https://")}",
                     keywords = listOf(
                         "source code", "github", "open source", "repository", "gpl", "license",
                         "contribute", "git"

@@ -29,6 +29,7 @@ import com.lastwave.app.playback.haptics.MusicHapticsEngineMode
 import com.lastwave.app.playback.haptics.MusicHapticsIntensity
 import com.lastwave.app.playback.haptics.MusicHapticsMode
 import com.lastwave.app.ui.player.QualityGlyphs
+import com.lastwave.app.ui.support.SupportLinks
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Group
@@ -2880,9 +2881,9 @@ fun SettingsScreen(
                                 iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 title = stringResource(R.string.settings_source_code),
-                                subtitle = "github.com/Clash-Projects/LastWave-native",
+                                subtitle = SupportLinks.GITHUB_REPO_URL.removePrefix("https://"),
                                 onClick = {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Clash-Projects/LastWave-native"))
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(SupportLinks.GITHUB_REPO_URL))
                                     if (!startActivitySafely(context, intent)) {
                                         viewModel.showToast(context.getString(R.string.toast_no_browser_plain))
                                     }

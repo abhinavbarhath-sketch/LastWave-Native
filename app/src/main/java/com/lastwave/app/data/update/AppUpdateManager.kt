@@ -427,7 +427,7 @@ class AppUpdateManager @Inject constructor(
 
     companion object {
         private const val MIN_FREE_SPACE_BYTES = 16L * 1024 * 1024
-        private const val DEFAULT_GITHUB_REPO = "Clash-Projects/LastWave-Native"
+        private const val DEFAULT_GITHUB_REPO = "abhinavbarhath-sketch/LastWave-Native"
 
         fun isNewerVersion(remote: String, local: String): Boolean {
             if (remote.isBlank() || local.isBlank()) return false

@@ -260,7 +260,7 @@ android {
             ?: (project.findProperty("updateGithubRepo") as? String)
             ?: localProps.getProperty("UPDATE_GITHUB_REPO")
     )?.trim()?.takeIf { it.matches(Regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")) }
-        ?: "Clash-Projects/LastWave-Native"
+        ?: "abhinavbarhath-sketch/LastWave-Native"
 
     defaultConfig {
         applicationId = if (vivoOrigin) "com.tencent.qqmusic" else "com.lastwave.app"

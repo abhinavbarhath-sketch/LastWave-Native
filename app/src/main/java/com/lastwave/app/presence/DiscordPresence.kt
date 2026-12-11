@@ -20,6 +20,7 @@
 
 package com.lastwave.app.presence
 
+import com.lastwave.app.BuildConfig
 import com.lastwave.app.playback.MusicPlayerState
 import com.lastwave.app.playback.inferSamplingRate
 import com.lastwave.app.playback.resolveDepthForDisplay
@@ -87,8 +88,8 @@ object DiscordPresence {
      * Repo the card's buttons open — this Android project, so "Get LastWave"
      * lands on the native build.
      */
-    const val PROJECT_URL = "https://github.com/Clash-Projects/LastWave-Native"
-    const val RELEASES_URL = "$PROJECT_URL/releases"
+    val PROJECT_URL = "https://github.com/${BuildConfig.UPDATE_GITHUB_REPO}"
+    val RELEASES_URL = "$PROJECT_URL/releases"
     const val DEFAULT_BUTTON_1 = "Listen On LastWave"
     const val DEFAULT_BUTTON_2 = "Get LastWave"
 

@@ -1,10 +1,13 @@
 package com.lastwave.app.ui.support
 
 import androidx.annotation.StringRes
+import com.lastwave.app.BuildConfig
 import com.lastwave.app.R
 
 internal object SupportLinks {
-    const val GITHUB_REPO_URL = "https://github.com/Clash-Projects/LastWave-Native"
+    // Derived from the build's update repo so fork builds link to the fork,
+    // not upstream.
+    val GITHUB_REPO_URL = "https://github.com/${BuildConfig.UPDATE_GITHUB_REPO}"
     const val BUY_ME_A_COFFEE_URL = "https://buymeacoffee.com/ajisth"
 
     data class CryptoNetwork(@param:StringRes val network: Int, val address: String)

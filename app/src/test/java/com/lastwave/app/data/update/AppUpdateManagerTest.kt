@@ -179,7 +179,7 @@ class AppUpdateManagerTest {
 
         val fallback = AppUpdateManager.releaseEndpointsFor("  ")
         assertThat(fallback.latestReleaseApiUrl)
-            .isEqualTo("https://api.github.com/repos/Clash-Projects/LastWave-Native/releases/latest")
+            .isEqualTo("https://api.github.com/repos/abhinavbarhath-sketch/LastWave-Native/releases/latest")
     }
 
     @Test
