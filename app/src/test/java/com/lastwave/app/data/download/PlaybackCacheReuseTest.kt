@@ -304,6 +304,7 @@ class PlaybackCacheReuseTest {
                 context = ctx,
                 innerTube = innerTube,
                 artworkRepository = artworkRepo,
+                canvasRepository = mockk(relaxed = true),
                 lyricsRepository = mockk(relaxed = true),
                 audioTagWriter = tagWriter,
                 okHttpClient = noNetworkClient,

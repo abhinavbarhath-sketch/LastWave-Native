@@ -116,6 +116,7 @@ class AudioRestoreScanTest {
             context = context,
             innerTube = mockk(relaxed = true),
             artworkRepository = mockk(relaxed = true),
+            canvasRepository = mockk(relaxed = true),
             lyricsRepository = mockk(relaxed = true),
             audioTagWriter = mockk(relaxed = true),
             okHttpClient = OkHttpClient(),
