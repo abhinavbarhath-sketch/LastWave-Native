@@ -95,6 +95,32 @@ internal object PlaybackTransportPolicy {
         appVolume > 0.01f &&
         kotlin.math.abs(playerVolume - appVolume) > 1e-3f
 
+    /** How long a playing deck may sit at exactly zero volume before the watchdog restores it. */
+    const val ZERO_VOLUME_RESTORE_SUSTAIN_MS = 1_000L
+
+    /**
+     * Last-resort heal for a deck stranded at exactly zero volume: the flag-based
+     * guard above stays blocked while any transition flag is stuck true after an
+     * interrupted fade, which left downloaded tracks silently advancing the
+     * timeline (and external play/pause doing nothing audible) until the next
+     * transition cleared the flag. Keyed on actually-running fade jobs instead
+     * of flags, and requiring the zero to be sustained, so a legitimate blend
+     * start (incoming deck at zero for a few frames) is never fought.
+     */
+    fun shouldRestoreZeroedPlayerVolume(
+        isCasting: Boolean,
+        isPlaying: Boolean,
+        fadeJobActive: Boolean,
+        appVolume: Float,
+        playerVolume: Float,
+        sustainedZeroMs: Long,
+    ): Boolean = !isCasting &&
+        isPlaying &&
+        !fadeJobActive &&
+        appVolume > 0.01f &&
+        playerVolume == 0f &&
+        sustainedZeroMs >= ZERO_VOLUME_RESTORE_SUSTAIN_MS
+
     /**
      * Returns true when an advancing, unpaused stream produces no audible
      * audio downstream (dead direct endpoint, gated platform track, stalled

@@ -182,6 +182,88 @@ class PlaybackTransportPolicyTest {
     }
 
     @Test
+    fun `sustained zeroed player volume heals when no fade job is running`() {
+        // Stranded at zero while playing, no fade actually running: heal even
+        // though a stuck transition flag would block the flag-based guard.
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
+                isCasting = false,
+                isPlaying = true,
+                fadeJobActive = false,
+                appVolume = 0.8f,
+                playerVolume = 0f,
+                sustainedZeroMs = 1_500L,
+            ),
+        ).isTrue()
+
+        // A fade job is running (blend start / pause fade): never fight it.
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
+                isCasting = false,
+                isPlaying = true,
+                fadeJobActive = true,
+                appVolume = 0.8f,
+                playerVolume = 0f,
+                sustainedZeroMs = 5_000L,
+            ),
+        ).isFalse()
+
+        // Zero only just started (legitimate blend lead-in): wait for sustain.
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
+                isCasting = false,
+                isPlaying = true,
+                fadeJobActive = false,
+                appVolume = 0.8f,
+                playerVolume = 0f,
+                sustainedZeroMs = 100L,
+            ),
+        ).isFalse()
+
+        // Paused, casting, intentional mute, or not actually zero: never heal.
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
+                isCasting = false,
+                isPlaying = false,
+                fadeJobActive = false,
+                appVolume = 0.8f,
+                playerVolume = 0f,
+                sustainedZeroMs = 5_000L,
+            ),
+        ).isFalse()
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
+                isCasting = true,
+                isPlaying = true,
+                fadeJobActive = false,
+                appVolume = 0.8f,
+                playerVolume = 0f,
+                sustainedZeroMs = 5_000L,
+            ),
+        ).isFalse()
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
+                isCasting = false,
+                isPlaying = true,
+                fadeJobActive = false,
+                appVolume = 0f,
+                playerVolume = 0f,
+                sustainedZeroMs = 5_000L,
+            ),
+        ).isFalse()
+        assertThat(
+            PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
+                isCasting = false,
+                isPlaying = true,
+                fadeJobActive = false,
+                appVolume = 0.8f,
+                playerVolume = 0.4f,
+                sustainedZeroMs = 5_000L,
+            ),
+        ).isFalse()
+    }
+
+    @Test
     fun `stranded zero player volume heals only outside transitions and intentional mute`() {
         assertThat(
             PlaybackTransportPolicy.shouldRestoreMutedPlayerVolume(

@@ -485,6 +485,8 @@ class MusicPlayer @Inject constructor(
     private var inaudibleSinceMs = 0L
     private var lastAdvancingPositionMs = -1L
     private var lastMusicActiveCheckMs = 0L
+    /** First tick the playing deck was observed at exactly zero volume (0 = not zeroed). */
+    private var zeroVolumeSinceMs = 0L
     @Volatile
     private var cachedMusicActive = true
     private val musicActiveRefreshInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -5940,6 +5942,39 @@ class MusicPlayer @Inject constructor(
         ) {
             android.util.Log.w("MusicPlayer", "Restoring stranded player volume (${player.volume} -> $appVolume)")
             runCatching { player.volume = appVolume }
+        }
+        // Last-resort heal for a deck stranded at exactly zero volume: the
+        // flag-based guard above stays blocked while any transition flag is
+        // stuck true after an interrupted fade, leaving the timeline silently
+        // advancing (and external transport inaudible). Keyed on actually
+        // running fade jobs, sustained zero only — a legitimate blend start
+        // holds the incoming deck at zero for a few frames and is untouched.
+        if (playerDelegate.isInitialized()) {
+            val liveVolume = runCatching { player.volume }.getOrDefault(appVolume)
+            if (liveVolume == 0f) {
+                if (zeroVolumeSinceMs == 0L) zeroVolumeSinceMs = nowMs
+            } else {
+                zeroVolumeSinceMs = 0L
+            }
+            val fadeJobActive = pauseFadeAnimator != null ||
+                hotSwapFadeJob?.isActive == true ||
+                inPlaceFadeJob?.isActive == true
+            if (PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
+                    isCasting = isCasting,
+                    isPlaying = player.isPlaying,
+                    fadeJobActive = fadeJobActive,
+                    appVolume = appVolume,
+                    playerVolume = liveVolume,
+                    sustainedZeroMs = if (zeroVolumeSinceMs == 0L) 0L else nowMs - zeroVolumeSinceMs,
+                )
+            ) {
+                android.util.Log.w(
+                    "MusicPlayer",
+                    "Restoring zeroed player volume after ${nowMs - zeroVolumeSinceMs}ms at zero (-> $appVolume)",
+                )
+                zeroVolumeSinceMs = 0L
+                runCatching { player.volume = appVolume }
+            }
         }
         val stalledWindow = player.currentMediaItemIndex
         val mediaId = player.currentMediaItem?.mediaId
