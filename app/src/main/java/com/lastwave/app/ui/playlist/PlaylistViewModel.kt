@@ -629,6 +629,14 @@ class PlaylistViewModel @Inject constructor(
                 var failed = false
                 try {
                     val persisted = playlistRepository.replaceTrackOrder(playlistId, snapshot)
+                    if (persisted != null) {
+                        // Bump the move version on flush completion: a load()
+                        // that captured versions before this write but reads
+                        // the pre-write DB order must not apply that stale
+                        // read after the pending marker clears — that applied
+                        // stale read is what snapped orders back after drop.
+                        trackMoveVersions[playlistId] = (trackMoveVersions[playlistId] ?: 0L) + 1L
+                    }
                     if (persisted == null) {
                         failed = true
                         _uiState.update { it.copy(toastMessage = "Couldn't save new order") }

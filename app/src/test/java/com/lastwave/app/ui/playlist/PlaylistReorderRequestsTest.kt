@@ -110,6 +110,39 @@ class PlaylistReorderRequestsTest {
     }
 
     @Test
+    fun reloadReadingStaleOrderDuringFlushDoesNotSnapBack() = runTest(dispatcher) {
+        runCurrent()
+        viewModel.loadDetail(playlist.id)
+        runCurrent()
+        viewModel.moveTrack(playlist.id, 0, 1)
+        viewModel.moveTrack(playlist.id, 1, 2)
+        runCurrent()
+        val latestOrder = listOf(b, c, a)
+        assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
+
+        // A reload starts after the moves (captures the then-current
+        // versions) but its DB read returns the pre-flush order, and it
+        // applies only after the flush write has landed and cleared the
+        // pending marker. Without the flush-completion version bump,
+        // versions match and pending is clear, so the stale read would be
+        // applied and the order would snap back.
+        val staleRead = CompletableDeferred<List<SavedPlaylist>>()
+        coEvery { repository.getAll() } coAnswers { staleRead.await() }
+        viewModel.load()
+        runCurrent()
+
+        viewModel.finishTrackDrag(playlist.id)
+        runCurrent()
+        write.complete(playlist.copy(tracks = latestOrder))
+        runCurrent()
+
+        staleRead.complete(listOf(playlist, playlist.copy(id = 2, mode = LOCAL_SONGS_MODE)))
+        runCurrent()
+        assertThat(viewModel.uiState.value.detailPlaylist?.tracks).isEqualTo(latestOrder)
+        assertThat(viewModel.uiState.value.playlists.first { it.id == playlist.id }.tracks).isEqualTo(latestOrder)
+    }
+
+    @Test
     fun leavingScreenDoesNotCancelAnAlreadyRequestedFlush() = runTest(dispatcher) {
         runCurrent()
         viewModel.loadDetail(playlist.id)
