@@ -131,7 +131,7 @@ jobs:
           base_name = name_m.group(1) if name_m else "5.3.6"
 
           raw = subprocess.check_output(
-              ["gh", "api", f"repos/{repo}/releases?per_page=30"],
+              ["gh", "api", f"repos/{repo}/releases?per_page=100"],
               text=True,
           )
           releases = json.loads(raw)
@@ -159,7 +159,7 @@ jobs:
               if m:
                   max_patch = max(max_patch, int(m.group(1)))
               body = rel.get("body", "") or ""
-              cm = re.search(r"versionCode:\s*`?(\d+)`?", body)
+              cm = re.search(r"(?i)version\s*code\s*[:=]\s*`?(\d+)`?", body)
               if cm:
                   max_code = max(max_code, int(cm.group(1)))
 
