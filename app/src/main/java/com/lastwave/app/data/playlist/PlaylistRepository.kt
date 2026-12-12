@@ -365,29 +365,38 @@ class PlaylistRepository @Inject constructor(
         )
     }
 
+    // Read-modify-write under saveMutex: a whole-row upsert from a stale
+    // read (read before a drag flush, persisted after it) silently reverts
+    // the flushed track order — that was one of the snap-back writers.
     suspend fun rename(id: Long, title: String): SavedPlaylist? {
         awaitStartupSync()
-        val entity = dao.getById(id) ?: return null
         val cleanTitle = title.trim()
-        if (entity.mode == LIKED_SONGS_MODE || cleanTitle.equals(LIKED_SONGS_TITLE, ignoreCase = true)) {
-            return entity.toDomain()
+        if (cleanTitle.isBlank()) return getById(id)
+        return saveMutex.withLock {
+            val entity = dao.getById(id) ?: return@withLock null
+            if (entity.mode == LIKED_SONGS_MODE || cleanTitle.equals(LIKED_SONGS_TITLE, ignoreCase = true)) {
+                return@withLock entity.toDomain()
+            }
+            persist(entity.copy(title = cleanTitle))
         }
-        if (cleanTitle.isBlank()) return entity.toDomain()
-        return persist(entity.copy(title = cleanTitle))
     }
 
     suspend fun setCustomCover(id: Long, uri: String?): SavedPlaylist? {
         awaitStartupSync()
-        val entity = dao.getById(id) ?: return null
         val cleanUri = uri?.trim()?.takeIf { it.isNotBlank() }
-        return persist(entity.copy(customCoverUri = cleanUri))
+        return saveMutex.withLock {
+            val entity = dao.getById(id) ?: return@withLock null
+            persist(entity.copy(customCoverUri = cleanUri))
+        }
     }
 
     suspend fun setPinned(id: Long, pinned: Boolean): SavedPlaylist? {
         awaitStartupSync()
-        val entity = dao.getById(id) ?: return null
-        if (entity.isPinned == pinned) return entity.toDomain()
-        return persist(entity.copy(isPinned = pinned))
+        return saveMutex.withLock {
+            val entity = dao.getById(id) ?: return@withLock null
+            if (entity.isPinned == pinned) return@withLock entity.toDomain()
+            persist(entity.copy(isPinned = pinned))
+        }
     }
 
     /**
@@ -604,22 +613,30 @@ class PlaylistRepository @Inject constructor(
             // build called it "Liked Songs": rename that one in place rather than
             // leaving a second list behind.
             if (existing.title.equals(LIKED_SONGS_TITLE, ignoreCase = true)) return@withLock existing
-            val entity = dao.getById(existing.id)
-            if (entity != null) return@withLock persist(entity.copy(title = LIKED_SONGS_TITLE))
-            return@withLock existing
+            // Fresh read + write under saveMutex: a whole-row upsert from the
+            // snapshot above would revert a concurrent drag flush's order.
+            return@withLock saveMutex.withLock {
+                val fresh = dao.getById(existing.id) ?: return@withLock existing
+                persist(fresh.copy(title = LIKED_SONGS_TITLE))
+            }
         }
         getAll().firstOrNull { it.title.equals(LEGACY_LIKED_SONGS_TITLE, ignoreCase = true) }?.let { legacy ->
-            val entity = dao.getById(legacy.id)
-            if (entity != null) {
-                return@withLock persist(
-                    entity.copy(
+            return@withLock saveMutex.withLock {
+                val fresh = dao.getById(legacy.id) ?: return@withLock null
+                persist(
+                    fresh.copy(
                         title = LIKED_SONGS_TITLE,
                         subtitle = "Songs you like in LastWave",
                         mode = LIKED_SONGS_MODE,
                         isPinned = true,
                     ),
                 )
-            }
+            } ?: return@withLock save(
+                title = LIKED_SONGS_TITLE,
+                subtitle = "Songs you like in LastWave",
+                mode = LIKED_SONGS_MODE,
+                tracks = emptyList(),
+            )
         }
         val created = save(
             title = LIKED_SONGS_TITLE,

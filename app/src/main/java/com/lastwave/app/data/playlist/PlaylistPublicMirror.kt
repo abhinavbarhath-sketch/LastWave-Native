@@ -1,7 +1,9 @@
 package com.lastwave.app.data.playlist
 
 import android.util.Log
+import androidx.room.withTransaction
 import com.lastwave.app.data.generate.StoredTrack
+import com.lastwave.app.data.local.db.AppDatabase
 import com.lastwave.app.data.local.db.SavedPlaylistDao
 import com.lastwave.app.data.local.db.SavedPlaylistEntity
 import com.lastwave.app.util.FileExportHelper
@@ -44,6 +46,7 @@ data class PlaylistMirrorFile(
 @Singleton
 class PlaylistPublicMirror @Inject constructor(
     private val dao: SavedPlaylistDao,
+    private val db: AppDatabase,
     private val fileExportHelper: FileExportHelper,
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
@@ -112,34 +115,41 @@ class PlaylistPublicMirror @Inject constructor(
         if (mirror.updatedAtMillis <= fileExportHelper.lastExternalMirrorMergedAt()) {
             return@withLock Result.success(0)
         }
-        val existing = dao.getAll()
-        val byId = existing.associateBy { it.id }
-        val byTitle = existing.associateBy { it.title.trim().lowercase() }
-        val merged = mutableListOf<SavedPlaylistEntity>()
-        for (entry in mirror.playlists) {
-            val current = byId[entry.id] ?: byTitle[entry.title.trim().lowercase()]
-            if (current == null) {
-                merged += entry.toEntity()
-            } else {
-                val currentTracks = runCatching {
-                    json.decodeFromString<List<StoredTrack>>(current.tracksJson)
-                }.getOrDefault(emptyList())
-                val seen = currentTracks.mapTo(HashSet()) {
-                    "${it.name.orEmpty().trim().lowercase()}|${it.artist.orEmpty().trim().lowercase()}"
-                }
-                val extra = entry.tracks.filter {
-                    seen.add("${it.name.orEmpty().trim().lowercase()}|${it.artist.orEmpty().trim().lowercase()}")
-                }
-                if (extra.isNotEmpty()) {
-                    merged += current.copy(tracksJson = json.encodeToString(currentTracks + extra))
+        // Atomic read-merge-write: without the transaction this ran as
+        // read-snapshot … compute … upsert, and a drag flush landing between
+        // the read and the upsert was overwritten by the stale snapshot
+        // (order snapped back seconds after a successful flush).
+        val mergedCount = db.withTransaction {
+            val existing = dao.getAll()
+            val byId = existing.associateBy { it.id }
+            val byTitle = existing.associateBy { it.title.trim().lowercase() }
+            val merged = mutableListOf<SavedPlaylistEntity>()
+            for (entry in mirror.playlists) {
+                val current = byId[entry.id] ?: byTitle[entry.title.trim().lowercase()]
+                if (current == null) {
+                    merged += entry.toEntity()
+                } else {
+                    val currentTracks = runCatching {
+                        json.decodeFromString<List<StoredTrack>>(current.tracksJson)
+                    }.getOrDefault(emptyList())
+                    val seen = currentTracks.mapTo(HashSet()) {
+                        "${it.name.orEmpty().trim().lowercase()}|${it.artist.orEmpty().trim().lowercase()}"
+                    }
+                    val extra = entry.tracks.filter {
+                        seen.add("${it.name.orEmpty().trim().lowercase()}|${it.artist.orEmpty().trim().lowercase()}")
+                    }
+                    if (extra.isNotEmpty()) {
+                        merged += current.copy(tracksJson = json.encodeToString(currentTracks + extra))
+                    }
                 }
             }
-        }
-        if (merged.isNotEmpty()) {
-            dao.upsertAll(merged)
+            if (merged.isNotEmpty()) {
+                dao.upsertAll(merged)
+            }
+            merged.size
         }
         fileExportHelper.markExternalMirrorMergedAt(mirror.updatedAtMillis)
-        Result.success(merged.size)
+        Result.success(mergedCount)
     }
 
     /** User-initiated only (Export backup): also copies the library to Download/LastWave. */
