@@ -550,6 +550,7 @@ internal fun ChangeQualityDialog(
     onDismiss: () -> Unit,
     onConfirmQuality: (targetQuality: Int) -> Unit,
     onConfirmFile: (AlternateDownloadFile) -> Unit,
+    onDeleteFile: (AlternateDownloadFile) -> Unit,
 ) {
     val currentRank = qualityRankOf(track)
     val allTiers = listOf(
@@ -647,6 +648,21 @@ internal fun ChangeQualityDialog(
                             subtitle = fileSubtitle,
                             icon = Icons.Rounded.Compress,
                             onClick = { if (!file.isCurrent) onConfirmFile(file) },
+                            trailingContent = {
+                                if (!file.isCurrent) {
+                                    TextButton(
+                                        onClick = {
+                                            alternates = alternates.filterNot { it.path == file.path }
+                                            onDeleteFile(file)
+                                        },
+                                    ) {
+                                        Text(
+                                            stringResource(com.lastwave.app.R.string.dl_delete_file),
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            },
                         )
                     }
                 }

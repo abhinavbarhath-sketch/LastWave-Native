@@ -120,6 +120,14 @@ internal fun estimatedStorageSavingBytes(
     return saving.takeIf { it > 0L }
 }
 
+/** Outcome of deleting one unwanted on-disk file: gone now, waiting on the
+ *  system consent prompt, or refused. */
+enum class UnwantedFileDeleteResult {
+    Deleted,
+    NeedsConsent,
+    Failed,
+}
+
 /** Another on-disk file that is the same song as a downloaded track (same
  *  normalized title/artist, or the exact download filename) in some other
  *  folder/quality. Switching to it is instant: no re-download. */

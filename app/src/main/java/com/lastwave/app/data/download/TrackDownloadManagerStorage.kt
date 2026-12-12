@@ -1436,27 +1436,37 @@ internal suspend fun TrackDownloadManager.cleanupCandidatesImpl(
     )
 }
 
-/** Deletes leftover files directly where Android allows it; files owned by
- *  another install go through the same consent prompt as superseded tracks
- *  (synthetic id=-1 row so approving removes only the file). Returns the
- *  number deleted without a prompt. */
+/** Deletes one unwanted on-disk file (leftover or alternate quality copy).
+ *  Direct where Android allows it; files owned by another install go through
+ *  the same consent prompt as superseded tracks (synthetic id=-1 row so
+ *  approving removes only the file, never a download row). */
+internal suspend fun TrackDownloadManager.deleteUnwantedFileImpl(path: String): UnwantedFileDeleteResult =
+    withContext(Dispatchers.IO) {
+        if (deleteFileIfRecorded(path)) {
+            return@withContext UnwantedFileDeleteResult.Deleted
+        }
+        val synthetic = DownloadedTrackEntity(
+            trackKey = "",
+            title = File(path).nameWithoutExtension,
+            artist = "",
+            filePath = path,
+        )
+        val sender = consentDeleteRequest(synthetic)
+        if (sender != null) {
+            _upgradeConsentEvents.tryEmit(synthetic.copy(id = -1L) to sender)
+            UnwantedFileDeleteResult.NeedsConsent
+        } else {
+            UnwantedFileDeleteResult.Failed
+        }
+    }
+
+internal suspend fun TrackDownloadManager.deleteAlternateFileImpl(path: String): UnwantedFileDeleteResult =
+    deleteUnwantedFileImpl(path)
+
+/** Deletes leftover files; returns the number deleted without a prompt. */
 internal suspend fun TrackDownloadManager.deleteOrphanFilesImpl(paths: List<String>): Int =
     withContext(Dispatchers.IO) {
-        var deleted = 0
-        for (path in paths.distinct()) {
-            if (deleteFileIfRecorded(path)) {
-                deleted++
-                continue
-            }
-            val synthetic = DownloadedTrackEntity(
-                trackKey = "",
-                title = File(path).nameWithoutExtension,
-                artist = "",
-                filePath = path,
-            )
-            consentDeleteRequest(synthetic)?.let { sender ->
-                _upgradeConsentEvents.tryEmit(synthetic.copy(id = -1L) to sender)
-            }
+        paths.distinct().count { path ->
+            deleteUnwantedFileImpl(path) == UnwantedFileDeleteResult.Deleted
         }
-        deleted
     }

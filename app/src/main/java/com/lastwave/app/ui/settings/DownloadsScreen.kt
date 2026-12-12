@@ -251,6 +251,21 @@ fun DownloadsScreen(
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
+    LaunchedEffect(viewModel) {
+        viewModel.fileDeleteEvents.collect { result ->
+            val msg = when (result) {
+                com.lastwave.app.data.download.UnwantedFileDeleteResult.Deleted ->
+                    R.string.dl_file_deleted
+                com.lastwave.app.data.download.UnwantedFileDeleteResult.Failed ->
+                    R.string.dl_file_delete_failed
+                com.lastwave.app.data.download.UnwantedFileDeleteResult.NeedsConsent ->
+                    null
+            }
+            if (msg != null) {
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val cleanupCandidates by viewModel.cleanupCandidates.collectAsStateWithLifecycle()
     val downloadTreeUri by viewModel.downloadTreeUri.collectAsStateWithLifecycle()
     val hasCustomLocation = downloadTreeUri.isNotBlank()
@@ -994,6 +1009,9 @@ fun DownloadsScreen(
             onConfirmFile = { file ->
                 viewModel.switchTrackFile(track, file.path)
                 trackToChangeQuality = null
+            },
+            onDeleteFile = { file ->
+                viewModel.deleteAlternateFile(file.path)
             },
         )
     }

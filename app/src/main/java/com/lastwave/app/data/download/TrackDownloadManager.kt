@@ -700,6 +700,9 @@ class TrackDownloadManager internal constructor(
 
     suspend fun deleteOrphanFiles(paths: List<String>): Int = deleteOrphanFilesImpl(paths)
 
+    suspend fun deleteAlternateFile(path: String): UnwantedFileDeleteResult =
+        deleteAlternateFileImpl(path)
+
     fun downloadTrack(
         title: String,
         artist: String,

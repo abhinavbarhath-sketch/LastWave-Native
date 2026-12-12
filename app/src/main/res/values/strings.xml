@@ -442,6 +442,8 @@
     <string name="dl_change_quality_current">Current</string>
     <string name="dl_file_switched">Now using the selected file</string>
     <string name="dl_file_switch_failed">Couldn\'t switch to that file</string>
+    <string name="dl_file_deleted">Deleted unwanted file</string>
+    <string name="dl_file_delete_failed">Couldn\'t delete that file</string>
     <string name="dl_cleanup_downloads">Clean up unwanted downloads…</string>
     <string name="dl_cleanup_title">Clean up unwanted downloads</string>
     <string name="dl_cleanup_duplicates">Duplicates — keeping the best version</string>

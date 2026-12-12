@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.lastwave.app.data.download.AlternateDownloadFile
 import com.lastwave.app.data.download.CleanupCandidates
 import com.lastwave.app.data.download.TrackDownloadManager
+import com.lastwave.app.data.download.UnwantedFileDeleteResult
 import com.lastwave.app.data.download.canDowngradeTrack
 import com.lastwave.app.data.download.canUpgradeTrack
 import com.lastwave.app.data.download.hasStoragePermission
@@ -152,6 +153,9 @@ class DownloadsViewModel @Inject constructor(
 
     private val _fileSwitchEvents = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
     val fileSwitchEvents: SharedFlow<Boolean> = _fileSwitchEvents.asSharedFlow()
+
+    private val _fileDeleteEvents = MutableSharedFlow<UnwantedFileDeleteResult>(extraBufferCapacity = 4)
+    val fileDeleteEvents: SharedFlow<UnwantedFileDeleteResult> = _fileDeleteEvents.asSharedFlow()
 
     private val _cleanupCandidates = MutableStateFlow<CleanupCandidates?>(null)
     val cleanupCandidates: StateFlow<CleanupCandidates?> = _cleanupCandidates.asStateFlow()
@@ -462,6 +466,14 @@ class DownloadsViewModel @Inject constructor(
             val ok = runCatching { downloadManager.switchTrackToFile(track, path) }
                 .getOrDefault(false)
             _fileSwitchEvents.tryEmit(ok)
+        }
+    }
+
+    fun deleteAlternateFile(path: String) {
+        viewModelScope.launch {
+            val result = runCatching { downloadManager.deleteAlternateFile(path) }
+                .getOrDefault(UnwantedFileDeleteResult.Failed)
+            _fileDeleteEvents.tryEmit(result)
         }
     }
 
