@@ -120,6 +120,78 @@ internal fun estimatedStorageSavingBytes(
     return saving.takeIf { it > 0L }
 }
 
+/** Another on-disk file that is the same song as a downloaded track (same
+ *  normalized title/artist, or the exact download filename) in some other
+ *  folder/quality. Switching to it is instant: no re-download. */
+internal data class AlternateDownloadFile(
+    val path: String,
+    val name: String,
+    val sizeBytes: Long,
+    val formatBadge: String,
+    val bitrateKbps: Int? = null,
+    val isLossless: Boolean = false,
+    val durationMs: Long = 0L,
+    val isCurrent: Boolean = false,
+)
+
+/** An audio file inside the download folders that no download row points at:
+ *  a leftover quality variant, a copy from another install that sync decided
+ *  not to promote, or a file whose row was removed. */
+internal data class OrphanDownloadFile(
+    val path: String,
+    val name: String,
+    val sizeBytes: Long,
+    val formatBadge: String,
+)
+
+/** The same song downloaded more than once (rows), best version first. */
+internal data class DuplicateDownloadGroup(
+    val title: String,
+    val artist: String,
+    val tracks: List<DownloadedTrackEntity>,
+) {
+    /** Rows beyond the keeper (first/best). */
+    val extras: List<DownloadedTrackEntity> get() = tracks.drop(1)
+    val reclaimableBytes: Long get() = extras.sumOf { it.fileSizeBytes }
+}
+
+internal data class CleanupCandidates(
+    val duplicateGroups: List<DuplicateDownloadGroup> = emptyList(),
+    val orphanFiles: List<OrphanDownloadFile> = emptyList(),
+) {
+    val unwantedCount: Int get() = duplicateGroups.sumOf { it.extras.size } + orphanFiles.size
+    val reclaimableBytes: Long
+        get() = duplicateGroups.sumOf { it.reclaimableBytes } + orphanFiles.sumOf { it.sizeBytes }
+}
+
+/**
+ * Groups rows that are the same recording despite metadata drift ("Song" vs
+ * "Song (Remastered)", "A feat. B" vs "A") — the trackKey is exact, so these
+ * slipped in as separate downloads. Best quality (then largest) first.
+ */
+internal fun duplicateDownloadGroups(tracks: List<DownloadedTrackEntity>): List<DuplicateDownloadGroup> =
+    tracks
+        .groupBy { track ->
+            val title = normalizeTrackMatchText(track.title)
+            val artist = primaryArtistCandidates(track.artist).lastOrNull()
+                ?: normalizeTrackMatchText(track.artist)
+            "$title|$artist"
+        }
+        .values
+        .filter { it.size > 1 }
+        .map { group ->
+            val sorted = group.sortedWith(
+                compareByDescending<DownloadedTrackEntity> { qualityRankOf(it) }
+                    .thenByDescending { it.fileSizeBytes },
+            )
+            DuplicateDownloadGroup(
+                title = sorted.first().title,
+                artist = sorted.first().artist,
+                tracks = sorted,
+            )
+        }
+        .sortedByDescending { it.reclaimableBytes }
+
 /**
  * When shared storage contains both a legacy/lossy file and a higher-quality
  * copy of the same song, allow sync to promote the row to the better file

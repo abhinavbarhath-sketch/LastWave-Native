@@ -136,8 +136,7 @@ internal fun DownloadedSongsList(
     onPlayAll: (Boolean) -> Unit,
     onSelectArtist: (String) -> Unit,
     onSelectAlbum: (String, String) -> Unit,
-    onUpgradeTrack: (DownloadedTrackEntity) -> Unit = {},
-    onDowngradeTrack: (DownloadedTrackEntity) -> Unit = {},
+    onChangeQualityTrack: (DownloadedTrackEntity) -> Unit = {},
     onRepairTrack: (DownloadedTrackEntity) -> Unit = {},
     onDeleteTrack: (DownloadedTrackEntity) -> Unit,
     onCancelDownload: (String) -> Unit,
@@ -248,8 +247,7 @@ internal fun DownloadedSongsList(
                         onAddToQueue = { onAddToQueue(track) },
                         onSelectArtist = { onSelectArtist(track.artist) },
                         onSelectAlbum = { if (track.album.isNotBlank()) onSelectAlbum(track.album, track.artist) },
-                onUpgradeQuality = { onUpgradeTrack(track) },
-                onDowngradeQuality = { onDowngradeTrack(track) },
+                onChangeQuality = { onChangeQualityTrack(track) },
                 onRepair = { onRepairTrack(track) },
                         onDelete = {
                             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -605,8 +603,7 @@ internal fun ArtistDetailView(
     onPlayAll: (Boolean) -> Unit,
     onSelectArtist: (String) -> Unit = {},
     onSelectAlbum: (String) -> Unit,
-    onUpgradeTrack: (DownloadedTrackEntity) -> Unit = {},
-    onDowngradeTrack: (DownloadedTrackEntity) -> Unit = {},
+    onChangeQualityTrack: (DownloadedTrackEntity) -> Unit = {},
     onRepairTrack: (DownloadedTrackEntity) -> Unit = {},
     onDeleteTrack: (DownloadedTrackEntity) -> Unit,
 ) {
@@ -791,8 +788,7 @@ internal fun ArtistDetailView(
                 onAddToQueue = { onAddToQueue(track) },
                 onSelectArtist = { onSelectArtist(track.artist) },
                 onSelectAlbum = { if (track.album.isNotBlank()) onSelectAlbum(track.album) },
-                onUpgradeQuality = { onUpgradeTrack(track) },
-                onDowngradeQuality = { onDowngradeTrack(track) },
+                onChangeQuality = { onChangeQualityTrack(track) },
                 onRepair = { onRepairTrack(track) },
                 onDelete = {
                     haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -815,8 +811,7 @@ internal fun AlbumDetailView(
     onPlayAll: (Boolean) -> Unit,
     onSelectArtist: (String) -> Unit,
     onSelectAlbum: (String, String) -> Unit = { _, _ -> },
-    onUpgradeTrack: (DownloadedTrackEntity) -> Unit = {},
-    onDowngradeTrack: (DownloadedTrackEntity) -> Unit = {},
+    onChangeQualityTrack: (DownloadedTrackEntity) -> Unit = {},
     onRepairTrack: (DownloadedTrackEntity) -> Unit = {},
     onDeleteTrack: (DownloadedTrackEntity) -> Unit,
 ) {
@@ -953,8 +948,7 @@ internal fun AlbumDetailView(
                 onAddToQueue = { onAddToQueue(track) },
                 onSelectArtist = { onSelectArtist(track.artist) },
                 onSelectAlbum = { if (track.album.isNotBlank()) onSelectAlbum(track.album, track.artist) },
-                        onUpgradeQuality = { onUpgradeTrack(track) },
-                onDowngradeQuality = { onDowngradeTrack(track) },
+                        onChangeQuality = { onChangeQualityTrack(track) },
                         onRepair = { onRepairTrack(track) },
                 onDelete = {
                     haptic.performHapticFeedback(HapticFeedbackType.ContextClick)

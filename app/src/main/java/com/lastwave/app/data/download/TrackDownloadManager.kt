@@ -687,6 +687,19 @@ class TrackDownloadManager internal constructor(
         return candidates.size
     }
 
+    suspend fun alternateFilesForTrack(track: DownloadedTrackEntity) =
+        alternateFilesForTrackImpl(track)
+
+    suspend fun switchTrackToFile(track: DownloadedTrackEntity, path: String): Boolean =
+        switchTrackToFileImpl(track, path)
+
+    suspend fun cleanupCandidates(): CleanupCandidates = cleanupCandidatesImpl()
+
+    suspend fun cleanupCandidates(rows: List<DownloadedTrackEntity>): CleanupCandidates =
+        cleanupCandidatesImpl(rows)
+
+    suspend fun deleteOrphanFiles(paths: List<String>): Int = deleteOrphanFilesImpl(paths)
+
     fun downloadTrack(
         title: String,
         artist: String,

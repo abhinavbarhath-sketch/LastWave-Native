@@ -190,6 +190,30 @@ class DownloadQualityUpgradeTest {
     }
 
     @Test
+    fun duplicateGroupsMergeMetadataDriftAndKeepBestFirst() {
+        val flac = track(
+            key = "k-flac", title = "Blinding Lights", artist = "The Weeknd",
+            badge = "16-BIT / 44.1 kHz FLAC", isLossless = true, path = "a.flac",
+        ).copy(fileSizeBytes = 30_000_000L)
+        val opus = track(
+            key = "k-opus", title = "Blinding Lights (Remastered)", artist = "The Weeknd feat. Chromatics",
+            badge = "OPUS", isLossless = false, path = "a.opus",
+        ).copy(fileSizeBytes = 6_000_000L)
+        val other = track(
+            key = "k-other", title = "Starboy", artist = "The Weeknd",
+            badge = "320k MP3", isLossless = false, path = "b.mp3",
+        )
+
+        val groups = duplicateDownloadGroups(listOf(opus, other, flac))
+
+        assertThat(groups).hasSize(1)
+        assertThat(groups.single().tracks.map { it.trackKey }).containsExactly("k-flac", "k-opus").inOrder()
+        assertThat(groups.single().extras.map { it.trackKey }).containsExactly("k-opus")
+        assertThat(groups.single().reclaimableBytes).isEqualTo(6_000_000L)
+        assertThat(duplicateDownloadGroups(listOf(flac, other))).isEmpty()
+    }
+
+    @Test
     fun inferArtistAlbumRecoversStructuredFoldersCorrectly() {
         val (artist, album) = inferArtistAlbumFromSubpathSegments(
             listOf("LastWave", "Daft Punk", "Discovery"),

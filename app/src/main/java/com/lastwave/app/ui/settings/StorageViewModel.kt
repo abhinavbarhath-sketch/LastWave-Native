@@ -54,6 +54,12 @@ data class SmallerVersionSummary(
     val savingBytes: Long = 0L,
 )
 
+/** Duplicate extras + leftover files the cleanup would reclaim. */
+data class CleanupSummary(
+    val count: Int = 0,
+    val reclaimableBytes: Long = 0L,
+)
+
 @HiltViewModel
 @OptIn(ExperimentalCoilApi::class)
 class StorageViewModel @Inject constructor(
@@ -116,6 +122,21 @@ class StorageViewModel @Inject constructor(
         }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SmallerVersionSummary())
+
+    // Recomputed only when the download rows change; the folder scan inside
+    // cleanupCandidates is what finds leftover files, so keep it off the
+    // Storage screen's periodic cache refresh.
+    val cleanupSummary: StateFlow<CleanupSummary> = downloadedTrackDao.getAll()
+        .catch { emit(emptyList<DownloadedTrackEntity>()) }
+        .map { rows ->
+            val candidates = runCatching { downloadManager.cleanupCandidates(rows) }.getOrNull()
+            CleanupSummary(
+                count = candidates?.unwantedCount ?: 0,
+                reclaimableBytes = candidates?.reclaimableBytes ?: 0L,
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanupSummary())
 
 
     fun refreshCacheUsage() {

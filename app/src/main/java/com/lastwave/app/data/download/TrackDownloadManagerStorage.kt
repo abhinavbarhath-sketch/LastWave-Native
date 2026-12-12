@@ -1253,3 +1253,210 @@ internal fun TrackDownloadManager.sanitizeFilename(title: String): String {
     val prefix = cleaned.substring(0, cutIndex).trimEnd('.', ' ')
     return (if (prefix.isEmpty()) suffix.removePrefix("_") else "$prefix$suffix")
 }
+
+/** Every on-disk file that is this song, whichever quality/folder/copy it came
+ *  from, best first. The row's current file (if found) is flagged isCurrent. */
+internal suspend fun TrackDownloadManager.alternateFilesForTrackImpl(
+    track: DownloadedTrackEntity,
+): List<AlternateDownloadFile> = withContext(Dispatchers.IO) {
+    val dirName = currentDownloadDirName()
+    val currentFile = File(track.filePath).takeIf { it.isFile }
+        ?: track.mediaStoreUri?.let { filePathForMediaStoreUri(it) }?.let { File(it) }
+    val currentPath = currentFile?.absolutePath
+    val sanitizedBase = sanitizeFilename("${track.artist.trim()} - ${track.title.trim()}")
+    val normTitle = normalizeTrackMatchText(track.title)
+    val artistNorms = primaryArtistCandidates(track.artist)
+    val candidateNames = listOf("flac", "m4a", "opus", "mp3", "webm", "wav", "aac")
+        .map { "$sanitizedBase.$it" }.toSet()
+
+    fun buildOption(file: File): AlternateDownloadFile {
+        var bitrateKbps: Int? = null
+        var durationMs = 0L
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            bitrateKbps = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                ?.toIntOrNull()?.let { it / 1000 }
+            durationMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Filename-matched file the retriever rejects: still offer it with
+            // extension-derived badge, the row switch only needs the path.
+        } finally {
+            runCatching { retriever.release() }
+        }
+        val ext = file.extension.lowercase()
+        return AlternateDownloadFile(
+            path = file.absolutePath,
+            name = file.name,
+            sizeBytes = file.length(),
+            formatBadge = formatBadgeForExtension(ext, bitrateKbps),
+            bitrateKbps = bitrateKbps,
+            isLossless = ext == "flac" || ext == "wav",
+            durationMs = durationMs,
+            isCurrent = file.absolutePath == currentPath,
+        )
+    }
+
+    val byPath = linkedMapOf<String, AlternateDownloadFile>()
+    val seenDirs = mutableSetOf<String>()
+    for (dir in allSyncAudioSearchDirs(dirName)) {
+        if (!dir.exists() || !dir.isDirectory || !seenDirs.add(dir.absolutePath)) continue
+        val files = runCatching {
+            dir.walkTopDown().maxDepth(6)
+                .filter { f ->
+                    f.isFile &&
+                        f.extension.lowercase() in AUDIO_EXTENSIONS &&
+                        !f.name.lowercase().endsWith(".part") &&
+                        !f.name.lowercase().endsWith(".tmp") &&
+                        f.length() >= MIN_VALID_AUDIO_BYTES
+                }
+                .toList()
+        }.getOrNull().orEmpty()
+        for (file in files) {
+            val matches = if (file.name in candidateNames) {
+                true
+            } else {
+                val sid = extractSongId(file.nameWithoutExtension)
+                val (fa, ft) = parseArtistAndTitleFromFilename(file.nameWithoutExtension, sid)
+                normalizeTrackMatchText(ft) == normTitle &&
+                    (fa == "Unknown Artist" || primaryArtistCandidates(fa).any { ea ->
+                        artistNorms.any { ta -> ea == ta || ea.contains(ta) || ta.contains(ea) }
+                    })
+            }
+            if (matches && file.absolutePath !in byPath) {
+                byPath[file.absolutePath] = buildOption(file)
+            }
+        }
+    }
+    if (currentFile != null && currentFile.absolutePath !in byPath && currentFile.length() >= MIN_VALID_AUDIO_BYTES) {
+        byPath[currentFile.absolutePath] = buildOption(currentFile)
+    }
+    byPath.values.sortedWith(
+        compareByDescending<AlternateDownloadFile> { it.isCurrent }
+            .thenByDescending { qualityRankForTrack(it.formatBadge, it.isLossless, it.bitrateKbps, it.path) }
+            .thenByDescending { it.sizeBytes },
+    )
+}
+
+/** Points an existing download row at another on-disk copy of the same song.
+ *  Instant (no network): only the row's file pointer and measured metadata
+ *  change; the previous file stays on disk for the cleanup pass to audit. */
+internal suspend fun TrackDownloadManager.switchTrackToFileImpl(
+    track: DownloadedTrackEntity,
+    path: String,
+): Boolean = withContext(Dispatchers.IO) {
+    val file = File(path)
+    if (!file.isFile || file.length() < MIN_VALID_AUDIO_BYTES) return@withContext false
+    if (File(track.filePath).absolutePath == file.absolutePath) return@withContext true
+    val rows = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+    if (rows.any { it.id != track.id && File(it.filePath).absolutePath == file.absolutePath }) {
+        return@withContext false
+    }
+    var bitrateKbps: Int? = null
+    var durationMs = 0L
+    val retriever = android.media.MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(file.absolutePath)
+        bitrateKbps = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)
+            ?.toIntOrNull()?.let { it / 1000 }
+        durationMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toLongOrNull() ?: 0L
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // Keep the row's known duration; badge falls back to the extension.
+    } finally {
+        runCatching { retriever.release() }
+    }
+    val ext = file.extension.lowercase()
+    val updated = track.copy(
+        filePath = file.absolutePath,
+        mediaStoreUri = null,
+        fileSizeBytes = file.length(),
+        formatBadge = formatBadgeForExtension(ext, bitrateKbps),
+        durationMs = durationMs.takeIf { it > 0L } ?: track.durationMs,
+        bitrateKbps = bitrateKbps,
+        isLossless = ext == "flac" || ext == "wav",
+    )
+    downloadedTrackDao.insert(updated)
+    unhideFromHistory(updated)
+    true
+}
+
+/** Unwanted-download audit: duplicate rows (same song, drifted metadata) and
+ *  audio files in the download folders that no row points at (leftover
+ *  quality variants sync chose not to promote, copies whose row was removed).
+ *  Files the user removed with "History only" are deliberately kept out. */
+internal suspend fun TrackDownloadManager.cleanupCandidatesImpl(
+    rowsParam: List<DownloadedTrackEntity>? = null,
+): CleanupCandidates = withContext(Dispatchers.IO) {
+    val rows = rowsParam ?: runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+    val rowPaths = rows.mapNotNull { track ->
+        File(track.filePath).takeIf { it.isFile }?.absolutePath
+            ?: track.mediaStoreUri?.let { filePathForMediaStoreUri(it) }
+    }.toSet()
+    val hiddenRefs = hiddenHistory().refs
+    val activePaths = activeFiles.values.map { it.absolutePath }.toSet()
+    val orphans = mutableListOf<OrphanDownloadFile>()
+    val seenDirs = mutableSetOf<String>()
+    for (dir in allSyncAudioSearchDirs(currentDownloadDirName())) {
+        if (!dir.exists() || !dir.isDirectory || !seenDirs.add(dir.absolutePath)) continue
+        val files = runCatching {
+            dir.walkTopDown().maxDepth(6)
+                .filter { f ->
+                    f.isFile &&
+                        f.extension.lowercase() in AUDIO_EXTENSIONS &&
+                        !f.name.lowercase().endsWith(".part") &&
+                        !f.name.lowercase().endsWith(".tmp") &&
+                        !f.name.lowercase().endsWith(".crdownload") &&
+                        !f.name.lowercase().endsWith(".download") &&
+                        !f.name.lowercase().contains(".part.") &&
+                        f.length() >= MIN_VALID_AUDIO_BYTES &&
+                        f.absolutePath !in rowPaths &&
+                        f.absolutePath !in hiddenRefs &&
+                        f.absolutePath !in activePaths
+                }
+                .toList()
+        }.getOrNull().orEmpty()
+        for (file in files) {
+            orphans += OrphanDownloadFile(
+                path = file.absolutePath,
+                name = file.name,
+                sizeBytes = file.length(),
+                formatBadge = formatBadgeForExtension(file.extension.lowercase(), null),
+            )
+        }
+    }
+    CleanupCandidates(
+        duplicateGroups = duplicateDownloadGroups(rows),
+        orphanFiles = orphans.sortedByDescending { it.sizeBytes },
+    )
+}
+
+/** Deletes leftover files directly where Android allows it; files owned by
+ *  another install go through the same consent prompt as superseded tracks
+ *  (synthetic id=-1 row so approving removes only the file). Returns the
+ *  number deleted without a prompt. */
+internal suspend fun TrackDownloadManager.deleteOrphanFilesImpl(paths: List<String>): Int =
+    withContext(Dispatchers.IO) {
+        var deleted = 0
+        for (path in paths.distinct()) {
+            if (deleteFileIfRecorded(path)) {
+                deleted++
+                continue
+            }
+            val synthetic = DownloadedTrackEntity(
+                trackKey = "",
+                title = File(path).nameWithoutExtension,
+                artist = "",
+                filePath = path,
+            )
+            consentDeleteRequest(synthetic)?.let { sender ->
+                _upgradeConsentEvents.tryEmit(synthetic.copy(id = -1L) to sender)
+            }
+        }
+        deleted
+    }

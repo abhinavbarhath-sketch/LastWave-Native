@@ -106,7 +106,6 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lastwave.app.data.download.DownloadProgress
-import com.lastwave.app.data.download.downgradeTargetsForTrack
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
 import com.lastwave.app.ui.common.ArtworkImage
 import com.lastwave.app.ui.common.ExpressiveHeader
@@ -219,8 +218,7 @@ internal fun DownloadedTrackCard(
     onAddToQueue: () -> Unit,
     onSelectArtist: () -> Unit,
     onSelectAlbum: () -> Unit,
-    onUpgradeQuality: () -> Unit = {},
-    onDowngradeQuality: () -> Unit = {},
+    onChangeQuality: () -> Unit = {},
     onRepair: () -> Unit = {},
     onDelete: () -> Unit,
 ) {
@@ -435,23 +433,13 @@ internal fun DownloadedTrackCard(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text(stringResource(com.lastwave.app.R.string.dl_upgrade_quality_single)) },
-                        leadingIcon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
+                        text = { Text(stringResource(com.lastwave.app.R.string.dl_change_quality_single)) },
+                        leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
-                            onUpgradeQuality()
+                            onChangeQuality()
                         },
                     )
-                    if (downgradeTargetsForTrack(track).isNotEmpty()) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(com.lastwave.app.R.string.dl_downgrade_quality_single)) },
-                            leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onDowngradeQuality()
-                            },
-                        )
-                    }
                     DropdownMenuItem(
                         text = { Text("Repair download") },
                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },

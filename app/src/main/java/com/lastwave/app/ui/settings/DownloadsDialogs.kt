@@ -62,7 +62,9 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -105,10 +107,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lastwave.app.data.download.AlternateDownloadFile
+import com.lastwave.app.data.download.CleanupCandidates
 import com.lastwave.app.data.download.DownloadProgress
 import com.lastwave.app.data.download.canDowngradeTrack
 import com.lastwave.app.data.download.downgradeTargetsForTrack
+import com.lastwave.app.data.download.estimatedDownloadSizeBytesForTrack
 import com.lastwave.app.data.download.estimatedStorageSavingBytes
+import com.lastwave.app.data.download.qualityRankForTarget
+import com.lastwave.app.data.download.qualityRankOf
 import com.lastwave.app.data.download.selectDowngradeCandidates
 import com.lastwave.app.data.download.selectUpgradeCandidates
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
@@ -528,6 +535,259 @@ internal fun DowngradeQualityDialog(
                         stringResource(com.lastwave.app.R.string.dl_downgrade_quality_single)
                     } else {
                         "${stringResource(com.lastwave.app.R.string.dl_downgrade_quality_single)} (${candidates.size})"
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ChangeQualityDialog(
+    track: DownloadedTrackEntity,
+    loadAlternates: suspend () -> List<AlternateDownloadFile>,
+    onDismiss: () -> Unit,
+    onConfirmQuality: (targetQuality: Int) -> Unit,
+    onConfirmFile: (AlternateDownloadFile) -> Unit,
+) {
+    val currentRank = qualityRankOf(track)
+    val allTiers = listOf(
+        LosslessMusicApi.QUALITY_DOLBY_ATMOS to ("Dolby Atmos" to "Spatial mix when available"),
+        LosslessMusicApi.QUALITY_MAX_HI_RES to ("Hi-Res (24-bit / 192 kHz)" to "Highest lossless master quality"),
+        LosslessMusicApi.QUALITY_HI_RES_96 to ("Hi-Res (24-bit / 96 kHz)" to "24-bit studio quality FLAC"),
+        LosslessMusicApi.QUALITY_CD_LOSSLESS to ("CD Lossless (16-bit / 44.1 kHz)" to "Standard bit-perfect FLAC"),
+        LosslessMusicApi.QUALITY_MP3_320 to ("320 kbps High" to "Compact high-bitrate audio"),
+        LosslessMusicApi.QUALITY_YOUTUBE to ("YouTube Music" to "Standard streaming quality"),
+        LosslessMusicApi.QUALITY_DATA_SAVER to ("Data Saver (96 kbps)" to "Smallest files"),
+    )
+    val tiers = allTiers.filter { qualityRankForTarget(it.first) != currentRank }
+    var selectedQuality by remember(track.trackKey) {
+        val below = tiers.filter { qualityRankForTarget(it.first) < currentRank }
+            .maxByOrNull { qualityRankForTarget(it.first) }
+        val above = tiers.filter { qualityRankForTarget(it.first) > currentRank }
+            .minByOrNull { qualityRankForTarget(it.first) }
+        mutableIntStateOf((below ?: above ?: tiers.firstOrNull())?.first ?: LosslessMusicApi.QUALITY_MP3_320)
+    }
+    var alternates by remember(track.trackKey) { mutableStateOf(emptyList<AlternateDownloadFile>()) }
+    val currentLabel = stringResource(com.lastwave.app.R.string.dl_change_quality_current)
+    LaunchedEffect(track.trackKey) {
+        alternates = runCatching { loadAlternates() }.getOrDefault(emptyList())
+    }
+    val selectedSaving = estimatedStorageSavingBytes(track, selectedQuality) ?: 0L
+
+    ExpressiveModalSheet(
+        title = stringResource(com.lastwave.app.R.string.dl_change_quality_track_title, track.title),
+        subtitle = stringResource(
+            com.lastwave.app.R.string.dl_change_quality_sub,
+            track.formatBadge,
+            formatBytes(track.fileSizeBytes),
+        ),
+        icon = Icons.Rounded.Compress,
+        onDismiss = onDismiss,
+        scrollable = true,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(
+                stringResource(com.lastwave.app.R.string.dl_change_quality_download),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            ExpressiveSegmentedGroup {
+                tiers.forEachIndexed { index, (qualityId, labels) ->
+                    val saving = estimatedStorageSavingBytes(track, qualityId)
+                    val estimate = if (saving == null) estimatedDownloadSizeBytesForTrack(track, qualityId) else null
+                    val tierSubtitle = labels.second + when {
+                        saving != null && saving > 0L -> " \u2022 ${formatBytes(saving)} saved"
+                        estimate != null && estimate > 0L -> " \u2022 ~${formatBytes(estimate)}"
+                        else -> ""
+                    }
+                    ExpressiveSegmentedOptionRow(
+                        selected = selectedQuality == qualityId,
+                        position = groupPositionFor(index, tiers.size),
+                        title = labels.first,
+                        subtitle = tierSubtitle,
+                        icon = Icons.Rounded.Compress,
+                        onClick = { selectedQuality = qualityId },
+                    )
+                }
+            }
+
+            if (selectedSaving > 0L) {
+                Text(
+                    stringResource(
+                        com.lastwave.app.R.string.dl_downgrade_estimated_saving,
+                        1,
+                        formatBytes(selectedSaving),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (alternates.isNotEmpty()) {
+                Text(
+                    stringResource(com.lastwave.app.R.string.dl_change_quality_on_device),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                ExpressiveSegmentedGroup {
+                    alternates.forEachIndexed { index, file ->
+                        val fileSubtitle = buildString {
+                            append(file.name)
+                            if (file.isCurrent) {
+                                append(" \u2022 ")
+                                append(currentLabel)
+                            }
+                        }
+                        ExpressiveSegmentedOptionRow(
+                            selected = file.isCurrent,
+                            position = groupPositionFor(index, alternates.size),
+                            title = "${file.formatBadge} \u2022 ${formatBytes(file.sizeBytes)}",
+                            subtitle = fileSubtitle,
+                            icon = Icons.Rounded.Compress,
+                            onClick = { if (!file.isCurrent) onConfirmFile(file) },
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = { onConfirmQuality(selectedQuality) },
+                enabled = tiers.isNotEmpty(),
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text(
+                    stringResource(com.lastwave.app.R.string.dl_change_quality_single),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+
+@Composable
+internal fun CleanupDownloadsDialog(
+    candidates: CleanupCandidates,
+    onDismiss: () -> Unit,
+    onDelete: (tracks: List<DownloadedTrackEntity>, orphanPaths: List<String>) -> Unit,
+) {
+    var selectedTrackIds by remember(candidates) {
+        mutableStateOf(candidates.duplicateGroups.flatMap { it.extras }.map { it.id }.toSet())
+    }
+    var selectedOrphanPaths by remember(candidates) { mutableStateOf(emptySet<String>()) }
+    val selectedTracks = candidates.duplicateGroups.flatMap { it.extras }.filter { it.id in selectedTrackIds }
+    val selectedOrphans = candidates.orphanFiles.filter { it.path in selectedOrphanPaths }
+    val selectedBytes = selectedTracks.sumOf { it.fileSizeBytes } + selectedOrphans.sumOf { it.sizeBytes }
+
+    ExpressiveModalSheet(
+        title = stringResource(com.lastwave.app.R.string.dl_cleanup_title),
+        icon = Icons.Rounded.DeleteSweep,
+        onDismiss = onDismiss,
+        scrollable = true,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (candidates.unwantedCount == 0) {
+                Text(
+                    stringResource(com.lastwave.app.R.string.dl_cleanup_none),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (candidates.duplicateGroups.isNotEmpty()) {
+                Text(
+                    stringResource(com.lastwave.app.R.string.dl_cleanup_duplicates),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                candidates.duplicateGroups.forEach { group ->
+                    val keeper = group.tracks.first()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(checked = true, onCheckedChange = null, enabled = false)
+                        Column(Modifier.weight(1f)) {
+                            Text("${keeper.title} — ${keeper.artist}", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "${keeper.formatBadge} \u2022 ${formatBytes(keeper.fileSizeBytes)} \u2022 " +
+                                    stringResource(com.lastwave.app.R.string.dl_cleanup_keep_best),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    group.extras.forEach { extra ->
+                        val checked = extra.id in selectedTrackIds
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { on ->
+                                    selectedTrackIds = if (on) selectedTrackIds + extra.id else selectedTrackIds - extra.id
+                                },
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text("${extra.title} — ${extra.artist}", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "${extra.formatBadge} \u2022 ${formatBytes(extra.fileSizeBytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (candidates.orphanFiles.isNotEmpty()) {
+                Text(
+                    stringResource(com.lastwave.app.R.string.dl_cleanup_leftovers),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                candidates.orphanFiles.forEach { file ->
+                    val checked = file.path in selectedOrphanPaths
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { on ->
+                                selectedOrphanPaths = if (on) selectedOrphanPaths + file.path else selectedOrphanPaths - file.path
+                            },
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${file.formatBadge} \u2022 ${formatBytes(file.sizeBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            Button(
+                onClick = { onDelete(selectedTracks, selectedOrphans.map { it.path }) },
+                enabled = selectedTracks.isNotEmpty() || selectedOrphans.isNotEmpty(),
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text(
+                    if (selectedBytes > 0L) {
+                        "${stringResource(com.lastwave.app.R.string.dl_cleanup_delete)} \u2022 ${formatBytes(selectedBytes)}"
+                    } else {
+                        stringResource(com.lastwave.app.R.string.dl_cleanup_delete)
                     },
                     fontWeight = FontWeight.Bold,
                 )

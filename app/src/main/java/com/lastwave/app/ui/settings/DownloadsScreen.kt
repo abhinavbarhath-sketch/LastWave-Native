@@ -187,10 +187,10 @@ fun DownloadsScreen(
     var showClearAllConfirm by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var trackToDelete by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
-    var trackToUpgrade by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var showBulkUpgradeDialog by remember { mutableStateOf(false) }
-    var trackToDowngrade by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var showBulkDowngradeDialog by remember { mutableStateOf(false) }
+    var trackToChangeQuality by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var showCleanupDialog by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
     var showOrganizationDialog by remember { mutableStateOf(false) }
@@ -245,6 +245,13 @@ fun DownloadsScreen(
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
+    LaunchedEffect(viewModel) {
+        viewModel.fileSwitchEvents.collect { ok ->
+            val msg = if (ok) R.string.dl_file_switched else R.string.dl_file_switch_failed
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val cleanupCandidates by viewModel.cleanupCandidates.collectAsStateWithLifecycle()
     val downloadTreeUri by viewModel.downloadTreeUri.collectAsStateWithLifecycle()
     val hasCustomLocation = downloadTreeUri.isNotBlank()
     // Human-readable custom label; null when on the default location or the
@@ -536,6 +543,15 @@ fun DownloadsScreen(
                                     },
                                 )
                                 DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.dl_cleanup_downloads)) },
+                                    leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        viewModel.loadCleanupCandidates()
+                                        showCleanupDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text(stringResource(R.string.dl_clear_history_only)) },
                                     leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
                                     onClick = {
@@ -698,8 +714,7 @@ fun DownloadsScreen(
                                     onPlayAll = { shuffled -> viewModel.playTracks(filteredTracks, startShuffled = shuffled) },
                                     onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                                     onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
-                                    onUpgradeTrack = { trackToUpgrade = it },
-                                    onDowngradeTrack = { trackToDowngrade = it },
+                                    onChangeQualityTrack = { trackToChangeQuality = it },
                                     onRepairTrack = viewModel::repairTrack,
                                     onDeleteTrack = { trackToDelete = it },
                                     onCancelDownload = { viewModel.cancelDownload(it) },
@@ -790,8 +805,7 @@ fun DownloadsScreen(
                         onPlayAll = { shuffled -> viewModel.playTracks(artistTracks, startShuffled = shuffled) },
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb -> navigateTo(DownloadSubView.AlbumDetail(alb, currentSubView.artistName)) },
-                        onUpgradeTrack = { trackToUpgrade = it },
-                                    onDowngradeTrack = { trackToDowngrade = it },
+                        onChangeQualityTrack = { trackToChangeQuality = it },
                         onRepairTrack = viewModel::repairTrack,
                         onDeleteTrack = { trackToDelete = it },
                     )
@@ -824,8 +838,7 @@ fun DownloadsScreen(
                         onPlayAll = { shuffled -> viewModel.playTracks(albumTracks, startShuffled = shuffled) },
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
-                        onUpgradeTrack = { trackToUpgrade = it },
-                                    onDowngradeTrack = { trackToDowngrade = it },
+                        onChangeQualityTrack = { trackToChangeQuality = it },
                         onRepairTrack = viewModel::repairTrack,
                         onDeleteTrack = { trackToDelete = it },
                     )
@@ -964,20 +977,23 @@ fun DownloadsScreen(
         )
     }
 
-    trackToUpgrade?.let { track ->
-        UpgradeQualityDialog(
-            tracks = tracks,
-            singleTrack = track,
-            defaultQuality = downloadQuality,
-            onDismiss = { trackToUpgrade = null },
-            onConfirm = { targetQuality, _ ->
-                viewModel.upgradeTrack(track, targetQuality)
-                trackToUpgrade = null
+    trackToChangeQuality?.let { track ->
+        ChangeQualityDialog(
+            track = track,
+            loadAlternates = { viewModel.alternateFiles(track) },
+            onDismiss = { trackToChangeQuality = null },
+            onConfirmQuality = { targetQuality ->
+                viewModel.changeTrackQuality(track, targetQuality)
+                trackToChangeQuality = null
                 android.widget.Toast.makeText(
                     context,
-                    context.getString(R.string.dl_upgrade_queued, 1),
+                    context.getString(R.string.dl_quality_change_queued, track.title),
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
+            },
+            onConfirmFile = { file ->
+                viewModel.switchTrackFile(track, file.path)
+                trackToChangeQuality = null
             },
         )
     }
@@ -995,23 +1011,6 @@ fun DownloadsScreen(
         )
     }
 
-    trackToDowngrade?.let { track ->
-        DowngradeQualityDialog(
-            tracks = tracks,
-            singleTrack = track,
-            onDismiss = { trackToDowngrade = null },
-            onConfirm = { targetQuality ->
-                viewModel.downgradeTrack(track, targetQuality)
-                trackToDowngrade = null
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.dl_downgrade_queued, 1),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            },
-        )
-    }
-
     if (showBulkDowngradeDialog) {
         DowngradeQualityDialog(
             tracks = tracks,
@@ -1022,6 +1021,27 @@ fun DownloadsScreen(
                 showBulkDowngradeDialog = false
             },
         )
+    }
+
+    if (showCleanupDialog) {
+        cleanupCandidates?.let { candidates ->
+            CleanupDownloadsDialog(
+                candidates = candidates,
+                onDismiss = { showCleanupDialog = false },
+                onDelete = { selectedTracks, orphanPaths ->
+                    val count = selectedTracks.size + orphanPaths.size
+                    viewModel.deleteCleanup(selectedTracks, orphanPaths)
+                    showCleanupDialog = false
+                    if (count > 0) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.dl_cleanup_deleted, count),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            )
+        }
     }
 }
 }

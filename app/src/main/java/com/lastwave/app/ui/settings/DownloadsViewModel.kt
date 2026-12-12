@@ -6,7 +6,11 @@ import android.net.Uri
 import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lastwave.app.data.download.AlternateDownloadFile
+import com.lastwave.app.data.download.CleanupCandidates
 import com.lastwave.app.data.download.TrackDownloadManager
+import com.lastwave.app.data.download.canDowngradeTrack
+import com.lastwave.app.data.download.canUpgradeTrack
 import com.lastwave.app.data.download.hasStoragePermission
 import com.lastwave.app.data.local.db.DownloadedTrackDao
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
@@ -145,6 +149,12 @@ class DownloadsViewModel @Inject constructor(
 
     private val _downgradeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val downgradeEvents: SharedFlow<Int> = _downgradeEvents.asSharedFlow()
+
+    private val _fileSwitchEvents = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
+    val fileSwitchEvents: SharedFlow<Boolean> = _fileSwitchEvents.asSharedFlow()
+
+    private val _cleanupCandidates = MutableStateFlow<CleanupCandidates?>(null)
+    val cleanupCandidates: StateFlow<CleanupCandidates?> = _cleanupCandidates.asStateFlow()
 
     val downloadedTracks: StateFlow<List<DownloadedTrackEntity>> =
         downloadedTrackDao.getAll().withDownloadsFallback(emptyList()).stateIn(
@@ -433,6 +443,42 @@ class DownloadsViewModel @Inject constructor(
     fun downgradeAllDownloads(targetQuality: Int) {
         val count = downloadManager.downgradeDownloads(downloadedTracks.value, targetQuality)
         _downgradeEvents.tryEmit(count)
+    }
+
+    /** One quality picker for a single song: routes to the upgrade or shrink
+     *  replacement pass depending on which side of the current tier it is. */
+    fun changeTrackQuality(track: DownloadedTrackEntity, targetQuality: Int) {
+        when {
+            canDowngradeTrack(track, targetQuality) -> downgradeTrack(track, targetQuality)
+            canUpgradeTrack(track, targetQuality) -> upgradeTrack(track, targetQuality)
+        }
+    }
+
+    suspend fun alternateFiles(track: DownloadedTrackEntity): List<AlternateDownloadFile> =
+        downloadManager.alternateFilesForTrack(track)
+
+    fun switchTrackFile(track: DownloadedTrackEntity, path: String) {
+        viewModelScope.launch {
+            val ok = runCatching { downloadManager.switchTrackToFile(track, path) }
+                .getOrDefault(false)
+            _fileSwitchEvents.tryEmit(ok)
+        }
+    }
+
+    fun loadCleanupCandidates() {
+        viewModelScope.launch {
+            _cleanupCandidates.value = runCatching { downloadManager.cleanupCandidates() }.getOrNull()
+        }
+    }
+
+    fun deleteCleanup(tracksToDelete: List<DownloadedTrackEntity>, orphanPaths: List<String>) {
+        tracksToDelete.forEach { deleteTrack(it) }
+        if (orphanPaths.isNotEmpty()) {
+            launchDownloadAction("delete leftover download files") {
+                downloadManager.deleteOrphanFiles(orphanPaths)
+            }
+        }
+        _cleanupCandidates.value = null
     }
 
     fun refreshAudioPermission() {
