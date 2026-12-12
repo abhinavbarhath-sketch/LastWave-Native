@@ -437,6 +437,7 @@
     <string name="dl_change_quality_title">Change Quality</string>
     <string name="dl_change_quality_track_title">Change \"%1$s\" quality</string>
     <string name="dl_change_quality_on_device">On this device</string>
+    <string name="dl_change_quality_sub">Current quality: %1$s • %2$s</string>
     <string name="dl_change_quality_download">Download a different version</string>
     <string name="dl_change_quality_current">Current</string>
     <string name="dl_file_switched">Now using the selected file</string>

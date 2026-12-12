@@ -123,7 +123,7 @@ internal fun estimatedStorageSavingBytes(
 /** Another on-disk file that is the same song as a downloaded track (same
  *  normalized title/artist, or the exact download filename) in some other
  *  folder/quality. Switching to it is instant: no re-download. */
-internal data class AlternateDownloadFile(
+data class AlternateDownloadFile(
     val path: String,
     val name: String,
     val sizeBytes: Long,
@@ -137,7 +137,7 @@ internal data class AlternateDownloadFile(
 /** An audio file inside the download folders that no download row points at:
  *  a leftover quality variant, a copy from another install that sync decided
  *  not to promote, or a file whose row was removed. */
-internal data class OrphanDownloadFile(
+data class OrphanDownloadFile(
     val path: String,
     val name: String,
     val sizeBytes: Long,
@@ -145,7 +145,7 @@ internal data class OrphanDownloadFile(
 )
 
 /** The same song downloaded more than once (rows), best version first. */
-internal data class DuplicateDownloadGroup(
+data class DuplicateDownloadGroup(
     val title: String,
     val artist: String,
     val tracks: List<DownloadedTrackEntity>,
@@ -155,7 +155,7 @@ internal data class DuplicateDownloadGroup(
     val reclaimableBytes: Long get() = extras.sumOf { it.fileSizeBytes }
 }
 
-internal data class CleanupCandidates(
+data class CleanupCandidates(
     val duplicateGroups: List<DuplicateDownloadGroup> = emptyList(),
     val orphanFiles: List<OrphanDownloadFile> = emptyList(),
 ) {
