@@ -854,11 +854,14 @@ fun PlaylistDetailScreen(
                             }
                         }
                     }
-                    fun finishPlaylistDrag() {
+                    fun finishPlaylistDrag(commit: Boolean) {
                         cancelEdgeScroll()
                         // Single write of the final preview order; the DB
                         // flow then re-emits it as the displayed order.
-                        dragOrder?.let { viewModel.persistOrder(playlistId, it) }
+                        // A system-cancelled gesture must discard the preview
+                        // instead: committing it saved a half-finished reorder.
+                        val preview = dragOrder
+                        if (commit && preview != null) viewModel.persistOrder(playlistId, preview)
                         dragOrder = null
                         val offset = dragTranslationY
                         draggingKey = null
@@ -969,8 +972,8 @@ fun PlaylistDetailScreen(
                                                         cancelEdgeScroll()
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     },
-                                                    onDragEnd = { finishPlaylistDrag() },
-                                                    onDragCancel = { finishPlaylistDrag() },
+                                                    onDragEnd = { finishPlaylistDrag(commit = true) },
+                                                    onDragCancel = { finishPlaylistDrag(commit = false) },
                                                     onDrag = { change, dragAmount ->
                                                         change.consume()
                                                         if (draggingKey != stableKey) return@detectDragGestures
@@ -1330,14 +1333,19 @@ fun PlaylistDetailScreen(
                                     },
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.pd_delete_item), color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                onClick = {
-                                    viewModel.requestDelete(playlistId)
-                                    overflowMenuOpen = false
-                                },
-                            )
+                            // The built-in liked/local lists cannot be deleted:
+                            // Liked Songs is recreated on the next heart and,
+                            // with YT sync on, deletion reads as unlike-all.
+                            if (playlist.mode != LIKED_SONGS_MODE && playlist.mode != LOCAL_SONGS_MODE) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.pd_delete_item), color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        viewModel.requestDelete(playlistId)
+                                        overflowMenuOpen = false
+                                    },
+                                )
+                            }
                         }
                     }
                     }

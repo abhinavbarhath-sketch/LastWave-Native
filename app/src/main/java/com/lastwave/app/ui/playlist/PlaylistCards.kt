@@ -373,7 +373,9 @@ internal fun PlaylistCard(
                         leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
                         onClick = { onAddToNetherFlow(); menuExpanded = false },
                     )
-                    if (!isLocalSongs) DropdownMenuItem(
+                    // Built-in lists are recreated on the next heart/import;
+                    // deleting Liked Songs even reads as "unlike all" to YT sync.
+                    if (!isLocalSongs && playlist.mode != LIKED_SONGS_MODE) DropdownMenuItem(
                         text = { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                         onClick = { onDelete(); menuExpanded = false },
