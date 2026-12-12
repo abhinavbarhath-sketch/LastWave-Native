@@ -249,6 +249,16 @@ class PlaylistRepository @Inject constructor(
                 .also { backfillMissingVideoIdsOnce(it) }
         }
 
+    /**
+     * The playlist as a live flow: every committed write re-emits, so the
+     * detail screen renders the DB order directly with no optimistic copy
+     * for a reload to fight. Header-driven: any table write re-reads this
+     * row in full (hydrate) for a consistent snapshot.
+     */
+    fun observePlaylist(id: Long): Flow<SavedPlaylist?> = flow {
+        dao.observeHeaderById(id).collect { emit(getById(id)) }
+    }
+
     suspend fun getById(id: Long): SavedPlaylist? {
         return try {
             dao.getById(id)?.toDomain() ?: getAll().firstOrNull { it.id == id }

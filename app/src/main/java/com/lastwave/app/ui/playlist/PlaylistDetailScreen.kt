@@ -350,19 +350,28 @@ fun PlaylistDetailScreen(
     // anchor out of bounds) on fast edge flings. Duplicates get occurrence
     // suffixes; album disambiguates same name+artist across releases.
     val displayKeys = remember(displayTracks) { playlistTrackDisplayKeys(displayTracks) }
-    val keyToDisplayIndex = remember(displayKeys) {
-        displayKeys.withIndex().associate { it.value to it.index }
+    // Rebuild-from-scratch drag model: the DB flow is the only source of
+    // truth for track order. During a drag the preview order lives ONLY in
+    // this composable-local state; on drop it is written to Room in one
+    // call and the flow re-emits it. No optimistic ViewModel copies, no
+    // version counters, no reloads to fight — there is no second copy of
+    // the order anywhere to snap back to.
+    var dragOrder by remember(playlistId) { mutableStateOf<List<GeneratedTrack>?>(null) }
+    val renderedTracks = dragOrder ?: displayTracks
+    val renderedKeys = remember(renderedTracks) { playlistTrackDisplayKeys(renderedTracks) }
+    val renderedKeyToIndex = remember(renderedKeys) {
+        renderedKeys.withIndex().associate { it.value to it.index }
     }
     // pointerInput() blocks are not restarted when their key is stable, so
     // they keep reading the list/drag state captured at drag start. These
     // always hand the drag callbacks the newest composition instead.
-    val currentDisplayTracks by rememberUpdatedState(displayTracks)
-    val currentDisplayKeys by rememberUpdatedState(displayKeys)
-    val currentKeyToDisplayIndex by rememberUpdatedState(keyToDisplayIndex)
+    val currentRenderedTracks by rememberUpdatedState(renderedTracks)
+    val currentRenderedKeys by rememberUpdatedState(renderedKeys)
+    val currentRenderedKeyToIndex by rememberUpdatedState(renderedKeyToIndex)
     fun moveDraggedPlaylistItem() {
         val key = draggingKey ?: return
-        val source = currentDisplayKeys.indexOf(key)
-        if (source < 0 || source !in currentDisplayTracks.indices) return
+        val source = currentRenderedKeys.indexOf(key)
+        if (source < 0 || source !in currentRenderedTracks.indices) return
         val visible = runCatching { listState.layoutInfo.visibleItemsInfo }.getOrNull().orEmpty()
         if (visible.isEmpty()) return
         val draggedInfo = visible.firstOrNull { it.key == key } ?: return
@@ -374,17 +383,19 @@ fun PlaylistDetailScreen(
         // Swap only once the finger crosses the neighbour's midpoint, not its
         // near edge — that dead zone stops the row flip-flopping back.
         val slots = visible.map { PlaylistLayoutItemSlot(it.key, it.offset, it.size) }
-        val target = findPlaylistDragSwapTarget(slots, currentKeyToDisplayIndex, source, center) ?: return
-        if (target !in currentDisplayTracks.indices) return
+        val target = findPlaylistDragSwapTarget(slots, currentRenderedKeyToIndex, source, center) ?: return
+        if (target !in currentRenderedTracks.indices) return
         // Identical neighbours swap keys by occurrence anyway; swapping them
         // would only churn the drag identity without changing the song order.
-        if (currentDisplayTracks[source] == currentDisplayTracks[target]) return
+        if (currentRenderedTracks[source] == currentRenderedTracks[target]) return
         // Keep the viewport fixed when moving the dragged row shifts indices.
         runCatching {
             listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
         }
         draggingIndex = target
-        runCatching { viewModel.moveTrack(playlistId, source, target) }
+        dragOrder = currentRenderedTracks.toMutableList().apply {
+            add(target, removeAt(source))
+        }
         runCatching { haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
     }
     // "Play" starts the first displayed row (sort/filter applied): warm the
@@ -396,15 +407,18 @@ fun PlaylistDetailScreen(
     // Abort a stale drag if the list changes underneath it (track removed,
     // reorder locked, ...), and keep draggingIndex synced to the dragged
     // row's fresh position so a rejected move can't stall the drag guard.
-    LaunchedEffect(displayKeys, reorderEnabled) {
+    LaunchedEffect(renderedKeys, reorderEnabled) {
         val key = draggingKey ?: return@LaunchedEffect
-        if (!reorderEnabled || key !in displayKeys) {
+        if (!reorderEnabled || key !in renderedKeys) {
+            // Drag invalidated mid-flight (lock toggled, list replaced):
+            // abandon the local preview untouched — DB order simply shows.
             cancelEdgeScroll()
             draggingKey = null
             draggingIndex = -1
             dragOffsetY = 0f
+            dragOrder = null
         } else {
-            draggingIndex = displayKeys.indexOf(key)
+            draggingIndex = renderedKeys.indexOf(key)
         }
     }
     val scrollOffset by remember {
@@ -812,21 +826,21 @@ fun PlaylistDetailScreen(
                     }
                 }
                 itemsIndexed(
-                    items = displayTracks,
-                    // Content keys (displayKeys), never index-based: an index in
+                    items = renderedTracks,
+                    // Content keys (renderedKeys), never index-based: an index in
                     // the key changes the moment the row swaps, which disposes
                     // the row and restarts its pointerInput() — the drag died
                     // after one step and the song "resisted" moving. The same
                     // keys drive selection, so picked rows also match what the
                     // move-to-playlist dialog (and Select all) compares against.
-                    key = { index, _ -> displayKeys.getOrElse(index) { "track_$index" } },
+                    key = { index, _ -> renderedKeys.getOrElse(index) { "track_$index" } },
                     contentType = { _, _ -> "playlist_track" },
                 ) { index, track ->
                     val isPlayingThisSong = playbackState.isPlaying &&
                         playbackState.current?.title.equals(track.name, ignoreCase = true) &&
                         playbackState.current?.artist.equals(track.artist, ignoreCase = true)
                     val origIdx = displayTrackIndices.getOrElse(index) { index }
-                    val stableKey = displayKeys.getOrElse(index) { "track_$index" }
+                    val stableKey = renderedKeys.getOrElse(index) { "track_$index" }
                     val isDragging = reorderEnabled && stableKey == draggingKey
                     val settleOffsetY = remember(stableKey) { Animatable(0f) }
                     val dragTranslationY by remember(stableKey) {
@@ -842,7 +856,10 @@ fun PlaylistDetailScreen(
                     }
                     fun finishPlaylistDrag() {
                         cancelEdgeScroll()
-                        viewModel.finishTrackDrag(playlistId)
+                        // Single write of the final preview order; the DB
+                        // flow then re-emits it as the displayed order.
+                        dragOrder?.let { viewModel.persistOrder(playlistId, it) }
+                        dragOrder = null
                         val offset = dragTranslationY
                         draggingKey = null
                         draggingIndex = -1
@@ -854,7 +871,7 @@ fun PlaylistDetailScreen(
                             }
                         }
                     }
-                    val rowPosition = groupPositionFor(index, displayTracks.size)
+                    val rowPosition = groupPositionFor(index, renderedTracks.size)
 
                     Box(
                         modifier = Modifier
@@ -946,7 +963,7 @@ fun PlaylistDetailScreen(
                                                             .getOrNull()?.firstOrNull { it.key == stableKey }
                                                             ?: return@detectDragGestures
                                                         draggingKey = stableKey
-                                                        draggingIndex = currentKeyToDisplayIndex[stableKey] ?: index
+                                                        draggingIndex = currentRenderedKeyToIndex[stableKey] ?: index
                                                         dragStartOffsetY = info.offset + settleOffsetY.value
                                                         dragOffsetY = 0f
                                                         cancelEdgeScroll()
