@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -19,6 +20,8 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState as PlatformPlaybackState
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.support.v4.media.MediaBrowserCompat
@@ -33,6 +36,8 @@ import android.widget.RemoteViews
 import androidx.annotation.OptIn
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
+import androidx.media.VolumeProviderCompat
+import androidx.media.session.MediaButtonReceiver
 import androidx.core.graphics.drawable.toBitmap
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -41,6 +46,8 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.lastwave.app.MainShellActivity
+import com.lastwave.app.playback.auto.playAndroidAutoMediaId
+import com.lastwave.app.playback.auto.playAndroidAutoSearch
 import com.lastwave.app.playback.auto.publishAndroidAutoSystemState
 import com.lastwave.app.R
 import com.lastwave.app.data.local.ScrobblerPreferences
@@ -156,6 +163,361 @@ internal fun MusicPlaybackService.dispatchMediaKeyEvent(event: KeyEvent?): Boole
 internal fun MusicPlaybackService.handleWaveWidgetMediaButton(intent: Intent) {
         dispatchMediaKeyEvent(extractMediaKeyEvent(intent))
     }
+
+internal val legacyPlaybackActions: Long =
+    PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
+        PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SEEK_TO or
+        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+        PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or PlaybackStateCompat.ACTION_STOP or
+        PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or
+        PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or PlaybackStateCompat.ACTION_SET_REPEAT_MODE or
+        PlaybackStateCompat.ACTION_SET_RATING
+
+/**
+ * Builds the compat session that the Media3 refactor deleted. Media3's
+ * library session remains the Android Auto surface; this session is the one
+ * classic Bluetooth/headset media buttons, older SystemUI media cards and
+ * `MediaController` widgets reach, and it carries the media-button receiver
+ * those paths need in the background.
+ */
+internal fun MusicPlaybackService.createLegacyMediaSession(): MediaSession.Token {
+    legacySessionToken?.let { existing ->
+        if (legacyMediaSession != null) return existing
+    }
+    val service = this
+    val mediaButtonComponent = ComponentName(this, MediaButtonReceiver::class.java)
+    val mediaButtonIntent = runCatching {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        PendingIntent.getBroadcast(
+            this,
+            0,
+            Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(mediaButtonComponent),
+            flags,
+        )
+    }.getOrNull()
+    val session = MediaSessionCompat(this, "LastWavePlayer", mediaButtonComponent, mediaButtonIntent).apply {
+        setFlags(
+            MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS,
+        )
+        setPlaybackToLocal(android.media.AudioManager.STREAM_MUSIC)
+        setCallback(
+            object : MediaSessionCompat.Callback() {
+                override fun onMediaButtonEvent(mediaButtonEvent: Intent): Boolean {
+                    if (service.dispatchMediaKeyEvent(extractMediaKeyEvent(mediaButtonEvent))) return true
+                    return super.onMediaButtonEvent(mediaButtonEvent)
+                }
+
+                override fun onPlay() {
+                    if (service.musicPlayer.state.value.current == null) {
+                        runCatching { service.musicPlayer.restoreSessionIfNeeded() }
+                    }
+                    service.musicPlayer.resume()
+                }
+
+                override fun onPause() = service.musicPlayer.pause()
+
+                override fun onSkipToNext() {
+                    if (service.musicPlayer.state.value.current == null) {
+                        runCatching { service.musicPlayer.restoreSessionIfNeeded() }
+                    }
+                    service.musicPlayer.next()
+                }
+
+                override fun onSkipToPrevious() {
+                    if (service.musicPlayer.state.value.current == null) {
+                        runCatching { service.musicPlayer.restoreSessionIfNeeded() }
+                    }
+                    service.musicPlayer.previous()
+                }
+
+                override fun onSeekTo(pos: Long) {
+                    service.musicPlayer.seekTo(pos)
+                    if (service.isAutoBrowsing) {
+                        service.systemStateSignature = ""
+                        service.publishSystemState(service.musicPlayer.state.value)
+                    }
+                }
+
+                // External stop pauses without tearing down the queue; the
+                // notification Stop action still does the destructive stop.
+                override fun onStop() = service.musicPlayer.pause()
+
+                override fun onSkipToQueueItem(id: Long) =
+                    service.musicPlayer.seekToQueueItem(id.toInt())
+
+                override fun onSetShuffleMode(shuffleMode: Int) {
+                    service.musicPlayer.setShuffleEnabled(
+                        shuffleMode != PlaybackStateCompat.SHUFFLE_MODE_NONE,
+                    )
+                }
+
+                override fun onSetRepeatMode(repeatMode: Int) {
+                    service.musicPlayer.setRepeatMode(
+                        when (repeatMode) {
+                            PlaybackStateCompat.REPEAT_MODE_ONE -> androidx.media3.common.Player.REPEAT_MODE_ONE
+                            PlaybackStateCompat.REPEAT_MODE_ALL,
+                            PlaybackStateCompat.REPEAT_MODE_GROUP,
+                            -> androidx.media3.common.Player.REPEAT_MODE_ALL
+                            else -> androidx.media3.common.Player.REPEAT_MODE_OFF
+                        },
+                    )
+                }
+
+                override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+                    if (mediaId == OriginOsMusicCard.EMPTY_LIST_MEDIA_ID) return
+                    mediaId?.let {
+                        if (it.startsWith("auto:")) service.playAndroidAutoMediaId(it)
+                        else service.playCarMediaId(OriginOsMusicCard.queueMediaIdOf(it))
+                    }
+                }
+
+                override fun onSetRating(rating: RatingCompat?) {
+                    if (rating?.ratingStyle == RatingCompat.RATING_HEART) {
+                        service.setCurrentTrackLiked(rating.hasHeart())
+                    }
+                }
+
+                override fun onCustomAction(action: String?, extras: Bundle?) {
+                    when (action) {
+                        ACTION_LIKE -> service.toggleNotificationLike()
+                        ACTION_REPEAT, ACTION_TOGGLE_REPEAT -> service.musicPlayer.cycleRepeatMode()
+                        ACTION_SHUFFLE -> service.musicPlayer.toggleShuffle()
+                        ACTION_LYRICS -> {
+                            service.carLyricsToggled = true
+                            service.carLyricsOn = !service.carLyricsOn
+                            service.carPrefs.edit().putBoolean(KEY_CAR_LYRICS, service.carLyricsOn).apply()
+                            service.publishSystemState(service.musicPlayer.state.value)
+                        }
+                        OriginOsMusicCard.ACTION_PLAY_MODE ->
+                            service.setOriginOsLoopMode(extras?.getInt(OriginOsMusicCard.KEY_LOOP_MODE) ?: 0)
+                    }
+                }
+
+                override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+                    if (service.isAutoBrowsing) {
+                        service.playAndroidAutoSearch(query.orEmpty(), extras)
+                    } else {
+                        service.promoteForPlayback()
+                        service.playCarSearch(service.resolveCarSearchQuery(query, extras))
+                    }
+                }
+            },
+            Handler(Looper.getMainLooper()),
+        )
+        setSessionActivity(service.openAppPendingIntent())
+        setRatingType(RatingCompat.RATING_HEART)
+        // Discovery while idle: publish an initial playable state so media
+        // buttons and widget play buttons can wake the player before any
+        // track is queued. The state collector replaces this immediately.
+        setPlaybackState(
+            PlaybackStateCompat.Builder()
+                .setActions(legacyPlaybackActions)
+                .setState(PlaybackStateCompat.STATE_NONE, 0, 0f)
+                .build(),
+        )
+        isActive = true
+    }
+    val token = session.sessionToken.token as? MediaSession.Token
+        ?: error("Legacy media session token unavailable")
+    legacyMediaSession = session
+    legacySessionToken = token
+    return token
+}
+
+internal fun MusicPlaybackService.publishLegacyMediaSession(
+    session: MediaSessionCompat,
+    state: MusicPlayerState,
+    isLiked: Boolean,
+    inCar: Boolean,
+    carSubtitle: String?,
+) {
+    val track = state.current
+    val playbackState = when {
+        state.isBuffering -> PlaybackStateCompat.STATE_BUFFERING
+        state.isPlaying -> PlaybackStateCompat.STATE_PLAYING
+        track != null -> PlaybackStateCompat.STATE_PAUSED
+        else -> PlaybackStateCompat.STATE_NONE
+    }
+    val artUri = artworkUrl ?: track?.artworkUrl.orEmpty()
+    session.setMetadata(
+        MediaMetadataCompat.Builder()
+            .putString(
+                MediaMetadataCompat.METADATA_KEY_MEDIA_ID,
+                track?.let { OriginOsMusicCard.mediaIdOf(state.currentIndex, it) }
+                    ?: state.currentIndex.toString(),
+            )
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, track?.title.orEmpty())
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, track?.artist.orEmpty())
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, track?.album.orEmpty())
+            .apply {
+                if (artUri.isNotBlank()) {
+                    putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI, artUri)
+                    putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, artUri)
+                    putString(MediaMetadataCompat.METADATA_KEY_ART_URI, artUri)
+                }
+            }
+            .apply {
+                if (track != null && ColorOsLyrics.isSupportedDevice()) {
+                    putString(ColorOsLyrics.KEY, colorLyrics.payload(track, packageName))
+                }
+            }
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, state.durationMs.coerceAtLeast(0L))
+            .putRating(MediaMetadataCompat.METADATA_KEY_RATING, RatingCompat.newHeartRating(isLiked))
+            .putLong(OriginOsMusicCard.KEY_SUPPORT_EVENT, OriginOsMusicCard.SUPPORTED_EVENTS)
+            .putLong(
+                OriginOsMusicCard.KEY_LOOP_MODE,
+                OriginOsMusicCard.loopModeOf(state.shuffleEnabled, state.repeatMode).toLong(),
+            )
+            .apply {
+                if (carSubtitle != null) {
+                    putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, track?.title.orEmpty())
+                    putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, carSubtitle)
+                }
+            }
+            .apply {
+                val rawArt = artworkBitmap?.takeIf { !it.isRecycled }
+                val limit = sessionArtworkLimitPx
+                val art = if (rawArt != null && (rawArt.width > limit || rawArt.height > limit)) {
+                    val scale = limit.toFloat() / maxOf(rawArt.width, rawArt.height)
+                    sessionArtScaled?.takeIf { sessionArtSource === rawArt && !it.isRecycled } ?: run {
+                        Bitmap.createScaledBitmap(
+                            rawArt,
+                            (rawArt.width * scale).toInt().coerceAtLeast(1),
+                            (rawArt.height * scale).toInt().coerceAtLeast(1),
+                            true,
+                        ).also {
+                            sessionArtSource = rawArt
+                            sessionArtScaled = it
+                        }
+                    }
+                } else rawArt
+                if (art != null) {
+                    putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, art)
+                    putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+                }
+            }
+            .build(),
+    )
+    session.setPlaybackState(
+        PlaybackStateCompat.Builder()
+            .setActions(legacyPlaybackActions)
+            .apply {
+                if (track != null) {
+                    for (ca in NotificationRepeatAction.buildCustomLayout(isLiked, state.repeatMode)) {
+                        addCustomAction(ca.action, ca.name, ca.iconRes)
+                    }
+                }
+                if (inCar) {
+                    addCustomAction(
+                        PlaybackStateCompat.CustomAction.Builder(
+                            ACTION_LYRICS,
+                            if (carLyricsOn) "Lyrics on" else "Lyrics off",
+                            if (carLyricsOn) R.drawable.ic_auto_lyrics else R.drawable.ic_auto_lyrics_off,
+                        ).build(),
+                    )
+                }
+            }
+            .setActiveQueueItemId(
+                state.currentIndex.toLong().takeIf { state.currentIndex in state.queue.indices }
+                    ?: MediaSessionCompat.QueueItem.UNKNOWN_ID.toLong(),
+            )
+            .setBufferedPosition(state.bufferedPositionMs.coerceAtLeast(0L))
+            .setState(
+                playbackState,
+                state.positionMs.coerceAtLeast(0L),
+                if (state.isPlaying) state.speed.coerceAtLeast(0f) else 0f,
+            )
+            .build(),
+    )
+    session.setShuffleMode(
+        if (state.shuffleEnabled) PlaybackStateCompat.SHUFFLE_MODE_ALL
+        else PlaybackStateCompat.SHUFFLE_MODE_NONE,
+    )
+    session.setRepeatMode(
+        when (state.repeatMode) {
+            androidx.media3.common.Player.REPEAT_MODE_ONE -> PlaybackStateCompat.REPEAT_MODE_ONE
+            androidx.media3.common.Player.REPEAT_MODE_ALL -> PlaybackStateCompat.REPEAT_MODE_ALL
+            else -> PlaybackStateCompat.REPEAT_MODE_NONE
+        },
+    )
+    publishLegacySessionQueue(session, state)
+}
+
+internal fun MusicPlaybackService.publishLegacySessionQueue(
+    session: MediaSessionCompat,
+    state: MusicPlayerState,
+) {
+    val signature = state.queue.joinToString(separator = "|") {
+        "${it.videoId.orEmpty()}:${it.title}:${it.artist}"
+    }
+    if (signature == sessionQueueSignature) return
+    sessionQueueSignature = signature
+    val start = (state.currentIndex - MAX_CAR_QUEUE_BEFORE_CURRENT).coerceAtLeast(0)
+    val end = (start + MAX_CAR_QUEUE_ITEMS).coerceAtMost(state.queue.size)
+    val queue = (start until end).map { index ->
+        val track = state.queue[index]
+        MediaSessionCompat.QueueItem(
+            MediaDescriptionCompat.Builder()
+                .setMediaId("queue:$index")
+                .setTitle(track.title)
+                .setSubtitle(track.artist)
+                .setDescription(track.album)
+                .build(),
+            index.toLong(),
+        )
+    }
+    runCatching {
+        session.setQueue(queue)
+        session.setQueueTitle(state.sourceLabel)
+    }.onFailure { error ->
+        android.util.Log.w("MusicPlaybackService", "Media session queue publish failed", error)
+    }
+}
+
+internal fun MusicPlaybackService.updateLegacyMediaSessionVolumeRouting(
+    isCasting: Boolean,
+    appVolume: Float,
+) {
+    val session = legacyMediaSession ?: return
+    if (isCasting) {
+        val maxVolume = 100
+        val current = (appVolume * maxVolume).toInt().coerceIn(0, maxVolume)
+        val existing = castVolumeProvider
+        if (existing != null) {
+            existing.currentVolume = current
+        } else {
+            val provider = object : VolumeProviderCompat(
+                VolumeProviderCompat.VOLUME_CONTROL_ABSOLUTE,
+                maxVolume,
+                current,
+            ) {
+                override fun onSetVolumeTo(volume: Int) {
+                    musicPlayer.setAppVolume(volume.toFloat() / maxVolume)
+                }
+
+                override fun onAdjustVolume(direction: Int) {
+                    val step = when (direction) {
+                        android.media.AudioManager.ADJUST_RAISE -> 0.05f
+                        android.media.AudioManager.ADJUST_LOWER -> -0.05f
+                        else -> 0f
+                    }
+                    if (step != 0f) {
+                        musicPlayer.setAppVolume(
+                            (musicPlayer.state.value.appVolume + step).coerceIn(0f, 1f),
+                        )
+                    }
+                }
+            }
+            castVolumeProvider = provider
+            session.setPlaybackToRemote(provider)
+        }
+    } else if (castVolumeProvider != null) {
+        castVolumeProvider = null
+        session.setPlaybackToLocal(android.media.AudioManager.STREAM_MUSIC)
+    }
+}
 
 internal fun MusicPlaybackService.cleanTrackMetadata(title: String, artist: String): CleanTrackMetadata {
         if (title == cleanedSourceTitle && artist == cleanedSourceArtist) return cleanedMetadata
@@ -370,7 +732,9 @@ internal fun MusicPlaybackService.publishSystemState(state: MusicPlayerState) {
         // still listen for. Sent even when the OEM media stack is broken
         // (session == null) so the fallback path keeps working.
         broadcastLegacyState(state)
-        val session = mediaLibrarySession ?: return
+        // Either session may be missing on a broken OEM stack; publish to
+        // whichever survived instead of letting one null gate the other.
+        val media3Session = mediaLibrarySession
         val isLiked = track != null && trackLikeController.isLiked(track)
         val inCar = isCarMode()
         if (inCar && carLyricsOn && track != null) loadCarLyrics(track, state.durationMs)
@@ -410,30 +774,36 @@ internal fun MusicPlaybackService.publishSystemState(state: MusicPlayerState) {
         systemStateSignature = signature
 
         runCatching {
-            sessionPlayer?.publish()
-            val buttons = buildList {
-                if (track != null) {
-                    for (ca in NotificationRepeatAction.buildCustomLayout(isLiked, state.repeatMode)) {
+            updateLegacyMediaSessionVolumeRouting(state.isCasting, state.appVolume)
+            legacyMediaSession?.let { legacySession ->
+                publishLegacyMediaSession(legacySession, state, isLiked, inCar, carSubtitle)
+            }
+            if (media3Session != null) {
+                sessionPlayer?.publish()
+                val buttons = buildList {
+                    if (track != null) {
+                        for (ca in NotificationRepeatAction.buildCustomLayout(isLiked, state.repeatMode)) {
+                            add(
+                                CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                                    .setSessionCommand(SessionCommand(ca.action, Bundle.EMPTY))
+                                    .setDisplayName(ca.name)
+                                    .setIconResId(ca.iconRes)
+                                    .build(),
+                            )
+                        }
+                    }
+                    if (inCar) {
                         add(
                             CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                                .setSessionCommand(SessionCommand(ca.action, Bundle.EMPTY))
-                                .setDisplayName(ca.name)
-                                .setIconResId(ca.iconRes)
+                                .setSessionCommand(SessionCommand(ACTION_LYRICS, Bundle.EMPTY))
+                                .setDisplayName(if (carLyricsOn) "Lyrics on" else "Lyrics off")
+                                .setIconResId(if (carLyricsOn) R.drawable.ic_auto_lyrics else R.drawable.ic_auto_lyrics_off)
                                 .build(),
                         )
                     }
                 }
-                if (inCar) {
-                    add(
-                        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                            .setSessionCommand(SessionCommand(ACTION_LYRICS, Bundle.EMPTY))
-                            .setDisplayName(if (carLyricsOn) "Lyrics on" else "Lyrics off")
-                            .setIconResId(if (carLyricsOn) R.drawable.ic_auto_lyrics else R.drawable.ic_auto_lyrics_off)
-                            .build(),
-                    )
-                }
+                media3Session.setCustomLayout(buttons)
             }
-            session.setCustomLayout(buttons)
         }.onFailure { error ->
             android.util.Log.w("MusicPlaybackService", "Media session publish failed", error)
         }

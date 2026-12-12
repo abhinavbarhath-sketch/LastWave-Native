@@ -24,6 +24,39 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
 
+internal fun playbackSessionPlayerCommands(includeDeviceVolumeCommands: Boolean): Player.Commands =
+    Player.Commands.Builder().addAll(
+        Player.COMMAND_PLAY_PAUSE,
+        Player.COMMAND_PREPARE,
+        Player.COMMAND_STOP,
+        Player.COMMAND_SET_MEDIA_ITEM,
+        Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+        Player.COMMAND_GET_TIMELINE,
+        Player.COMMAND_GET_METADATA,
+        Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+        Player.COMMAND_SEEK_TO_MEDIA_ITEM,
+        Player.COMMAND_SEEK_TO_NEXT,
+        Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+        Player.COMMAND_SEEK_TO_PREVIOUS,
+        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        Player.COMMAND_SEEK_BACK,
+        Player.COMMAND_SEEK_FORWARD,
+        Player.COMMAND_SET_REPEAT_MODE,
+        Player.COMMAND_SET_SHUFFLE_MODE,
+        Player.COMMAND_SET_SPEED_AND_PITCH,
+        Player.COMMAND_GET_VOLUME,
+        Player.COMMAND_SET_VOLUME,
+        Player.COMMAND_GET_AUDIO_ATTRIBUTES,
+        Player.COMMAND_GET_DEVICE_VOLUME,
+    ).apply {
+        if (includeDeviceVolumeCommands) {
+            addAll(
+                Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
+                Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
+            )
+        }
+    }.build()
+
 /**
  * Media3 [SimpleBasePlayer] backed by [MusicPlayer.state] as the single source of
  * truth for [MusicPlaybackService]'s [MediaLibrarySession], keeping lockscreen,
@@ -75,37 +108,7 @@ internal class PlaybackSessionPlayer(
                 .setIsSeekable(true)
                 .build()
         }
-        val commands = Player.Commands.Builder().addAll(
-            Player.COMMAND_PLAY_PAUSE,
-            Player.COMMAND_PREPARE,
-            Player.COMMAND_STOP,
-            Player.COMMAND_SET_MEDIA_ITEM,
-            Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
-            Player.COMMAND_GET_TIMELINE,
-            Player.COMMAND_GET_METADATA,
-            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
-            Player.COMMAND_SEEK_TO_MEDIA_ITEM,
-            Player.COMMAND_SEEK_TO_NEXT,
-            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-            Player.COMMAND_SEEK_TO_PREVIOUS,
-            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-            Player.COMMAND_SEEK_BACK,
-            Player.COMMAND_SEEK_FORWARD,
-            Player.COMMAND_SET_REPEAT_MODE,
-            Player.COMMAND_SET_SHUFFLE_MODE,
-            Player.COMMAND_SET_SPEED_AND_PITCH,
-            Player.COMMAND_GET_VOLUME,
-            Player.COMMAND_SET_VOLUME,
-            Player.COMMAND_GET_AUDIO_ATTRIBUTES,
-            Player.COMMAND_GET_DEVICE_VOLUME,
-        ).apply {
-            if (state.isCasting) {
-                addAll(
-                    Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
-                    Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
-                )
-            }
-        }.build()
+        val commands = playbackSessionPlayerCommands(state.isCasting)
 
         // Media3 SimpleBasePlayer.State.Builder rejects a non-null playerError outside STATE_IDLE.
         val playbackState = when {

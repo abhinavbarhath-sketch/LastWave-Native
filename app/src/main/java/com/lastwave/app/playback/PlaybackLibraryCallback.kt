@@ -68,6 +68,14 @@ internal class PlaybackLibraryCallback(
             .build()
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
             .setAvailableSessionCommands(sessionCommands)
+            // Media3's default accepted player commands do not include the
+            // background transport surface (play/pause, next/previous, seek).
+            // Expose the same commands PlaybackSessionPlayer advertises in
+            // its state, otherwise SystemUI/Bluetooth controllers connect
+            // successfully but have no working transport buttons.
+            .setAvailablePlayerCommands(
+                playbackSessionPlayerCommands(service.musicPlayer.state.value.isCasting),
+            )
             .build()
     }
 

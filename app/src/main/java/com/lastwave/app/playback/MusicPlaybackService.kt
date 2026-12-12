@@ -24,7 +24,9 @@ import android.provider.MediaStore
 import android.view.KeyEvent
 import android.view.View
 import android.widget.RemoteViews
+import android.support.v4.media.session.MediaSessionCompat
 import androidx.annotation.OptIn
+import androidx.media.VolumeProviderCompat
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.toBitmap
@@ -202,6 +204,15 @@ class MusicPlaybackService : MediaLibraryService() {
     // notification-only transport controls instead of crashing the service.
     internal var mediaLibrarySession: MediaLibrarySession? = null
     internal var sessionPlayer: PlaybackSessionPlayer? = null
+    // The legacy MediaSessionCompat restored alongside the Media3 session:
+    // Classic Bluetooth/headset buttons, older SystemUI media cards and
+    // widgets still talk to this surface. When it is created successfully
+    // [platformSessionToken]/[ownController] point at it (the notification
+    // and widgets use whichever token is published there); otherwise they
+    // keep pointing at the Media3 session's platform token.
+    internal var legacyMediaSession: MediaSessionCompat? = null
+    internal var legacySessionToken: MediaSession.Token? = null
+    internal var castVolumeProvider: VolumeProviderCompat? = null
     internal var platformSessionToken: MediaSession.Token? = null
     internal var ownController: MediaController? = null
     internal var settings = ScrobblerSettings()
@@ -330,6 +341,25 @@ class MusicPlaybackService : MediaLibraryService() {
             ownController = null
             ActiveMediaSessionHolder.ownToken = null
         }
+        // Restore the legacy compat session next to the Media3 one. The
+        // 2026-12-10 Media3 refactor removed it, which left hardware media
+        // keys and several OEM SystemUI/Bluetooth surfaces with no transport
+        // callback at all. A failure here only loses that surface; the
+        // Media3 session above stays authoritative when it exists.
+        runCatching { createLegacyMediaSession() }
+            .onSuccess { legacyToken ->
+                platformSessionToken = legacyToken
+                ownController = runCatching { MediaController(this, legacyToken) }.getOrNull()
+                    ?: ownController
+                ActiveMediaSessionHolder.ownToken = legacyToken
+            }
+            .onFailure { error ->
+                android.util.Log.w("MusicPlaybackService", "Legacy media session unavailable; continuing", error)
+                runCatching { legacyMediaSession?.release() }
+                legacyMediaSession = null
+                legacySessionToken = null
+                castVolumeProvider = null
+            }
         notificationPalette = NotificationPalette.from(themeRepository.uiState.value.colorScheme)
         scope.launch {
             wavePlaylistShortcuts = loadWavePlaylistShortcuts()
@@ -731,6 +761,10 @@ class MusicPlaybackService : MediaLibraryService() {
         }
         cancelNotificationOrdered()
         val releasedToken = platformSessionToken
+        runCatching { legacyMediaSession?.release() }
+        legacyMediaSession = null
+        legacySessionToken = null
+        castVolumeProvider = null
         runCatching { mediaLibrarySession?.release() }
         mediaLibrarySession = null
         sessionPlayer = null
