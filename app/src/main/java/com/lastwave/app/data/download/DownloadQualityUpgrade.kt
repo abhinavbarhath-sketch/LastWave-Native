@@ -90,7 +90,8 @@ internal fun effectiveDurationMs(track: DownloadedTrackEntity): Long {
     if (track.durationMs > 0L) return track.durationMs
     val bitrate = track.bitrateKbps?.takeIf { it > 0 } ?: return 0L
     if (track.fileSizeBytes <= 0L) return 0L
-    return track.fileSizeBytes * 8_000L / bitrate
+    // ms = bytes*8 bits / (kbps*1000 bps) * 1000 ms/s = bytes*8/kbps.
+    return track.fileSizeBytes * 8L / bitrate
 }
 
 internal fun estimatedDownloadSizeBytes(durationMs: Long, targetQuality: Int): Long? {
