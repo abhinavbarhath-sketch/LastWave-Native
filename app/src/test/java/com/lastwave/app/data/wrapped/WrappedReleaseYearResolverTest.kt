@@ -434,7 +434,10 @@ class WrappedReleaseYearResolverTest {
             )
             assertThat(result.metadataByTrackKey["song|artist"]?.releaseYear).isEqualTo(2015)
             assertThat(callingThreads).isNotEmpty()
-            assertThat(callingThreads.toSet()).containsExactly(workerThreadName)
+            // Debug mode decorates thread names with " @coroutine#<id>"; the
+            // base name is the worker's, which is what proves matching ran
+            // off the caller thread.
+            assertThat(callingThreads.all { it.startsWith(workerThreadName) }).isTrue()
             assertThat(callerThread).isNotEqualTo(workerThreadName)
         } finally {
             worker.close()
