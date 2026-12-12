@@ -388,7 +388,7 @@ internal fun MusicPlaybackService.buildNotification(state: MusicPlayerState, art
             // Hosts that can't render custom views (cars, watches, DeX text
             // rows) show these titles verbatim — "Play or pause" looked broken,
             // so the play action always reads the actual current state.
-            val playPauseLabel = if (state.isPlaying) "Pause" else "Play"
+            val playPauseLabel = if (state.isPlaying || state.isBuffering) "Pause" else "Play"
             return builder
                 .setSmallIcon(R.drawable.ic_launcher_logo)
                 .setContentTitle(state.current?.title ?: "LastWave")
@@ -405,7 +405,7 @@ internal fun MusicPlaybackService.buildNotification(state: MusicPlayerState, art
                 .setStyle(mediaStyle)
                 .addAction(Notification.Action.Builder(likeIcon, likeLabel, serviceAction(ACTION_LIKE, 7)).build())
                 .addAction(Notification.Action.Builder(R.drawable.ic_widget_skip_previous, "Previous", serviceAction(ACTION_PREVIOUS, 1)).build())
-                .addAction(Notification.Action.Builder(if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play, playPauseLabel, serviceAction(ACTION_TOGGLE, 2)).build())
+                .addAction(Notification.Action.Builder(if (state.isPlaying || state.isBuffering) R.drawable.ic_widget_pause else R.drawable.ic_widget_play, playPauseLabel, serviceAction(ACTION_TOGGLE, 2)).build())
                 .addAction(Notification.Action.Builder(R.drawable.ic_widget_skip_next, "Next", serviceAction(ACTION_NEXT, 3)).build())
                 .addAction(Notification.Action.Builder(repeatIcon, repeatLabel, serviceAction(ACTION_TOGGLE_REPEAT, 6)).build())
                 .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", serviceAction(ACTION_STOP, 4)).build())
@@ -474,7 +474,7 @@ internal fun MusicPlaybackService.buildNotification(state: MusicPlayerState, art
             .setCustomHeadsUpContentView(compact)
             .addAction(Notification.Action.Builder(likeIcon, likeLabel, serviceAction(ACTION_LIKE, 7)).build())
             .addAction(Notification.Action.Builder(R.drawable.ic_widget_skip_previous, "Previous", serviceAction(ACTION_PREVIOUS, 1)).build())
-            .addAction(Notification.Action.Builder(if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play, if (state.isPlaying) "Pause" else "Play", serviceAction(ACTION_TOGGLE, 2)).build())
+            .addAction(Notification.Action.Builder(if (state.isPlaying || state.isBuffering) R.drawable.ic_widget_pause else R.drawable.ic_widget_play, if (state.isPlaying || state.isBuffering) "Pause" else "Play", serviceAction(ACTION_TOGGLE, 2)).build())
             .addAction(Notification.Action.Builder(R.drawable.ic_widget_skip_next, "Next", serviceAction(ACTION_NEXT, 3)).build())
             .addAction(Notification.Action.Builder(repeatIcon, repeatLabel, serviceAction(ACTION_TOGGLE_REPEAT, 6)).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", serviceAction(ACTION_STOP, 4)).build())
@@ -507,7 +507,7 @@ internal fun MusicPlaybackService.notificationRemoteViews(
         setTextColor(R.id.notification_artist, palette.onSurfaceVariant)
         setImageViewResource(
             R.id.notification_play_pause,
-            if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
+            if (state.isPlaying || state.isBuffering) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
         )
         setImageViewResource(
             R.id.notification_previous,
@@ -625,8 +625,11 @@ internal fun MusicPlaybackService.scaledBitmap(source: Bitmap?, maxEdge: Int): B
         )
     }
 
-internal fun MusicPlaybackService.serviceAction(action: String, requestCode: Int): PendingIntent =
-    cachedServiceActions[action] ?: run {
+internal fun MusicPlaybackService.serviceAction(action: String, requestCode: Int): PendingIntent {
+    // Key by action+requestCode: action alone would silently reuse the first
+    // PendingIntent for a later same-action call with a different code.
+    val cacheKey = "$action:$requestCode"
+    return cachedServiceActions[cacheKey] ?: run {
         val intent = Intent(this, MusicPlaybackService::class.java).setAction(action)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -634,8 +637,9 @@ internal fun MusicPlaybackService.serviceAction(action: String, requestCode: Int
         } else {
             PendingIntent.getService(this, requestCode, intent, flags)
         }
-        pending.also { cachedServiceActions.putIfAbsent(action, it) }
+        pending.also { cachedServiceActions.putIfAbsent(cacheKey, it) }
     }
+}
 
 @Volatile private var notificationChannelEnsured = false
 @Volatile private var legacyChannelsDeleted = false

@@ -256,19 +256,37 @@ internal class PlaybackSessionPlayer(
         return null
     }
 
+    /** Cold-session guard mirroring the legacy session: a play/next arriving
+     *  while this service is bound with no current track must restore the
+     *  persisted session first, or resume()/next() no-op on an empty player. */
+    private fun restoreIfEmpty() {
+        if (engine.state.value.current == null) {
+            runCatching { engine.restoreSessionIfNeeded() }
+        }
+    }
+
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (playWhenReady) engine.resume() else engine.pause()
+        if (playWhenReady) {
+            restoreIfEmpty()
+            engine.resume()
+        } else {
+            engine.pause()
+        }
         return Futures.immediateVoidFuture()
     }
 
     override fun handlePrepare(): ListenableFuture<*> {
+        restoreIfEmpty()
         engine.resume()
         return Futures.immediateVoidFuture()
     }
 
     override fun handleStop(): ListenableFuture<*> {
-        // External controller stop pauses without tearing down the queue.
-        engine.pause()
+        // Platform stop semantics (same as the legacy session now): tear the
+        // session down but keep the persisted queue restorable, instead of a
+        // paused card that ignores a narrated "stop". The notification Stop
+        // action remains the destructive clear.
+        engine.stopAndClear(clearSession = false)
         return Futures.immediateVoidFuture()
     }
 
@@ -278,11 +296,20 @@ internal class PlaybackSessionPlayer(
         startPositionMs: Long,
     ): ListenableFuture<*> {
         if (mediaItems.isEmpty()) {
-            engine.stopAndClear(clearSession = false)
+            // No-op, not stopAndClear: the library callback answers handled
+            // foreign requests with an empty list while its async play runs;
+            // clearing here raced and killed that playback.
             return Futures.immediateVoidFuture()
         }
         val currentQueue = engine.state.value.queue
-        if (startIndex != C.INDEX_UNSET && startIndex in currentQueue.indices && mediaItems.size == currentQueue.size) {
+        // Only apply when the items ARE our queue (same media ids): a foreign
+        // list that coincidentally matches the queue size must not seek the
+        // old queue while the callback replaces it asynchronously.
+        val isCurrentQueue = mediaItems.size == currentQueue.size &&
+            mediaItems.indices.all { position ->
+                mediaItems[position].mediaId == OriginOsMusicCard.mediaIdOf(position, currentQueue[position])
+            }
+        if (startIndex != C.INDEX_UNSET && startIndex in currentQueue.indices && isCurrentQueue) {
             if (startIndex != engine.state.value.currentIndex) {
                 engine.seekToQueueItem(startIndex)
             }
@@ -301,10 +328,16 @@ internal class PlaybackSessionPlayer(
         when (seekCommand) {
             Player.COMMAND_SEEK_TO_NEXT,
             Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-            -> engine.next()
+            -> {
+                restoreIfEmpty()
+                engine.next()
+            }
             Player.COMMAND_SEEK_TO_PREVIOUS,
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-            -> engine.previous()
+            -> {
+                restoreIfEmpty()
+                engine.previous()
+            }
             Player.COMMAND_SEEK_TO_MEDIA_ITEM -> {
                 if (mediaItemIndex != C.INDEX_UNSET && mediaItemIndex != engine.state.value.currentIndex) {
                     engine.seekToQueueItem(mediaItemIndex)

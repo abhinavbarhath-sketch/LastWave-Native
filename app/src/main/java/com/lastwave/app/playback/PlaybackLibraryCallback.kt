@@ -74,7 +74,11 @@ internal class PlaybackLibraryCallback(
             // its state, otherwise SystemUI/Bluetooth controllers connect
             // successfully but have no working transport buttons.
             .setAvailablePlayerCommands(
-                playbackSessionPlayerCommands(service.musicPlayer.state.value.isCasting),
+                // Always advertise the device-volume commands: snapshotting
+                // isCasting at connect time meant a controller connected
+                // before casting started never gained them until reconnect.
+                // The handlers branch on casting at call time.
+                playbackSessionPlayerCommands(includeDeviceVolumeCommands = true),
             )
             .build()
     }
@@ -285,6 +289,9 @@ internal class PlaybackLibraryCallback(
         controller: MediaSession.ControllerInfo,
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
         service.musicPlayer.restoreSessionIfNeeded()
+        // Resumption must promote like every other playback entry point, or
+        // audio can start with no foreground service / media notification.
+        service.promoteForPlayback()
         val state = service.musicPlayer.state.value
         val items = state.queue.mapIndexed { index, track ->
             MediaItem.Builder()
@@ -335,7 +342,24 @@ internal class PlaybackLibraryCallback(
         mediaId: String,
         rating: Rating,
     ): ListenableFuture<SessionResult> {
-        if (rating is HeartRating) service.setCurrentTrackLiked(rating.isHeart)
+        if (rating is HeartRating) {
+            // Rate the item the controller named, not whatever is current:
+            // liking the current track for a rating of a queued item was
+            // silently wrong. Unknown/stale ids are ignored.
+            val state = service.musicPlayer.state.value
+            val index = OriginOsMusicCard.queueMediaIdOf(mediaId)
+                .removePrefix("queue:").toIntOrNull()
+            val track = index
+                ?.takeIf { it in state.queue.indices }
+                ?.let { state.queue[it] }
+                ?.takeIf { OriginOsMusicCard.mediaIdOf(index, it) == mediaId }
+            if (track != null) {
+                val liked = rating.isHeart
+                service.scope.launch {
+                    runCatching { service.trackLikeController.setLiked(track, liked) }
+                }
+            }
+        }
         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
     }
 
@@ -351,13 +375,12 @@ internal class PlaybackLibraryCallback(
     private fun handleIncomingMediaItems(mediaItems: List<MediaItem>) {
         val first = mediaItems.firstOrNull() ?: return
         val searchQuery = first.requestMetadata.searchQuery
-        if (!searchQuery.isNullOrBlank()) {
-            val extras = first.requestMetadata.extras
-            if (service.isAutoBrowsing) service.playAndroidAutoSearch(searchQuery, extras)
-            else {
-                service.promoteForPlayback()
-                service.playCarSearch(service.resolveCarSearchQuery(searchQuery, extras))
-            }
+        if (searchQuery != null) {
+            // Any voice-search request (including a blank "play music on
+            // LastWave") goes through the Auto voice path, which handles
+            // blank queries and EXTRA_MEDIA_* focus/artist/album extras.
+            // The old non-car branch dropped both and did nothing.
+            service.playAndroidAutoSearch(searchQuery, first.requestMetadata.extras)
             return
         }
         val mediaId = first.mediaId

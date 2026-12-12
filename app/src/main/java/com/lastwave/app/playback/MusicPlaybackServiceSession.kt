@@ -96,7 +96,11 @@ internal enum class MediaKeyCommand {
     TOGGLE,
     NEXT,
     PREVIOUS,
+    FAST_FORWARD,
+    REWIND,
 }
+
+internal const val MEDIA_SEEK_STEP_MS = 30_000L
 
 internal fun extractMediaKeyEvent(intent: Intent?): KeyEvent? = intent?.let {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -107,9 +111,13 @@ internal fun extractMediaKeyEvent(intent: Intent?): KeyEvent? = intent?.let {
     }
 }
 
-internal fun resolveMediaKeyCommand(event: KeyEvent?): MediaKeyCommand? {
-    if (event == null || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return null
-    return when (event.keyCode) {
+internal fun resolveMediaKeyCommand(event: KeyEvent?): MediaKeyCommand? =
+    event?.let { resolveMediaKeyCommand(it.action, it.keyCode, it.repeatCount) }
+
+/** Pure form so the transport mapping can be verified without a Robolectric device. */
+internal fun resolveMediaKeyCommand(action: Int, keyCode: Int, repeatCount: Int): MediaKeyCommand? {
+    if (action != KeyEvent.ACTION_DOWN || repeatCount != 0) return null
+    return when (keyCode) {
         KeyEvent.KEYCODE_MEDIA_PLAY -> MediaKeyCommand.PLAY
         KeyEvent.KEYCODE_MEDIA_PAUSE,
         KeyEvent.KEYCODE_MEDIA_STOP,
@@ -119,6 +127,8 @@ internal fun resolveMediaKeyCommand(event: KeyEvent?): MediaKeyCommand? {
         -> MediaKeyCommand.TOGGLE
         KeyEvent.KEYCODE_MEDIA_NEXT -> MediaKeyCommand.NEXT
         KeyEvent.KEYCODE_MEDIA_PREVIOUS -> MediaKeyCommand.PREVIOUS
+        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> MediaKeyCommand.FAST_FORWARD
+        KeyEvent.KEYCODE_MEDIA_REWIND -> MediaKeyCommand.REWIND
         else -> null
     }
 }
@@ -131,6 +141,8 @@ internal fun isHandledMediaKeyCode(keyCode: Int): Boolean = when (keyCode) {
     KeyEvent.KEYCODE_HEADSETHOOK,
     KeyEvent.KEYCODE_MEDIA_NEXT,
     KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+    KeyEvent.KEYCODE_MEDIA_REWIND,
     -> true
     else -> false
 }
@@ -155,6 +167,16 @@ internal fun MusicPlaybackService.dispatchMediaKeyEvent(event: KeyEvent?): Boole
             if (musicPlayer.state.value.current == null) runCatching { musicPlayer.restoreSessionIfNeeded() }
             musicPlayer.previous()
         }
+        MediaKeyCommand.FAST_FORWARD -> {
+            val state = musicPlayer.state.value
+            musicPlayer.seekTo((state.positionMs + MEDIA_SEEK_STEP_MS).coerceAtMost(
+                if (state.durationMs > 0L) state.durationMs else Long.MAX_VALUE,
+            ))
+        }
+        MediaKeyCommand.REWIND -> {
+            val state = musicPlayer.state.value
+            musicPlayer.seekTo((state.positionMs - MEDIA_SEEK_STEP_MS).coerceAtLeast(0L))
+        }
         null -> Unit
     }
     return true
@@ -171,7 +193,8 @@ internal val legacyPlaybackActions: Long =
         PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or PlaybackStateCompat.ACTION_STOP or
         PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or
         PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or PlaybackStateCompat.ACTION_SET_REPEAT_MODE or
-        PlaybackStateCompat.ACTION_SET_RATING
+        PlaybackStateCompat.ACTION_SET_RATING or PlaybackStateCompat.ACTION_FAST_FORWARD or
+        PlaybackStateCompat.ACTION_REWIND
 
 /**
  * Builds the compat session that the Media3 refactor deleted. Media3's
@@ -234,15 +257,31 @@ internal fun MusicPlaybackService.createLegacyMediaSession(): MediaSession.Token
 
                 override fun onSeekTo(pos: Long) {
                     service.musicPlayer.seekTo(pos)
-                    if (service.isAutoBrowsing) {
-                        service.systemStateSignature = ""
-                        service.publishSystemState(service.musicPlayer.state.value)
-                    }
+                    // Always republish: while playing, the service collector
+                    // suppresses position-only emissions, so without this the
+                    // platform session (and its SystemUI position) keeps the
+                    // pre-seek base until pause/track-change.
+                    service.systemStateSignature = ""
+                    service.publishSystemState(service.musicPlayer.state.value)
                 }
 
-                // External stop pauses without tearing down the queue; the
-                // notification Stop action still does the destructive stop.
-                override fun onStop() = service.musicPlayer.pause()
+                override fun onFastForward() {
+                    val state = service.musicPlayer.state.value
+                    onSeekTo((state.positionMs + MEDIA_SEEK_STEP_MS).coerceAtMost(
+                        if (state.durationMs > 0L) state.durationMs else Long.MAX_VALUE,
+                    ))
+                }
+
+                override fun onRewind() {
+                    onSeekTo((state().positionMs - MEDIA_SEEK_STEP_MS).coerceAtLeast(0L))
+                }
+
+                private fun state() = service.musicPlayer.state.value
+
+                // Platform stop semantics: tear the session down but keep the
+                // persisted queue restorable (matches the Media3 surface).
+                // The notification Stop action still does the destructive clear.
+                override fun onStop() = service.musicPlayer.stopAndClear(clearSession = false)
 
                 override fun onSkipToQueueItem(id: Long) =
                     service.musicPlayer.seekToQueueItem(id.toInt())
@@ -296,12 +335,10 @@ internal fun MusicPlaybackService.createLegacyMediaSession(): MediaSession.Token
                 }
 
                 override fun onPlayFromSearch(query: String?, extras: Bundle?) {
-                    if (service.isAutoBrowsing) {
-                        service.playAndroidAutoSearch(query.orEmpty(), extras)
-                    } else {
-                        service.promoteForPlayback()
-                        service.playCarSearch(service.resolveCarSearchQuery(query, extras))
-                    }
+                    // One voice path for car and phone alike: it handles blank
+                    // queries and EXTRA_MEDIA_* focus extras that the old
+                    // non-car branch dropped.
+                    service.playAndroidAutoSearch(query.orEmpty(), extras)
                 }
             },
             Handler(Looper.getMainLooper()),
@@ -334,12 +371,11 @@ internal fun MusicPlaybackService.publishLegacyMediaSession(
     carSubtitle: String?,
 ) {
     val track = state.current
-    val playbackState = when {
-        state.isBuffering -> PlaybackStateCompat.STATE_BUFFERING
-        state.isPlaying -> PlaybackStateCompat.STATE_PLAYING
-        track != null -> PlaybackStateCompat.STATE_PAUSED
-        else -> PlaybackStateCompat.STATE_NONE
-    }
+    // Shared mapper with the Auto surface: the old inline mapping had no
+    // STATE_ERROR, so an errored track showed as paused with no message on
+    // every legacy/SystemUI/Bluetooth surface.
+    val playbackState = com.lastwave.app.playback.auto.AndroidAutoPlayback.stateOf(state)
+    val playbackError = com.lastwave.app.playback.auto.AndroidAutoPlayback.error(state.error)
     val artUri = artworkUrl ?: track?.artworkUrl.orEmpty()
     session.setMetadata(
         MediaMetadataCompat.Builder()
@@ -419,6 +455,9 @@ internal fun MusicPlaybackService.publishLegacyMediaSession(
                     )
                 }
             }
+            .apply {
+                playbackError?.let { setErrorMessage(it.code, it.message) }
+            }
             .setActiveQueueItemId(
                 state.currentIndex.toLong().takeIf { state.currentIndex in state.queue.indices }
                     ?: MediaSessionCompat.QueueItem.UNKNOWN_ID.toLong(),
@@ -427,7 +466,7 @@ internal fun MusicPlaybackService.publishLegacyMediaSession(
             .setState(
                 playbackState,
                 state.positionMs.coerceAtLeast(0L),
-                if (state.isPlaying) state.speed.coerceAtLeast(0f) else 0f,
+                if (state.isPlaying && playbackError == null) state.speed.coerceAtLeast(0f) else 0f,
             )
             .build(),
     )
@@ -449,8 +488,13 @@ internal fun MusicPlaybackService.publishLegacySessionQueue(
     session: MediaSessionCompat,
     state: MusicPlayerState,
 ) {
-    val signature = state.queue.joinToString(separator = "|") {
-        "${it.videoId.orEmpty()}:${it.title}:${it.artist}"
+    // Include the window position: after >50 advances in a long queue the
+    // published window must slide, or setActiveQueueItemId points outside it.
+    val signature = buildString {
+        append(state.currentIndex).append('|')
+        append(state.queue.joinToString(separator = "|") {
+            "${it.videoId.orEmpty()}:${it.title}:${it.artist}"
+        })
     }
     if (signature == sessionQueueSignature) return
     sessionQueueSignature = signature
@@ -860,10 +904,12 @@ internal fun MusicPlaybackService.detectWaveSeek(state: MusicPlayerState) {
             val expectedAdvanceMs = (elapsedMs * previous.speed.coerceAtLeast(0f)).toLong()
             val actualAdvanceMs = state.positionMs - previous.positionMs
             if (abs(actualAdvanceMs - expectedAdvanceMs) >= WAVE_SEEK_DISCONTINUITY_MS) {
-                if (ColorOsLyrics.isSupportedDevice()) {
-                    systemStateSignature = ""
-                    publishSystemState(state)
-                }
+                // Republish on every device, not just ColorOS: seeking while
+                // playing never reaches publishSystemState through the main
+                // collector (position-only suppression), leaving the platform
+                // session's position base stale by the seek delta.
+                systemStateSignature = ""
+                publishSystemState(state)
                 publishWaveWidget(state, force = true)
             }
         }

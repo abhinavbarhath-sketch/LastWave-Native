@@ -2,6 +2,7 @@ package com.lastwave.app.playback
 
 import android.content.Intent
 import android.view.KeyEvent
+import android.support.v4.media.session.PlaybackStateCompat
 import androidx.media3.common.Player
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
@@ -29,6 +30,11 @@ class SystemMediaControlsTest {
             .isEqualTo(MediaKeyCommand.NEXT)
         assertThat(resolveMediaKeyCommand(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS)))
             .isEqualTo(MediaKeyCommand.PREVIOUS)
+        // Headset/assistant FF & RW must reach the session, not be swallowed.
+        assertThat(resolveMediaKeyCommand(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)))
+            .isEqualTo(MediaKeyCommand.FAST_FORWARD)
+        assertThat(resolveMediaKeyCommand(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND)))
+            .isEqualTo(MediaKeyCommand.REWIND)
     }
 
     @Test
@@ -46,6 +52,15 @@ class SystemMediaControlsTest {
     fun isHandledMediaKeyCode_doesNotSwallowVolumeKeys() {
         assertThat(isHandledMediaKeyCode(KeyEvent.KEYCODE_VOLUME_UP)).isFalse()
         assertThat(resolveMediaKeyCommand(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP))).isNull()
+    }
+
+    @Test
+    fun legacyPlaybackActions_advertiseSeekAndStopToSystemUi() {
+        // SystemUI/Bluetooth only render controls the compat session advertises.
+        assertThat(legacyPlaybackActions and PlaybackStateCompat.ACTION_FAST_FORWARD).isNotEqualTo(0L)
+        assertThat(legacyPlaybackActions and PlaybackStateCompat.ACTION_REWIND).isNotEqualTo(0L)
+        assertThat(legacyPlaybackActions and PlaybackStateCompat.ACTION_PLAY_PAUSE).isNotEqualTo(0L)
+        assertThat(legacyPlaybackActions and PlaybackStateCompat.ACTION_STOP).isNotEqualTo(0L)
     }
 
     @Test

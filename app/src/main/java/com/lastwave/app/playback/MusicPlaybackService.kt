@@ -712,10 +712,12 @@ class MusicPlaybackService : MediaLibraryService() {
         // foreground service survives task removal. So the swipe behavior is
         // handled explicitly here.
         val playerState = musicPlayer.state.value
-        val activelyPlaying = playerState.isPlaying || playerState.isBuffering
+        // Paused-with-a-track stays alive (resumable from the notification),
+        // matching the comment above and the setting's off-state text; the
+        // old `!activelyPlaying` clause stopped paused playback on swipe
+        // regardless of the preference.
         val shouldStop = musicPlayer.stopPlaybackOnTaskRemoved ||
-            playerState.current == null ||
-            !activelyPlaying
+            playerState.current == null
         if (shouldStop) {
             // clearSession = false keeps the last queue/track restorable on the
             // next launch while still stopping audio, notification, cast and
