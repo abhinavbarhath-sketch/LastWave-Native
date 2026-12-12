@@ -1368,6 +1368,10 @@ class GenerateRepository @Inject constructor(
                     }
                 }
                 pool.addAll(tagJobs.awaitAll().flatten())
+            } catch (cancellation: CancellationException) {
+                // Own-job cancellation must propagate; an internal timeout
+                // (still active) keeps the empty-fallback behaviour.
+                currentCoroutineContext().ensureActive()
             } catch (_: Exception) {}
         }
 
@@ -1428,10 +1432,22 @@ class GenerateRepository @Inject constructor(
                 )
                 val seen = result.mapTo(mutableSetOf()) { it.key }
                 result = result + extraCandidates.filter { seen.add(it.key) }
+            } catch (cancellation: CancellationException) {
+                // Own-job cancellation must propagate; an internal timeout
+                // (still active) keeps the empty-fallback behaviour.
+                currentCoroutineContext().ensureActive()
             } catch (_: Exception) {}
         }
         if (result.size < minSize) {
-            runCatching { fetchChartTracks(minSize * 2) }.getOrDefault(emptyList())
+            val fillerPool = try {
+                fetchChartTracks(minSize * 2)
+            } catch (cancellation: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            fillerPool
                 .filterNot { it.key in originalKeys || result.any { r -> r.key == it.key } }
                 .let { filler -> result = (result + filler) }
         }
@@ -1471,6 +1487,10 @@ class GenerateRepository @Inject constructor(
             try {
                 val mix = fetchMix(count)
                 pool.addAll(mix)
+            } catch (cancellation: CancellationException) {
+                // Own-job cancellation must propagate; an internal timeout
+                // (still active) keeps the empty-fallback behaviour.
+                currentCoroutineContext().ensureActive()
             } catch (_: Exception) {}
         }
         val allowed = filterRecommendationExclusions(pool)

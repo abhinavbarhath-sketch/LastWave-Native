@@ -12,8 +12,10 @@ import com.lastwave.app.data.naming.PlaylistNamer
 import com.lastwave.app.data.playlist.PlaylistRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -231,6 +233,11 @@ class GenresViewModel @Inject constructor(
                 val subtitle = PlaylistNamer.subtitleFor("tag", tagInput = genre)
                 playlistRepository.save(title, subtitle, "tag", finalTracks)
                 _uiState.update { it.copy(detailGenre = null, detailLoading = false) }
+            } catch (cancellation: CancellationException) {
+                // Own-job cancellation propagates; an internal timeout (job
+                // still active) surfaces as the error state, as before.
+                currentCoroutineContext().ensureActive()
+                _uiState.update { it.copy(detailLoading = false, error = cancellation.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(detailLoading = false, error = e.message) }
             }
@@ -273,6 +280,9 @@ class GenresViewModel @Inject constructor(
                 val subtitle = PlaylistNamer.subtitleFor("tag", tagInput = genre)
                 playlistRepository.save(title, subtitle, "tag", tracks)
                 _uiState.update { it.copy(navigateToPlaylist = true) }
+            } catch (cancellation: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                _uiState.update { it.copy(error = cancellation.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(error = e.message) }
             }

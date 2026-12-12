@@ -18,7 +18,10 @@ import com.lastwave.app.data.ytmusic.YtMusicAuthManager
 import com.lastwave.app.util.normalizedDiscoveryKey
 import com.lastwave.app.util.ArtistHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -420,6 +423,10 @@ class DiscoverRepository @Inject constructor(
                     generateRepository.fetchLocalFallbackMix(count * 2),
                 )
                 queue.addAll(freshDiscoveryTracks(fallbackMix, shownKeys + heardKeys + queuedKeys))
+            } catch (cancellation: CancellationException) {
+                // Own-job cancellation must propagate; an internal timeout
+                // (still active) keeps the empty-fallback behaviour.
+                currentCoroutineContext().ensureActive()
             } catch (_: Exception) {}
         }
 
@@ -455,6 +462,10 @@ class DiscoverRepository @Inject constructor(
                     generateRepository.fetchChartTracks(10),
                 )
                 queue.addAll(freshDiscoveryTracks(chartFallback, heardKeys + shownKeys))
+            } catch (cancellation: CancellationException) {
+                // Own-job cancellation must propagate; an internal timeout
+                // (still active) keeps the empty-fallback behaviour.
+                currentCoroutineContext().ensureActive()
             } catch (_: Exception) {}
         }
         queue = freshDiscoveryTracks(queue, heardKeys + shownKeys).toMutableList()

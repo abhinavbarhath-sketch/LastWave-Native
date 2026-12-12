@@ -14,6 +14,7 @@ import com.lastwave.app.playback.toPlayableTrack
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -337,6 +338,8 @@ class GenerateViewModel @Inject constructor(
                 viewModelScope.launch {
                     try {
                         artworkRepository.enrichBatch(finalTracks.take(8).map { it.name to it.artist })
+                    } catch (cancellation: CancellationException) {
+                        currentCoroutineContext().ensureActive()
                     } catch (e: Exception) { }
                 }
 
