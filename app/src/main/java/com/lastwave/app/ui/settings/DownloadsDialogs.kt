@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -105,6 +106,10 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lastwave.app.data.download.DownloadProgress
+import com.lastwave.app.data.download.canDowngradeTrack
+import com.lastwave.app.data.download.downgradeTargetsForTrack
+import com.lastwave.app.data.download.estimatedStorageSavingBytes
+import com.lastwave.app.data.download.selectDowngradeCandidates
 import com.lastwave.app.data.download.selectUpgradeCandidates
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
 import com.lastwave.app.data.lossless.LosslessMusicApi
@@ -413,6 +418,116 @@ internal fun UpgradeQualityDialog(
                         stringResource(com.lastwave.app.R.string.dl_upgrade_quality_single)
                     } else {
                         "${stringResource(com.lastwave.app.R.string.dl_upgrade_quality_single)} ($eligibleCount)"
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DowngradeQualityDialog(
+    tracks: List<DownloadedTrackEntity>,
+    singleTrack: DownloadedTrackEntity? = null,
+    onDismiss: () -> Unit,
+    onConfirm: (targetQuality: Int) -> Unit,
+) {
+    val allTiers = listOf(
+        LosslessMusicApi.QUALITY_MP3_320 to ("320 kbps High" to "Best balance of quality and size"),
+        LosslessMusicApi.QUALITY_YOUTUBE to ("YouTube Music" to "Standard streaming quality"),
+        LosslessMusicApi.QUALITY_DATA_SAVER to ("Data Saver (96 kbps)" to "Smallest files"),
+    )
+    val tiers = if (singleTrack != null) {
+        val allowed = downgradeTargetsForTrack(singleTrack).toSet()
+        allTiers.filter { it.first in allowed }
+    } else {
+        allTiers
+    }
+    var selectedQuality by remember(singleTrack) {
+        mutableIntStateOf(tiers.firstOrNull()?.first ?: LosslessMusicApi.QUALITY_MP3_320)
+    }
+    val candidates = remember(tracks, singleTrack, selectedQuality) {
+        if (singleTrack != null) {
+            if (canDowngradeTrack(singleTrack, selectedQuality)) listOf(singleTrack) else emptyList()
+        } else {
+            selectDowngradeCandidates(tracks, selectedQuality)
+        }
+    }
+    val estimatedSavingBytes = remember(candidates, selectedQuality) {
+        candidates.sumOf { estimatedStorageSavingBytes(it, selectedQuality) ?: 0L }
+    }
+    val sheetTitle = if (singleTrack != null) {
+        stringResource(com.lastwave.app.R.string.dl_downgrade_quality_track_title, singleTrack.title)
+    } else {
+        stringResource(com.lastwave.app.R.string.dl_downgrade_quality_title)
+    }
+    val sheetSubtitle = singleTrack?.let {
+        stringResource(
+            com.lastwave.app.R.string.dl_downgrade_quality_sub,
+            it.formatBadge,
+            formatBytes(it.fileSizeBytes),
+        )
+    }
+
+    ExpressiveModalSheet(
+        title = sheetTitle,
+        subtitle = sheetSubtitle,
+        icon = Icons.Rounded.Compress,
+        onDismiss = onDismiss,
+        scrollable = true,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (tiers.isEmpty()) {
+                Text(
+                    stringResource(com.lastwave.app.R.string.dl_downgrade_none_eligible),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                ExpressiveSegmentedGroup {
+                    tiers.forEachIndexed { index, (qualityId, labels) ->
+                        ExpressiveSegmentedOptionRow(
+                            selected = selectedQuality == qualityId,
+                            position = groupPositionFor(index, tiers.size),
+                            title = labels.first,
+                            subtitle = labels.second,
+                            icon = Icons.Rounded.Compress,
+                            onClick = { selectedQuality = qualityId },
+                        )
+                    }
+                }
+            }
+
+            if (candidates.isNotEmpty()) {
+                Text(
+                    if (estimatedSavingBytes > 0L) {
+                        stringResource(
+                            com.lastwave.app.R.string.dl_downgrade_estimated_saving,
+                            candidates.size,
+                            formatBytes(estimatedSavingBytes),
+                        )
+                    } else {
+                        stringResource(com.lastwave.app.R.string.dl_downgrade_eligible_count, candidates.size)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Button(
+                onClick = { onConfirm(selectedQuality) },
+                enabled = candidates.isNotEmpty(),
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text(
+                    if (singleTrack != null) {
+                        stringResource(com.lastwave.app.R.string.dl_downgrade_quality_single)
+                    } else {
+                        "${stringResource(com.lastwave.app.R.string.dl_downgrade_quality_single)} (${candidates.size})"
                     },
                     fontWeight = FontWeight.Bold,
                 )

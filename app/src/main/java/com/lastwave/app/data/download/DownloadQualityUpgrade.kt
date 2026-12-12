@@ -71,6 +71,55 @@ internal fun selectUpgradeCandidates(
     }
 }
 
+internal fun canDowngradeTrack(track: DownloadedTrackEntity, targetQuality: Int): Boolean =
+    qualityRankForTarget(targetQuality) < qualityRankOf(track)
+
+internal fun downgradeTargetsForTrack(track: DownloadedTrackEntity): List<Int> =
+    listOf(
+        LosslessMusicApi.QUALITY_MP3_320,
+        LosslessMusicApi.QUALITY_YOUTUBE,
+        LosslessMusicApi.QUALITY_DATA_SAVER,
+    ).filter { canDowngradeTrack(track, it) }
+
+internal fun selectDowngradeCandidates(
+    tracks: List<DownloadedTrackEntity>,
+    targetQuality: Int,
+): List<DownloadedTrackEntity> = tracks.filter { canDowngradeTrack(it, targetQuality) }
+
+internal fun effectiveDurationMs(track: DownloadedTrackEntity): Long {
+    if (track.durationMs > 0L) return track.durationMs
+    val bitrate = track.bitrateKbps?.takeIf { it > 0 } ?: return 0L
+    if (track.fileSizeBytes <= 0L) return 0L
+    return track.fileSizeBytes * 8_000L / bitrate
+}
+
+internal fun estimatedDownloadSizeBytes(durationMs: Long, targetQuality: Int): Long? {
+    if (durationMs <= 0L) return null
+    val bitrateKbps = when (targetQuality) {
+        LosslessMusicApi.QUALITY_MP3_320 -> 320L
+        // Conservative for YouTube Opus/AAC: often ~130-160 kbps, and the
+        // estimate should not promise more savings than the file can keep.
+        LosslessMusicApi.QUALITY_YOUTUBE -> 160L
+        LosslessMusicApi.QUALITY_DATA_SAVER -> 96L
+        else -> return null
+    }
+    return durationMs * bitrateKbps / 8L
+}
+
+internal fun estimatedDownloadSizeBytesForTrack(
+    track: DownloadedTrackEntity,
+    targetQuality: Int,
+): Long? = estimatedDownloadSizeBytes(effectiveDurationMs(track), targetQuality)
+
+internal fun estimatedStorageSavingBytes(
+    track: DownloadedTrackEntity,
+    targetQuality: Int,
+): Long? {
+    val estimated = estimatedDownloadSizeBytesForTrack(track, targetQuality) ?: return null
+    val saving = track.fileSizeBytes - estimated
+    return saving.takeIf { it > 0L }
+}
+
 /**
  * When shared storage contains both a legacy/lossy file and a higher-quality
  * copy of the same song, allow sync to promote the row to the better file

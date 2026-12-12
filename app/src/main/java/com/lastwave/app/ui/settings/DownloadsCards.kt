@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -105,6 +106,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lastwave.app.data.download.DownloadProgress
+import com.lastwave.app.data.download.downgradeTargetsForTrack
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
 import com.lastwave.app.ui.common.ArtworkImage
 import com.lastwave.app.ui.common.ExpressiveHeader
@@ -218,6 +220,7 @@ internal fun DownloadedTrackCard(
     onSelectArtist: () -> Unit,
     onSelectAlbum: () -> Unit,
     onUpgradeQuality: () -> Unit = {},
+    onDowngradeQuality: () -> Unit = {},
     onRepair: () -> Unit = {},
     onDelete: () -> Unit,
 ) {
@@ -439,6 +442,16 @@ internal fun DownloadedTrackCard(
                             onUpgradeQuality()
                         },
                     )
+                    if (downgradeTargetsForTrack(track).isNotEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(com.lastwave.app.R.string.dl_downgrade_quality_single)) },
+                            leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onDowngradeQuality()
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Repair download") },
                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },

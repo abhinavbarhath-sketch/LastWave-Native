@@ -64,6 +64,70 @@ class DownloadQualityUpgradeTest {
     }
 
     @Test
+    fun downgradeTargetsOnlyOfferVersionsBelowCurrentQuality() {
+        val saver = track("k-saver", "Saver", "Artist", "96 kbps HE-AAC Data Saver", isLossless = false, bitrateKbps = 96, path = "saver.m4a")
+        val yt = track("k-yt", "YouTube", "Artist", "OPUS", isLossless = false, bitrateKbps = 128, path = "yt.opus")
+        val mp3 = track("k-mp3", "MP3", "Artist", "320k MP3", isLossless = false, bitrateKbps = 320, path = "mp3.mp3")
+        val flac = track("k-flac", "FLAC", "Artist", "16-BIT / 44.1 kHz FLAC", isLossless = true, path = "flac.flac")
+
+        assertThat(downgradeTargetsForTrack(saver)).isEmpty()
+        assertThat(downgradeTargetsForTrack(yt))
+            .containsExactly(LosslessMusicApi.QUALITY_DATA_SAVER)
+        assertThat(downgradeTargetsForTrack(mp3))
+            .containsExactly(
+                LosslessMusicApi.QUALITY_YOUTUBE,
+                LosslessMusicApi.QUALITY_DATA_SAVER,
+            )
+        assertThat(downgradeTargetsForTrack(flac))
+            .containsExactly(
+                LosslessMusicApi.QUALITY_MP3_320,
+                LosslessMusicApi.QUALITY_YOUTUBE,
+                LosslessMusicApi.QUALITY_DATA_SAVER,
+            )
+        assertThat(canDowngradeTrack(flac, LosslessMusicApi.QUALITY_MP3_320)).isTrue()
+        assertThat(canDowngradeTrack(mp3, LosslessMusicApi.QUALITY_MP3_320)).isFalse()
+    }
+
+    @Test
+    fun selectDowngradeCandidatesRespectsTargetTier() {
+        val saver = track("k-saver", "Saver", "Artist", "96 kbps HE-AAC Data Saver", isLossless = false, bitrateKbps = 96, path = "saver.m4a")
+        val yt = track("k-yt", "YouTube", "Artist", "OPUS", isLossless = false, bitrateKbps = 128, path = "yt.opus")
+        val flac = track("k-flac", "FLAC", "Artist", "16-BIT / 44.1 kHz FLAC", isLossless = true, path = "flac.flac")
+        val tracks = listOf(saver, yt, flac)
+
+        assertThat(
+            selectDowngradeCandidates(tracks, LosslessMusicApi.QUALITY_MP3_320).map { it.trackKey },
+        ).containsExactly("k-flac")
+        assertThat(
+            selectDowngradeCandidates(tracks, LosslessMusicApi.QUALITY_DATA_SAVER).map { it.trackKey },
+        ).containsExactly("k-yt", "k-flac")
+    }
+
+    @Test
+    fun estimatedStorageSavingUsesDurationOrBitrateDerivedDuration() {
+        val flac = track(
+            key = "k-flac",
+            title = "Long FLAC",
+            artist = "Artist",
+            badge = "16-BIT / 44.1 kHz FLAC",
+            isLossless = true,
+            path = "long.flac",
+        ).copy(durationMs = 200_000L, fileSizeBytes = 40_000_000L)
+
+        assertThat(estimatedDownloadSizeBytesForTrack(flac, LosslessMusicApi.QUALITY_MP3_320))
+            .isEqualTo(8_000_000L)
+        assertThat(estimatedDownloadSizeBytesForTrack(flac, LosslessMusicApi.QUALITY_DATA_SAVER))
+            .isEqualTo(2_400_000L)
+        assertThat(estimatedStorageSavingBytes(flac, LosslessMusicApi.QUALITY_MP3_320))
+            .isEqualTo(32_000_000L)
+
+        val noDuration = flac.copy(durationMs = 0L, bitrateKbps = 1_000)
+        assertThat(effectiveDurationMs(noDuration)).isEqualTo(320_000L)
+        assertThat(estimatedStorageSavingBytes(noDuration, LosslessMusicApi.QUALITY_MP3_320))
+            .isEqualTo(27_200_000L)
+    }
+
+    @Test
     fun scanPromotionPrefersLosslessReplacementOverLegacyFile() {
         val legacyM4a = track("k1", "Song", "Artist", "M4A AAC", isLossless = false, path = "/sdcard/Music/LastWave/Artist - Song.m4a")
         assertThat(

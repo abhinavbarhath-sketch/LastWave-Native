@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -188,6 +189,8 @@ fun DownloadsScreen(
     var trackToDelete by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var trackToUpgrade by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var showBulkUpgradeDialog by remember { mutableStateOf(false) }
+    var trackToDowngrade by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var showBulkDowngradeDialog by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
     var showOrganizationDialog by remember { mutableStateOf(false) }
@@ -228,6 +231,16 @@ fun DownloadsScreen(
                 context.getString(R.string.dl_upgrade_queued, queuedCount)
             } else {
                 context.getString(R.string.dl_upgrade_none_eligible)
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.downgradeEvents.collect { queuedCount ->
+            val msg = if (queuedCount > 0) {
+                context.getString(R.string.dl_downgrade_queued, queuedCount)
+            } else {
+                context.getString(R.string.dl_downgrade_none_eligible)
             }
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
         }
@@ -515,6 +528,14 @@ fun DownloadsScreen(
                                     },
                                 )
                                 DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.dl_downgrade_quality)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        showBulkDowngradeDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text(stringResource(R.string.dl_clear_history_only)) },
                                     leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
                                     onClick = {
@@ -678,6 +699,7 @@ fun DownloadsScreen(
                                     onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                                     onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
                                     onUpgradeTrack = { trackToUpgrade = it },
+                                    onDowngradeTrack = { trackToDowngrade = it },
                                     onRepairTrack = viewModel::repairTrack,
                                     onDeleteTrack = { trackToDelete = it },
                                     onCancelDownload = { viewModel.cancelDownload(it) },
@@ -769,6 +791,7 @@ fun DownloadsScreen(
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb -> navigateTo(DownloadSubView.AlbumDetail(alb, currentSubView.artistName)) },
                         onUpgradeTrack = { trackToUpgrade = it },
+                                    onDowngradeTrack = { trackToDowngrade = it },
                         onRepairTrack = viewModel::repairTrack,
                         onDeleteTrack = { trackToDelete = it },
                     )
@@ -802,6 +825,7 @@ fun DownloadsScreen(
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
                         onUpgradeTrack = { trackToUpgrade = it },
+                                    onDowngradeTrack = { trackToDowngrade = it },
                         onRepairTrack = viewModel::repairTrack,
                         onDeleteTrack = { trackToDelete = it },
                     )
@@ -967,6 +991,35 @@ fun DownloadsScreen(
             onConfirm = { targetQuality, nonLosslessOnly ->
                 viewModel.upgradeAllDownloads(targetQuality, nonLosslessOnly)
                 showBulkUpgradeDialog = false
+            },
+        )
+    }
+
+    trackToDowngrade?.let { track ->
+        DowngradeQualityDialog(
+            tracks = tracks,
+            singleTrack = track,
+            onDismiss = { trackToDowngrade = null },
+            onConfirm = { targetQuality ->
+                viewModel.downgradeTrack(track, targetQuality)
+                trackToDowngrade = null
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.dl_downgrade_queued, 1),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
+        )
+    }
+
+    if (showBulkDowngradeDialog) {
+        DowngradeQualityDialog(
+            tracks = tracks,
+            singleTrack = null,
+            onDismiss = { showBulkDowngradeDialog = false },
+            onConfirm = { targetQuality ->
+                viewModel.downgradeAllDownloads(targetQuality)
+                showBulkDowngradeDialog = false
             },
         )
     }

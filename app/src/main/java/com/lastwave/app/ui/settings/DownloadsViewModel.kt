@@ -143,6 +143,9 @@ class DownloadsViewModel @Inject constructor(
     private val _upgradeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val upgradeEvents: SharedFlow<Int> = _upgradeEvents.asSharedFlow()
 
+    private val _downgradeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val downgradeEvents: SharedFlow<Int> = _downgradeEvents.asSharedFlow()
+
     val downloadedTracks: StateFlow<List<DownloadedTrackEntity>> =
         downloadedTrackDao.getAll().withDownloadsFallback(emptyList()).stateIn(
             viewModelScope,
@@ -421,6 +424,15 @@ class DownloadsViewModel @Inject constructor(
         val currentTracks = downloadedTracks.value
         val count = downloadManager.upgradeDownloads(currentTracks, targetQuality, nonLosslessOnly)
         _upgradeEvents.tryEmit(count)
+    }
+
+    fun downgradeTrack(track: DownloadedTrackEntity, targetQuality: Int) {
+        downloadManager.downgradeTrack(track, targetQuality)
+    }
+
+    fun downgradeAllDownloads(targetQuality: Int) {
+        val count = downloadManager.downgradeDownloads(downloadedTracks.value, targetQuality)
+        _downgradeEvents.tryEmit(count)
     }
 
     fun refreshAudioPermission() {

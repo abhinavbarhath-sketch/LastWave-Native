@@ -659,6 +659,34 @@ class TrackDownloadManager internal constructor(
         return candidates.size
     }
 
+    fun downgradeTrack(track: DownloadedTrackEntity, targetQuality: Int) {
+        if (targetQuality !in downgradeTargetsForTrack(track)) return
+        val videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
+            ?: extractYouTubeIdFromUrlOrPath(track.artworkUrl)
+        downloadTrack(
+            title = track.title,
+            artist = track.artist,
+            album = track.album.takeIf { it.isNotBlank() },
+            artworkUrl = track.artworkUrl,
+            videoId = videoId,
+            durationMs = track.durationMs.takeIf { it > 0L },
+            qualityOverride = targetQuality,
+            forceReplace = true,
+            existingToReplace = track,
+        )
+    }
+
+    fun downgradeDownloads(
+        tracks: List<DownloadedTrackEntity>,
+        targetQuality: Int,
+    ): Int {
+        val candidates = selectDowngradeCandidates(tracks, targetQuality)
+        for (track in candidates) {
+            downgradeTrack(track, targetQuality)
+        }
+        return candidates.size
+    }
+
     fun downloadTrack(
         title: String,
         artist: String,
@@ -669,9 +697,10 @@ class TrackDownloadManager internal constructor(
         durationMs: Long? = null,
         qualityOverride: Int? = null,
         forceUpgrade: Boolean = false,
+        forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
     ) {
-        val key = if (forceUpgrade && existingToReplace != null && existingToReplace.trackKey.isNotBlank()) {
+        val key = if ((forceUpgrade || forceReplace) && existingToReplace != null && existingToReplace.trackKey.isNotBlank()) {
             existingToReplace.trackKey
         } else {
             makeDownloadKey(title, artist)
@@ -694,6 +723,7 @@ class TrackDownloadManager internal constructor(
                     durationMs = durationMs,
                     qualityOverride = qualityOverride,
                     forceUpgrade = forceUpgrade,
+                    forceReplace = forceReplace,
                     existingToReplace = existingToReplace,
                 )
             }
@@ -713,6 +743,7 @@ class TrackDownloadManager internal constructor(
         durationMs: Long?,
         qualityOverride: Int?,
         forceUpgrade: Boolean = false,
+        forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
     ) {
             // Bound the number of simultaneous downloads: each one holds
@@ -745,7 +776,7 @@ class TrackDownloadManager internal constructor(
                 abandonAcquiredDownload(key)
                 return
             }
-            if (!forceUpgrade && existing != null) {
+            if (!forceUpgrade && !forceReplace && existing != null) {
                 val fileStillPresent = when {
                     existing.mediaStoreUri != null -> runCatching {
                         context.contentResolver.openInputStream(Uri.parse(existing.mediaStoreUri))?.use { }
@@ -765,7 +796,7 @@ class TrackDownloadManager internal constructor(
                 // Row is stale (file was deleted outside the app) — fall through
                 // and re-download; the unique trackKey index means the insert
                 // below will REPLACE this row instead of duplicating it.
-            } else if (!forceUpgrade) {
+            } else if (!forceUpgrade && !forceReplace) {
                 val found = findDownloadOnDisk(title, artist)
                 if (found != null) {
                     downloadSlots.release()
@@ -923,7 +954,7 @@ class TrackDownloadManager internal constructor(
                 // 0. Reuse bytes already streamed/cached in MusicPlayer's SimpleCache when available
                 // and matching the requested quality tier (complete hit = 0 network bytes; partial hit = Range resume).
                 val cacheProvider = cachedPlaybackProvider
-                if (cacheProvider != null && !forceUpgrade &&
+                if (cacheProvider != null && !forceUpgrade && !forceReplace &&
                     misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.YOUTUBE &&
                     !(misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS &&
                         requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
@@ -1843,11 +1874,23 @@ class TrackDownloadManager internal constructor(
                         Fmp4IndexBuilder.finalizeFmp4(currentAudioFile, durationMs)
                     }
 
-                    // 5. Never downgrade an existing download during an upgrade pass.
-                    if (forceUpgrade && existing != null) {
+                    // 5. Replacement passes have opposite quality gates. An
+                    // upgrade must never silently shrink quality; a shrink
+                    // must never delete the old file for a same-or-larger
+                    // replacement (the storage saving has to be real).
+                    if ((forceUpgrade || forceReplace) && existing != null) {
                         val newRank = qualityRankForTrack(formatBadge, isLossless, null, "x.$extension")
                         val oldRank = qualityRankOf(existing)
-                        if (newRank < oldRank) {
+                        if (forceReplace) {
+                            val oldBytes = existing.fileSizeBytes.takeIf { it > 0L }
+                                ?: runCatching { File(existing.filePath).length() }.getOrDefault(0L)
+                            val newBytes = currentAudioFile.length()
+                            if (newRank >= oldRank || (oldBytes > 0L && newBytes >= oldBytes)) {
+                                throw IOException(
+                                    "Kept existing ${existing.formatBadge}; no smaller version available ($formatBadge)",
+                                )
+                            }
+                        } else if (newRank < oldRank) {
                             throw IOException("Kept existing ${existing.formatBadge}; no higher quality available ($formatBadge)")
                         }
                     }
@@ -1943,6 +1986,7 @@ class TrackDownloadManager internal constructor(
                     notifId = notifId,
                     resolvedYtVideoId = resolvedYtVideoId,
                     forceUpgrade = forceUpgrade,
+                    forceReplace = forceReplace,
                     existing = existing,
                 )
             } catch (cancelled: CancellationException) {
@@ -2143,6 +2187,7 @@ class TrackDownloadManager internal constructor(
         notifId: Int,
         resolvedYtVideoId: String?,
         forceUpgrade: Boolean,
+        forceReplace: Boolean = false,
         existing: DownloadedTrackEntity?,
     ) {
         ensureDownloadStillAllowed()
@@ -2176,8 +2221,8 @@ class TrackDownloadManager internal constructor(
         downloadedTrackDao.insert(entity)
         unhideFromHistory(entity)
         cacheCanvasForDownload(finalTitle, finalArtist, resolvedAlbum, resolvedYtVideoId)
-        if (forceUpgrade && existing != null) {
-            cleanupSupersededTrackAfterUpgrade(existing, entity)
+        if ((forceUpgrade || forceReplace) && existing != null) {
+            cleanupSupersededTrackAfterReplace(existing, entity)
         }
 
         val drm = moduleDescriptor?.drm

@@ -8,6 +8,10 @@ import coil.ImageLoaderFactory
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.lastwave.app.data.download.TrackDownloadManager
+import com.lastwave.app.data.download.downgradeTargetsForTrack
+import com.lastwave.app.data.download.estimatedStorageSavingBytes
+import com.lastwave.app.data.download.downgradeTargetsForTrack
+import com.lastwave.app.data.download.estimatedStorageSavingBytes
 import com.lastwave.app.data.local.CacheStoragePolicy
 import com.lastwave.app.data.local.SettingsPreferences
 import com.lastwave.app.data.local.db.DownloadedTrackDao
@@ -22,6 +26,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -39,6 +46,13 @@ data class StorageScreenState(
 ) {
     val cacheBytes: Long get() = artworkCacheBytes + streamedAudioCacheBytes
 }
+
+/** Songs that have a smaller downloadable version, and roughly what replacing
+ *  them at the next tier down would reclaim (conservative estimate). */
+data class SmallerVersionSummary(
+    val count: Int = 0,
+    val savingBytes: Long = 0L,
+)
 
 @HiltViewModel
 @OptIn(ExperimentalCoilApi::class)
@@ -82,6 +96,27 @@ class StorageViewModel @Inject constructor(
             lastCacheClearFreedBytes = clearHistory.freedBytes,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StorageScreenState())
+
+    // Conservative reclaimable estimate: each eligible song at its highest
+    // lower tier (least quality loss), so the Storage card never promises
+    // more than the one-step shrink would actually free.
+    val smallerVersionSummary: StateFlow<SmallerVersionSummary> = downloadedTrackDao.getAll()
+        .catch { emit(emptyList<DownloadedTrackEntity>()) }
+        .map { tracks ->
+            val eligible = tracks.filter {
+                it.fileSizeBytes > 0L && downgradeTargetsForTrack(it).isNotEmpty()
+            }
+            SmallerVersionSummary(
+                count = eligible.size,
+                savingBytes = eligible.sumOf { track ->
+                    downgradeTargetsForTrack(track).firstOrNull()
+                        ?.let { target -> estimatedStorageSavingBytes(track, target) } ?: 0L
+                },
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SmallerVersionSummary())
+
 
     fun refreshCacheUsage() {
         viewModelScope.launch(Dispatchers.IO) {

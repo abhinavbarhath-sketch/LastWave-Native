@@ -279,6 +279,8 @@
     <string name="storage_delete_downloads_title">Delete all downloaded music?</string>
     <string name="storage_delete_downloads_message">Permanently delete all %1$d downloaded songs (%2$s)? This cannot be undone.</string>
     <string name="storage_manage_downloads">Manage downloads</string>
+    <string name="storage_smaller_versions_summary">%1$d song(s) can be made smaller • about %2$s saved</string>
+    <string name="storage_find_smaller_versions">Find smaller versions</string>
     <string name="storage_limit_warning_title">Reduce cache limit?</string>
     <string name="storage_limit_warning">Some older cached artwork and audio will be removed to fit the new limit. Downloaded music will not be affected.</string>
     <string name="storage_limit_confirm">Apply limit</string>
@@ -418,6 +420,15 @@
     <string name="dl_upgrade_non_lossless_only_sub">%1$d song(s) will be queued</string>
     <string name="dl_upgrade_queued">Queued %1$d song(s) for quality upgrade</string>
     <string name="dl_upgrade_none_eligible">All downloaded songs already meet or exceed that quality</string>
+    <string name="dl_downgrade_quality">Find smaller versions…</string>
+    <string name="dl_downgrade_quality_single">Make smaller</string>
+    <string name="dl_downgrade_quality_title">Find Smaller Versions</string>
+    <string name="dl_downgrade_quality_track_title">Make \"%1$s\" smaller</string>
+    <string name="dl_downgrade_quality_sub">Current quality: %1$s • %2$s</string>
+    <string name="dl_downgrade_estimated_saving">%1$d song(s) • about %2$s saved</string>
+    <string name="dl_downgrade_eligible_count">%1$d song(s) can be made smaller</string>
+    <string name="dl_downgrade_queued">Queued %1$d song(s) for smaller versions</string>
+    <string name="dl_downgrade_none_eligible">No downloaded songs can get any smaller at that quality</string>
     <string name="dl_menu_structured">%1$s • Music/%2$s</string>
     <string name="dl_struct_flat_title">Download folder only</string>
     <string name="dl_struct_flat_short">Flat</string>
