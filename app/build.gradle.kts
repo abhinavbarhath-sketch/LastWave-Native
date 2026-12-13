@@ -540,7 +540,7 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.jsoup)
     // Pure-Java JS engine (16 KB safe, no native .so) for Mornye .sflx plugins.
-    implementation("org.mozilla:rhino:1.8.0")
+    implementation("org.mozilla:rhino:1.7.15")
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)

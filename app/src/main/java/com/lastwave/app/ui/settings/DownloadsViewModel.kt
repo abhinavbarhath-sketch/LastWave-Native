@@ -705,7 +705,7 @@ class DownloadsViewModel @Inject constructor(
             when (val result = downloadManager.clearAllDownloadsWithConsent()) {
                 TrackDownloadManager.ClearAllDownloadsResult.Cleared -> Unit
                 is TrackDownloadManager.ClearAllDownloadsResult.NeedsUserConsent ->
-                    _deleteEvents.emit(DeleteEvent.NeedsBulkConsent(result.remainingTracks, result.request))
+                    _deleteEvents.emit(DeleteEvent.NeedsBulkConsent(result.tracks, result.request))
                 TrackDownloadManager.ClearAllDownloadsResult.Failed ->
                     _deleteEvents.emit(DeleteEvent.Failed)
             }
