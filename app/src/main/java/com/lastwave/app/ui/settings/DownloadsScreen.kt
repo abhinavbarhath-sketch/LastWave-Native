@@ -191,7 +191,6 @@ fun DownloadsScreen(
     var showBulkDowngradeDialog by remember { mutableStateOf(false) }
     var trackToChangeQuality by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var trackToRepair by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
-    var trackToUpgradeSource by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var showCleanupDialog by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
@@ -1036,38 +1035,23 @@ fun DownloadsScreen(
             onDeleteFile = { file ->
                 viewModel.deleteAlternateFile(file.path)
             },
-            onChooseSource = {
-                trackToUpgradeSource = track
-                trackToChangeQuality = null
-            },
         )
     }
 
-    val pickerTrack = trackToRepair ?: trackToUpgradeSource
-    if (pickerTrack != null) {
-        val isRepairAction = trackToRepair != null
-        com.lastwave.app.ui.common.DownloadProviderQualityDialog(
-            title = if (isRepairAction) {
-                stringResource(R.string.dl_repair_quality_title)
-            } else {
-                stringResource(R.string.download_source_picker_title)
-            },
-            subtitle = pickerTrack.title,
-            onDismiss = {
+    val repairTarget = trackToRepair
+    if (repairTarget != null) {
+        com.lastwave.app.ui.common.LastWaveQualityPickerDialog(
+            title = stringResource(R.string.dl_repair_quality_title),
+            subtitle = repairTarget.title,
+            downloadQuality = downloadQuality,
+            onDismiss = { trackToRepair = null },
+            onSelectQuality = { qualityOverride, strictQuality ->
+                viewModel.repairTrack(
+                    track = repairTarget,
+                    targetQuality = qualityOverride,
+                    strictQuality = strictQuality,
+                )
                 trackToRepair = null
-                trackToUpgradeSource = null
-            },
-            onProbeProviders = { group ->
-                viewModel.probeProviders(group, pickerTrack)
-            },
-            onSelectQuality = { option ->
-                if (isRepairAction) {
-                    viewModel.repairTrackWithOption(pickerTrack, option)
-                } else {
-                    viewModel.upgradeTrackWithOption(pickerTrack, option)
-                }
-                trackToRepair = null
-                trackToUpgradeSource = null
             },
         )
     }

@@ -1022,7 +1022,6 @@ private suspend fun TrackDownloadManager.scanStorageDownloadsLocked(
         }
     }
 
-    scheduleAutoRepairScan(existingByKey.values.toList())
     return importedCount
 }
 

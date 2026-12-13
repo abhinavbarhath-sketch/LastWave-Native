@@ -278,8 +278,8 @@ android {
         buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
         minSdk = (project.findProperty("minSdk") as? String)?.toIntOrNull() ?: 29
         targetSdk = 35
-        versionCode = 41028
-        versionName = "5.4.0.25"
+        versionCode = 41029
+        versionName = "5.4.0.26"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         (project.findProperty("targetAbis") as? String)?.let { prop ->
@@ -539,8 +539,6 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(libs.okhttp.logging)
     implementation(libs.jsoup)
-    // Pure-Java JS engine (16 KB safe, no native .so) for Mornye .sflx plugins.
-    implementation("org.mozilla:rhino:1.7.15")
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)

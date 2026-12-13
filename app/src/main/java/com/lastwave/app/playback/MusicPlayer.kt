@@ -203,7 +203,6 @@ class MusicPlayer @Inject constructor(
     private val networkMonitor: NetworkMonitor,
     private val ytMusicAuthManager: YtMusicAuthManager,
     private val loudnessPrefs: LoudnessPrefs,
-    private val trackDownloadManager: dagger.Lazy<com.lastwave.app.data.download.TrackDownloadManager>? = null,
     internal val previewQueueRepository: dagger.Lazy<com.lastwave.app.data.queue.PreviewQueueRepository>,
 ) {
 
@@ -6781,21 +6780,6 @@ class MusicPlayer @Inject constructor(
             downloaded.filePath.takeIf(String::isNotBlank)?.let { if (!candidates.contains(it)) candidates.add(it) }
 
             for (candidate in candidates) {
-                val integrityIssue = AudioHeaderInspector.diagnoseAudioFile(
-                    context = appContext,
-                    targetUrl = candidate,
-                    claimsLossless = downloaded.isLossless,
-                    formatBadge = downloaded.formatBadge,
-                    expectedDurationMs = downloaded.durationMs.takeIf { it > 0L },
-                )
-                if (integrityIssue != null) {
-                    applicationScope.launch(Dispatchers.IO) {
-                        runCatching { trackDownloadManager?.get()?.autoRepairIfNeeded(downloaded) }
-                    }
-                    if (integrityIssue != AudioIntegrityIssue.FAKE_LOSSLESS) {
-                        continue
-                    }
-                }
                 val resolved = checkAndBuildLocalStream(
                     targetUrl = candidate,
                     displayTitle = downloaded.title,
