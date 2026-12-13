@@ -1124,7 +1124,14 @@ fun TrackContextMenuSheet(
         }
     }
 
-    if (showQualityPickerDialog && target is TrackMenuTarget.Track && playableTrack != null) {
+    if (showQualityPickerDialog && target is TrackMenuTarget.Track) {
+        val dialogPlayable = playableTrack ?: PlayableTrack(
+            title = target.name,
+            artist = target.artist,
+            url = target.url,
+        )
+        val resolvedVideoId = dialogPlayable.videoId
+            ?: extractYouTubeVideoId(dialogPlayable.playbackUrl ?: target.url)
         DownloadProviderQualityDialog(
             subtitle = target.name,
             onDismiss = { showQualityPickerDialog = false },
@@ -1133,9 +1140,9 @@ fun TrackContextMenuSheet(
                     group = group,
                     title = target.name,
                     artist = target.artist,
-                    album = playableTrack.album,
-                    videoId = playableTrack.videoId,
-                    durationMs = playableTrack.durationMs,
+                    album = dialogPlayable.album,
+                    videoId = resolvedVideoId,
+                    durationMs = dialogPlayable.durationMs,
                 )
             },
             onManagePlugins = {
@@ -1149,10 +1156,10 @@ fun TrackContextMenuSheet(
                     downloadViewModel.upgrade(
                         title = target.name,
                         artist = target.artist,
-                        album = playableTrack.album,
-                        artworkUrl = playableTrack.artworkUrl,
-                        videoId = playableTrack.videoId,
-                        durationMs = playableTrack.durationMs,
+                        album = dialogPlayable.album,
+                        artworkUrl = dialogPlayable.artworkUrl,
+                        videoId = resolvedVideoId,
+                        durationMs = dialogPlayable.durationMs,
                         qualityOverride = option.qualityTier,
                         strictQuality = option.strictLossless,
                         preResolvedStream = option.preResolvedStream,
@@ -1161,10 +1168,10 @@ fun TrackContextMenuSheet(
                     downloadViewModel.download(
                         title = target.name,
                         artist = target.artist,
-                        album = playableTrack.album,
-                        artworkUrl = playableTrack.artworkUrl,
-                        videoId = playableTrack.videoId,
-                        durationMs = playableTrack.durationMs,
+                        album = dialogPlayable.album,
+                        artworkUrl = dialogPlayable.artworkUrl,
+                        videoId = resolvedVideoId,
+                        durationMs = dialogPlayable.durationMs,
                         qualityOverride = option.qualityTier,
                         strictQuality = option.strictLossless,
                         preResolvedStream = option.preResolvedStream,

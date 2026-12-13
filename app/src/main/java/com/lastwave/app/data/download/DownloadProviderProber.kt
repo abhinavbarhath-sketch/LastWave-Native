@@ -132,29 +132,37 @@ class DownloadProviderProber @Inject constructor(
             }
         }
         val youtubeJob = async {
-            withTimeoutOrNull(6_000L) {
-                val hasDirectId = !videoId.isNullOrBlank()
-                val match = if (hasDirectId) null else runCatching {
-                    innerTube.findBestMatchOrNull(title, artist, prefetchStreams = false)
-                }.getOrNull()
-                if (!hasDirectId && match == null) return@withTimeoutOrNull null
-                ProbedProviderOption(
-                    providerId = "lw_youtube",
-                    displayName = "YouTube Music",
-                    subtitle = "AAC / Opus • Always available",
-                    group = DownloadSourceGroup.LASTWAVE,
-                    qualities = listOf(
-                        ProbedQualityOption(
-                            id = "yt_best",
-                            qualityTier = LosslessMusicApi.QUALITY_YOUTUBE,
-                            label = "YouTube Audio (Best Available)",
-                            subtitle = "M4A AAC / WebM Opus",
-                            strictLossless = false,
-                            preResolvedStream = null,
-                        ),
-                    ),
-                )
+            if (title.isBlank()) return@async null
+            val hasDirectId = !videoId.isNullOrBlank()
+            val match = if (hasDirectId) {
+                null
+            } else {
+                withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        innerTube.findBestMatchOrNull(title, artist, prefetchStreams = false)
+                    }.getOrNull()
+                }
             }
+            ProbedProviderOption(
+                providerId = "lw_youtube",
+                displayName = "YouTube Music",
+                subtitle = if (hasDirectId || match != null) {
+                    "Matched • AAC / Opus"
+                } else {
+                    "Search & download • AAC / Opus"
+                },
+                group = DownloadSourceGroup.LASTWAVE,
+                qualities = listOf(
+                    ProbedQualityOption(
+                        id = "yt_best",
+                        qualityTier = LosslessMusicApi.QUALITY_YOUTUBE,
+                        label = "YouTube Audio (Best Available)",
+                        subtitle = "M4A AAC / WebM Opus",
+                        strictLossless = false,
+                        preResolvedStream = null,
+                    ),
+                ),
+            )
         }
         addonsJob.await() + listOfNotNull(saavnJob.await(), youtubeJob.await())
     }

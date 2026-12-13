@@ -841,6 +841,15 @@ class TrackDownloadManager internal constructor(
         strictQuality: Boolean = false,
         preResolvedStream: LosslessAudioStream? = null,
     ) {
+            updateProgress(
+                DownloadProgress(
+                    key = key,
+                    title = title,
+                    artist = artist,
+                    progressPercent = 0,
+                    formatBadge = "Queued…",
+                ),
+            )
             // Bound the number of simultaneous downloads: each one holds
             // sockets, buffers and (during tagging) a decoded cover bitmap,
             // and unbounded overlap OOMed low-RAM devices after a few songs.
@@ -879,7 +888,7 @@ class TrackDownloadManager internal constructor(
                     }.getOrDefault(false)
                     else -> runCatching {
                         val f = File(existing.filePath)
-                        f.exists() && f.length() > 0
+                        f.exists() && f.length() >= MIN_VALID_AUDIO_BYTES
                     }.getOrDefault(false)
                 }
                 if (fileStillPresent) {
@@ -1019,10 +1028,15 @@ class TrackDownloadManager internal constructor(
                     it in com.lastwave.app.data.local.AUTO_SAVE_QUALITY_OVERRIDES
                 } ?: misc.downloadQuality.takeUnless { it == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME }
                     ?: LosslessMusicApi.QUALITY_MAX_HI_RES
-                val isYouTubeRequested =
+                val hasExplicitOverride = qualityOverride != null || preResolvedStream != null
+                val explicitYouTube = preResolvedStream == null && qualityOverride == LosslessMusicApi.QUALITY_YOUTUBE
+                val isYouTubeRequested = if (hasExplicitOverride) {
+                    explicitYouTube
+                } else {
                     misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.YOUTUBE ||
                         (misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.AUTO &&
                             requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
+                }
                 val isRequestedLossless = requestedDownloadQuality in setOf(
                     LosslessMusicApi.QUALITY_DOLBY_ATMOS,
                     LosslessMusicApi.QUALITY_MAX_HI_RES,
@@ -1031,13 +1045,14 @@ class TrackDownloadManager internal constructor(
                 )
                 val effectiveStrictLossless = isRequestedLossless && (
                     strictQuality ||
+                        preResolvedStream != null ||
                         misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS ||
                         forceUpgrade
                     )
                 val allowYouTubeFallback =
                     preResolvedStream == null &&
                     !effectiveStrictLossless &&
-                    misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.LOSSLESS
+                    (explicitYouTube || misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.LOSSLESS)
 
                 // 1. Provider module (.lwp engine): progressive clear FLAC/MP3 or segmented DASH (Dolby Atmos / Tidal Hi-Res)
                 var moduleDescriptor: SegmentedStreamDescriptor? = null
