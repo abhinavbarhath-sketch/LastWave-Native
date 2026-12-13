@@ -431,7 +431,7 @@ class MornyeEndpointResolver @Inject constructor(
         }
         val query = "$title $artist".trim().replace(Regex("""\s+"""), " ")
         val expectedDurationMs = expectedDurationSeconds?.takeIf { it > 0 }?.times(1_000L)
-        val plugins = sflxRepository.installedPlugins.value.filter { it.enabled && it.isDownloadProvider }
+        val plugins = sflxRepository?.installedPlugins?.value.orEmpty().filter { it.enabled && it.isDownloadProvider }
         val tidalMirrors = parseMirrors(settings.mornyeTidalEndpoint)
         val qobuzMirrors = parseMirrors(settings.mornyeQobuzEndpoint)
 
@@ -873,5 +873,43 @@ class MornyeEndpointResolver @Inject constructor(
             LosslessMusicApi.QUALITY_HI_RES_96,
             LosslessMusicApi.QUALITY_CD_LOSSLESS,
         )
+    }
+}
+
+object MornyeTrackMatcher {
+    const val MAX_DURATION_DIFFERENCE_MS = 5_000L
+
+    fun matches(
+        trackTitle: String,
+        trackArtist: String,
+        trackDurationMs: Long?,
+        candidateTitle: String,
+        candidateArtist: String,
+        candidateDurationMs: Long?,
+    ): Boolean {
+        val normTitle = com.lastwave.app.data.download.normalizeTrackMatchText(trackTitle)
+        if (normTitle.isBlank()) return false
+        if (com.lastwave.app.data.download.normalizeTrackMatchText(candidateTitle) != normTitle) return false
+
+        val trackMs = trackDurationMs?.takeIf { it > 0 }
+        val candidateMs = candidateDurationMs?.takeIf { it > 0 }
+        if (trackMs != null && candidateMs != null &&
+            kotlin.math.abs(trackMs - candidateMs) > MAX_DURATION_DIFFERENCE_MS
+        ) {
+            return false
+        }
+
+        val cleanCandidateArtist = candidateArtist.trim()
+        if (cleanCandidateArtist.isBlank() ||
+            cleanCandidateArtist.equals("unknown", ignoreCase = true) ||
+            cleanCandidateArtist.equals("unknown artist", ignoreCase = true)
+        ) {
+            return true
+        }
+        val trackArtists = com.lastwave.app.data.download.primaryArtistCandidates(trackArtist)
+        val candidateArtists = com.lastwave.app.data.download.primaryArtistCandidates(cleanCandidateArtist)
+        return candidateArtists.any { candidate ->
+            trackArtists.any { track -> candidate == track || candidate.contains(track) || track.contains(candidate) }
+        }
     }
 }

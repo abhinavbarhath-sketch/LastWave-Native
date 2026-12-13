@@ -924,26 +924,28 @@ class LosslessMusicApi @Inject constructor(
                     withTimeoutOrNull(9_000L) {
                         val resolvedPerTier = tiers.map { tier ->
                             async {
-                                val stream = runCatching {
-                                    resolveFromAddon(
-                                        creds = creds,
-                                        title = title,
-                                        artist = artist,
-                                        expectedDurationSeconds = expectedDurationSeconds,
-                                        expectedAlbum = expectedAlbum,
-                                        preferredQuality = tier,
-                                        excludedUrls = emptySet(),
-                                        isDownload = true,
-                                    )
-                                }.getOrNull()
-                                if (stream == null || stream.url.isBlank()) return@async null
-                                // Filter out downgrades if we asked for a lossless tier and got lossy.
                                 val isLosslessTier = tier in setOf(
                                     QUALITY_DOLBY_ATMOS,
                                     QUALITY_MAX_HI_RES,
                                     QUALITY_HI_RES_96,
                                     QUALITY_CD_LOSSLESS,
                                 )
+                                val stream = runCatching {
+                                    resolveFromAddon(
+                                        title = title,
+                                        artist = artist,
+                                        expectedDurationSeconds = expectedDurationSeconds,
+                                        expectedAlbum = expectedAlbum,
+                                        preferredQuality = tier,
+                                        addonBaseUrl = creds.baseUrl,
+                                        excludedUrls = emptySet(),
+                                        isDownload = true,
+                                        noteFailures = false,
+                                        strictLossless = isLosslessTier,
+                                    )
+                                }.getOrNull()
+                                if (stream == null || stream.url.isBlank()) return@async null
+                                // Filter out downgrades if we asked for a lossless tier and got lossy.
                                 val looksLossy = stream.mimeType.contains("mpeg", ignoreCase = true) ||
                                     stream.mimeType.contains("mp3", ignoreCase = true) ||
                                     stream.mimeType.contains("opus", ignoreCase = true) ||
@@ -951,7 +953,7 @@ class LosslessMusicApi @Inject constructor(
                                     stream.mimeType.contains("webm", ignoreCase = true) ||
                                     (stream.mimeType.contains("mp4", ignoreCase = true) &&
                                         stream.bitDepth == 0 &&
-                                        stream.audioCodec?.contains("ALAC", ignoreCase = true) != true &&
+                                        stream.audioCodecOverride?.contains("ALAC", ignoreCase = true) != true &&
                                         tier != QUALITY_DOLBY_ATMOS)
                                 if (isLosslessTier && looksLossy) return@async null
                                 tier to stream

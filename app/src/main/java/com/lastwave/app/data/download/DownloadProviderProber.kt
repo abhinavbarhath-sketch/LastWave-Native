@@ -101,16 +101,17 @@ class DownloadProviderProber @Inject constructor(
                     expectedDurationSeconds = expectedDurationSec,
                     expectedAlbum = album,
                 ) ?: return@withTimeoutOrNull null
+                val saavnBitrate = (saavn.bitrateKbps ?: 0).takeIf { it > 0 } ?: 320
                 val stream = LosslessAudioStream(
                     url = saavn.url,
                     mimeType = "audio/mp4",
                     bitDepth = 0,
                     samplingRate = 44.1,
                     formatId = LosslessMusicApi.QUALITY_MP3_320,
-                    bitrateKbps = saavn.bitrateKbps.takeIf { it > 0 } ?: 320,
+                    bitrateKbps = saavnBitrate,
                     durationSeconds = saavn.durationSeconds,
                     sourceName = "JioSaavn",
-                    audioCodecOverride = "${saavn.bitrateKbps.takeIf { it > 0 } ?: 320} kbps AAC",
+                    audioCodecOverride = "$saavnBitrate kbps AAC",
                 )
                 ProbedProviderOption(
                     providerId = "lw_jiosaavn",
