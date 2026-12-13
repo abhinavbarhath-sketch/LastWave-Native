@@ -109,7 +109,7 @@ class DownloadProviderProber @Inject constructor(
                     samplingRate = 44.1,
                     formatId = LosslessMusicApi.QUALITY_MP3_320,
                     bitrateKbps = saavnBitrate,
-                    durationSeconds = saavn.durationSeconds,
+                    durationSeconds = saavn.durationSeconds ?: 0,
                     sourceName = "JioSaavn",
                     audioCodecOverride = "$saavnBitrate kbps AAC",
                 )
