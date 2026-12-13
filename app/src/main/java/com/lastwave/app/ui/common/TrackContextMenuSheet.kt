@@ -257,6 +257,10 @@ class DownloadMenuViewModel @Inject constructor(
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
 
+    fun openProviderModules() {
+        routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Modules.route)
+    }
+
     fun upgrade(
         title: String,
         artist: String,
@@ -325,18 +329,19 @@ internal fun DownloadSourcePickerDialog(
     onSelectLastWave: (qualityOverride: Int?, strictQuality: Boolean) -> Unit,
     onSelectMornyeExtensions: (providerId: String?, qualityOverride: Int) -> Unit,
     onSelectMornyeApp: () -> Unit,
+    onManageMornyePlugins: (() -> Unit)? = null,
 ) {
     var step by remember { mutableStateOf(DownloadPickerStep.SOURCE) }
     var selectedMornyeProviderId by remember { mutableStateOf<String?>(null) }
 
     val lastWaveOptions = listOf(
-        Triple(null, false, stringResource(R.string.download_lastwave_auto)),
         Triple(28, true, stringResource(R.string.menu_quality_atmos)),
         Triple(27, true, "${stringResource(R.string.menu_quality_hires)} (24/192)"),
         Triple(7, true, "${stringResource(R.string.menu_quality_hires)} (24/96)"),
         Triple(6, true, stringResource(R.string.menu_quality_cd)),
         Triple(5, false, stringResource(R.string.menu_quality_standard)),
         Triple(-1, false, "${stringResource(R.string.menu_quality_youtube)} Music"),
+        Triple(null, false, stringResource(R.string.download_lastwave_auto)),
     )
     val mornyeQualityOptions = listOf(
         27 to "${stringResource(R.string.menu_quality_hires)} (24/192)",
@@ -545,23 +550,45 @@ internal fun DownloadSourcePickerDialog(
                             }
                         }
 
-                        if (mornyeQobuzConfigured) {
+                        Surface(
+                            onClick = {
+                                selectedMornyeProviderId = com.lastwave.app.data.mornye.MornyeEndpointResolver.PROVIDER_QOBUZ
+                                step = DownloadPickerStep.MORNYE_QUALITY
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text(
+                                    stringResource(R.string.download_mornye_provider_qobuz),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    stringResource(
+                                        if (mornyeQobuzConfigured) R.string.download_mornye_provider_qobuz_sub
+                                        else R.string.download_mornye_provider_qobuz_missing,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        if (onManageMornyePlugins != null) {
                             Surface(
-                                onClick = {
-                                    selectedMornyeProviderId = com.lastwave.app.data.mornye.MornyeEndpointResolver.PROVIDER_QOBUZ
-                                    step = DownloadPickerStep.MORNYE_QUALITY
-                                },
+                                onClick = onManageMornyePlugins,
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                                     Text(
-                                        stringResource(R.string.download_mornye_provider_qobuz),
+                                        stringResource(R.string.download_mornye_manage_plugins),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
-                                        stringResource(R.string.download_mornye_provider_qobuz_sub),
+                                        stringResource(R.string.download_mornye_manage_plugins_sub),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -1356,6 +1383,11 @@ fun TrackContextMenuSheet(
                 } else {
                     mornyeViewModel.openMornyeInstallPage()
                 }
+                dismissMenu()
+            },
+            onManageMornyePlugins = {
+                showDownloadSourceDialog = false
+                downloadViewModel.openProviderModules()
                 dismissMenu()
             },
         )

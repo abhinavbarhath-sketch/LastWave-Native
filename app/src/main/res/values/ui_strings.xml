@@ -359,7 +359,10 @@
     <string name="download_mornye_provider_tidal_missing">Needs hifi-api URL in Settings → Provider Modules → Mornye</string>
     <string name="download_mornye_provider_qobuz">Qobuz (Mornye)</string>
     <string name="download_mornye_provider_qobuz_sub">Configured qobuz-rest-api endpoint</string>
-    <string name="download_lastwave_auto">Auto (best available + YouTube fallback)</string>
+    <string name="download_mornye_provider_qobuz_missing">Needs qobuz-rest-api URL in Settings → Provider Modules → Mornye</string>
+    <string name="download_mornye_manage_plugins">Manage / install .sflx plugins</string>
+    <string name="download_mornye_manage_plugins_sub">Add SoundCloud, JioSaavn, Jellyfin, or custom .sflx extensions</string>
+    <string name="download_lastwave_auto">Auto (falls back to YouTube Opus if no addon)</string>
     <string name="download_source_lastwave_title">LastWave</string>
     <string name="download_source_lastwave_sub">Built-in downloaders • %1$s</string>
     <string name="download_source_mornye_ext_title">Mornye extensions &amp; plugins</string>

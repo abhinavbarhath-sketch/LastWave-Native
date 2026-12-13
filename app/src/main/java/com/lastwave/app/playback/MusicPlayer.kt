@@ -4945,8 +4945,11 @@ class MusicPlayer @Inject constructor(
 
             val misc = latestPlaybackSettings
             val quality = selectedStreamingQuality(misc)
-            val wantProvider = (misc.preferLosslessStreaming || misc.jioSaavnEnabled) &&
-                quality != LosslessMusicApi.QUALITY_YOUTUBE && (!losslessMusicApi.isCoolingDown || misc.jioSaavnEnabled)
+            val hasMornyeEndpoints = misc.mornyeEnabled &&
+                (misc.mornyeTidalEndpoint.isNotBlank() || misc.mornyeQobuzEndpoint.isNotBlank())
+            val wantProvider = (misc.preferLosslessStreaming || misc.jioSaavnEnabled || hasMornyeEndpoints) &&
+                quality != LosslessMusicApi.QUALITY_YOUTUBE &&
+                (!losslessMusicApi.isCoolingDown || misc.jioSaavnEnabled || hasMornyeEndpoints)
             val direct = misc.hiResStart == HiResStart.DIRECT
             val providerJob = if (wantProvider) launch {
                 val candidate = withTimeoutOrNull(LOSSLESS_BACKGROUND_BUDGET_MS) {
@@ -7564,6 +7567,21 @@ class MusicPlayer @Inject constructor(
                 expectedAlbum = track.album,
                 preferredQuality = LosslessMusicApi.QUALITY_MAX_HI_RES,
                 excludedUrls = excludedLosslessUrls,
+            )
+        }
+        if (stream == null && misc.mornyeEnabled &&
+            (misc.mornyeTidalEndpoint.isNotBlank() || misc.mornyeQobuzEndpoint.isNotBlank()) &&
+            effectiveQuality != LosslessMusicApi.QUALITY_YOUTUBE
+        ) {
+            stream = losslessMusicApi.resolveStream(
+                title = track.title,
+                artist = track.artist,
+                expectedDurationSeconds = expectedDurationSeconds,
+                expectedAlbum = track.album,
+                preferredQuality = effectiveQuality,
+                excludedUrls = excludedLosslessUrls,
+                mornyeEndpointsOnly = true,
+                includeSflxPlugins = false,
             )
         }
         if (stream == null && effectiveQuality != LosslessMusicApi.QUALITY_YOUTUBE) {

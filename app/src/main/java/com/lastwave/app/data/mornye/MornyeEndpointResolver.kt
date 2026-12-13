@@ -317,6 +317,7 @@ class MornyeEndpointResolver @Inject constructor(
         preferredQuality: Int,
         preferredProviderId: String? = null,
         strictLossless: Boolean = preferredQuality in LOSSLESS_QUALITIES,
+        includeSflxPlugins: Boolean = true,
     ): LosslessAudioStream? = withContext(Dispatchers.IO) {
         val settings = try {
             settingsPreferences.settings.first()
@@ -327,7 +328,7 @@ class MornyeEndpointResolver @Inject constructor(
         }
 
         val providerFilter = preferredProviderId?.trim()?.takeIf { it.isNotEmpty() }
-        if (providerFilter == null || (providerFilter != PROVIDER_TIDAL && providerFilter != PROVIDER_QOBUZ)) {
+        if (includeSflxPlugins && (providerFilter == null || (providerFilter != PROVIDER_TIDAL && providerFilter != PROVIDER_QOBUZ))) {
             resolveWithInstalledSflxPlugins(
                 settings = settings,
                 title = title,

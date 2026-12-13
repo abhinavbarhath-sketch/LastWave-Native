@@ -814,6 +814,7 @@ class LosslessMusicApi @Inject constructor(
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
         strictLossless: Boolean = false,
+        includeSflxPlugins: Boolean = true,
     ): LosslessAudioStream? = withContext(Dispatchers.IO) {
         if (preferredQuality == QUALITY_YOUTUBE || title.isBlank() || artist.isBlank() ||
             (isCoolingDown && !mornyeEndpointsOnly)
@@ -836,6 +837,7 @@ class LosslessMusicApi @Inject constructor(
                 mornyeEndpointsOnly = mornyeEndpointsOnly,
                 mornyeProviderId = mornyeProviderId,
                 strictLossless = strictLossless,
+                includeSflxPlugins = includeSflxPlugins,
             )
         }
     }
@@ -851,6 +853,7 @@ class LosslessMusicApi @Inject constructor(
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
         strictLossless: Boolean = false,
+        includeSflxPlugins: Boolean = true,
     ): LosslessAudioStream? {
         // Explicit "Mornye extensions" download type: only the configured
         // Mornye-compatible endpoints and .sflx plugins are asked, never the addon/YouTube chain.
@@ -863,6 +866,7 @@ class LosslessMusicApi @Inject constructor(
                 preferredQuality = preferredQuality,
                 preferredProviderId = mornyeProviderId,
                 strictLossless = strictLossless,
+                includeSflxPlugins = includeSflxPlugins,
             )?.takeIf { it.url.isNotBlank() && it.url !in excludedUrls }
         }
         val allCreds = getAllEnabledCredentials()
