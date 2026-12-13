@@ -411,6 +411,17 @@ class TrackDownloadManager internal constructor(
     internal fun scheduleAutoRepairScan(tracks: List<DownloadedTrackEntity>, maxRepairs: Int = 5) {
         if (tracks.isEmpty()) return
         applicationScope.launch(Dispatchers.IO) {
+            delay(1_500L)
+            val cm = runCatching {
+                context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            }.getOrNull()
+            val hasNetwork = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                cm?.activeNetwork != null
+            } else {
+                @Suppress("DEPRECATION")
+                cm?.activeNetworkInfo?.isConnected == true
+            }
+            if (!hasNetwork) return@launch
             var repaired = 0
             for (track in tracks) {
                 if (repaired >= maxRepairs) break
