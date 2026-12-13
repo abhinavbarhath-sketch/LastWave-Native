@@ -367,21 +367,6 @@ data class MiscSettings(
     val httpAddons: List<HttpAddonConfig> = emptyList(),
     /** Built-in JioSaavn playback fallback. */
     val jioSaavnEnabled: Boolean = true,
-    /** Opt-in Mornye option: when on, play best-quality files Mornye downloaded
-     *  into the shared Music folder and offer "Best quality via Mornye" in track
-     *  menus. Off by default — Mornye is an extra source, never the only path. */
-    val mornyeEnabled: Boolean = false,
-    /** Leaf folder under public Music/ where Mornye saves downloads (default
-     *  "Mornye"). Only searched while [mornyeEnabled] is on. */
-    val mornyeFolder: String = "Mornye",
-    /** Optional self-hosted hifi-api-compatible server used by the in-LastWave
-     *  "Mornye extensions" download type (Tidal). Blank = not configured. */
-    val mornyeTidalEndpoint: String = "",
-    /** Optional self-hosted qobuz-rest-api-compatible server used by the
-     *  in-LastWave "Mornye extensions" download type (Qobuz). */
-    val mornyeQobuzEndpoint: String = "",
-    /** Optional API key sent as X-API-Key to [mornyeQobuzEndpoint]. */
-    val mornyeQobuzApiKey: String = "",
     /** Several addons: ask them all at once (race) or one after another in list order. */
     val addonRace: Boolean = true,
     /** Ids of Home tab sections the user hid ([HomeSection.id]).
@@ -649,11 +634,6 @@ class SettingsPreferences @Inject constructor(
         val ADDON_ENABLED = booleanPreferencesKey("lw_addon_enabled")
         val HTTP_ADDONS_JSON = stringPreferencesKey("lw_http_addons_json")
         val JIOSAAVN_ENABLED = booleanPreferencesKey("lw_jiosaavn_enabled")
-        val MORNYE_ENABLED = booleanPreferencesKey("lw_mornye_enabled")
-        val MORNYE_FOLDER = stringPreferencesKey("lw_mornye_folder")
-        val MORNYE_TIDAL_ENDPOINT = stringPreferencesKey("lw_mornye_tidal_endpoint")
-        val MORNYE_QOBUZ_ENDPOINT = stringPreferencesKey("lw_mornye_qobuz_endpoint")
-        val MORNYE_QOBUZ_API_KEY = stringPreferencesKey("lw_mornye_qobuz_api_key")
         val ADDON_RACE = booleanPreferencesKey("lw_addon_race")
         val CANVAS_ENABLED = booleanPreferencesKey("lw_canvas_enabled")
         val CANVAS_FULL_BLEED = booleanPreferencesKey("lw_canvas_full_bleed")
@@ -795,11 +775,6 @@ class SettingsPreferences @Inject constructor(
                 addonEnabled = primaryAddon?.enabled ?: legacyEnabled,
                 httpAddons = resolvedAddons,
                 jioSaavnEnabled = p.readSafely(Keys.JIOSAAVN_ENABLED) ?: true,
-                mornyeEnabled = p.readSafely(Keys.MORNYE_ENABLED) ?: false,
-                mornyeFolder = sanitizeDownloadFolderName(p.readSafely(Keys.MORNYE_FOLDER), fallback = "Mornye"),
-                mornyeTidalEndpoint = p.readSafely(Keys.MORNYE_TIDAL_ENDPOINT)?.trim().orEmpty(),
-                mornyeQobuzEndpoint = p.readSafely(Keys.MORNYE_QOBUZ_ENDPOINT)?.trim().orEmpty(),
-                mornyeQobuzApiKey = p.readSafely(Keys.MORNYE_QOBUZ_API_KEY)?.trim().orEmpty(),
                 addonRace = p.readSafely(Keys.ADDON_RACE) ?: true,
                 canvasEnabled = p.readSafely(Keys.CANVAS_ENABLED) ?: true,
                 canvasFullBleed = p.readSafely(Keys.CANVAS_FULL_BLEED) ?: true,
@@ -893,42 +868,6 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setJioSaavnEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.JIOSAAVN_ENABLED] = enabled }
-    }
-
-    val mornyeEnabled: StateFlow<Boolean> = settings
-        .map { it.mornyeEnabled }
-        .stateIn(CoroutineScope(Dispatchers.IO + SupervisorJob()), SharingStarted.Eagerly, false)
-
-    val mornyeFolder: StateFlow<String> = settings
-        .map { it.mornyeFolder }
-        .stateIn(CoroutineScope(Dispatchers.IO + SupervisorJob()), SharingStarted.Eagerly, "Mornye")
-
-    suspend fun setMornyeEnabled(enabled: Boolean) {
-        dataStore.edit { it[Keys.MORNYE_ENABLED] = enabled }
-    }
-
-    suspend fun setMornyeFolder(folder: String) {
-        dataStore.edit { it[Keys.MORNYE_FOLDER] = sanitizeDownloadFolderName(folder, fallback = "Mornye") }
-    }
-
-    val mornyeTidalEndpoint: StateFlow<String> = settings
-        .map { it.mornyeTidalEndpoint }
-        .stateIn(CoroutineScope(Dispatchers.IO + SupervisorJob()), SharingStarted.Eagerly, "")
-
-    val mornyeQobuzEndpoint: StateFlow<String> = settings
-        .map { it.mornyeQobuzEndpoint }
-        .stateIn(CoroutineScope(Dispatchers.IO + SupervisorJob()), SharingStarted.Eagerly, "")
-
-    val mornyeQobuzApiKey: StateFlow<String> = settings
-        .map { it.mornyeQobuzApiKey }
-        .stateIn(CoroutineScope(Dispatchers.IO + SupervisorJob()), SharingStarted.Eagerly, "")
-
-    suspend fun setMornyeEndpoints(tidal: String, qobuz: String, qobuzApiKey: String) {
-        dataStore.edit { prefs ->
-            prefs[Keys.MORNYE_TIDAL_ENDPOINT] = tidal.trim().trimEnd('/')
-            prefs[Keys.MORNYE_QOBUZ_ENDPOINT] = qobuz.trim().trimEnd('/')
-            prefs[Keys.MORNYE_QOBUZ_API_KEY] = qobuzApiKey.trim()
-        }
     }
 
     suspend fun moveHttpAddon(id: String, offset: Int) {

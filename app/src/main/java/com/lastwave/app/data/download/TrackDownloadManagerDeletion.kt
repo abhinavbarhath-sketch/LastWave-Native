@@ -420,7 +420,7 @@ internal fun TrackDownloadManager.deleteRecordedDownload(track: DownloadedTrackE
         // MediaStore downloads record the same content:// URI in both fields.
         val audioDeleted = track.filePath == track.mediaStoreUri || deleteFileIfRecorded(track.filePath)
         // Lyrics (.lrc) sidecars are best-effort: MediaStore.createDeleteRequest
-        // cannot delete non-media text files owned by another app (e.g. Mornye),
+        // cannot delete non-media text files owned by another app,
         // so an external .lrc must never block deleting the audio track itself.
         runCatching { deleteFileIfRecorded(track.lrcFilePath) }
         if (!uriDeleted || !audioDeleted) {

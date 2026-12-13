@@ -5,13 +5,9 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.database.ContentObserver
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -20,9 +16,6 @@ import androidx.core.content.ContextCompat
 import com.lastwave.app.data.generate.GeneratedTrack
 import com.lastwave.app.data.generate.LocalAudioFormats
 import com.lastwave.app.data.generate.isLocalFile
-import com.lastwave.app.data.local.SettingsPreferences
-import com.lastwave.app.data.local.sanitizeDownloadFolderName
-import com.lastwave.app.data.mornye.MornyeBridge
 import com.lastwave.app.data.playlist.PlaylistRepository
 import com.lastwave.app.playback.AudioHeaderInspector
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,11 +27,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,9 +53,6 @@ class LocalMusicLibrary @Inject constructor(
     @ApplicationContext private val context: Context,
     private val playlistRepository: PlaylistRepository,
     private val offlineRepository: LocalOfflineRepository,
-    // Nullable with a default so manual constructions in tests keep working;
-    // Hilt always supplies the singleton in production.
-    private val settingsPreferences: SettingsPreferences? = null,
 ) {
     data class ImportReport(
         val added: Int = 0,
@@ -109,7 +97,6 @@ class LocalMusicLibrary @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private var job: Job? = null
-    private var mornyeRescanJob: Job? = null
     private val prefs by lazy { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
 
     private val root: File get() = File(context.filesDir, DIR).apply { mkdirs() }
@@ -136,41 +123,6 @@ class LocalMusicLibrary @Inject constructor(
     init {
         if (_folders.value.isNotEmpty() || (_autoScanEnabled.value && hasAudioPermission())) {
             rescanAll()
-        }
-        registerMornyeMediaObserver()
-    }
-
-    /**
-     * Live sync: Mornye downloads appear in the shared Music folder (indexed
-     * by MediaStore) while the app is running; a debounced observer rescans
-     * so they reach the local library without waiting for the next launch.
-     */
-    private fun registerMornyeMediaObserver() {
-        runCatching {
-            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) {
-                    mornyeRescanJob?.cancel()
-                    mornyeRescanJob = scope.launch {
-                        delay(2_500L)
-                        val enabled = try {
-                            settingsPreferences?.settings?.first()?.mornyeEnabled == true
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            false
-                        }
-                        if (enabled) rescanAll()
-                    }
-                }
-            }
-            val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-            } else {
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            }
-            context.contentResolver.registerContentObserver(uri, true, observer)
-        }.onFailure { error ->
-            Log.w(TAG, "Mornye media observer unavailable", error)
         }
     }
 
@@ -309,39 +261,9 @@ class LocalMusicLibrary @Inject constructor(
             if (rootDocId == null || !walkSaf(tree, rootDocId, 0, entries, unsupported)) unreachable += tree
         }
 
-        var mediaStoreComplete = if (includeMediaStore) {
+        val mediaStoreComplete = if (includeMediaStore) {
             hasAudioPermission() && scanMediaStoreEntries(entries, unsupported)
         } else true
-
-        // Mornye downloads sync into the local library whenever the Mornye
-        // option is on, even when the user picked custom folders (selected
-        // folders otherwise define the complete scan scope).
-        val mornyeSettings = try {
-            settingsPreferences?.settings?.first()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-        val mornyeLeaf = if (mornyeSettings?.mornyeEnabled == true) {
-            sanitizeDownloadFolderName(
-                mornyeSettings.mornyeFolder,
-                fallback = MornyeBridge.DEFAULT_FOLDER_LEAF,
-            )
-        } else {
-            null
-        }
-        if (mornyeLeaf != null && hasAudioPermission()) {
-            val (mornyeSelection, mornyeArgs) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?" to arrayOf("Music/$mornyeLeaf/%")
-            } else {
-                val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
-                "${MediaStore.MediaColumns.DATA} LIKE ?" to
-                    arrayOf(File(musicDir, mornyeLeaf).absolutePath + File.separator + "%")
-            }
-            mediaStoreComplete = mediaStoreComplete &&
-                scanMediaStoreEntries(entries, unsupported, mornyeSelection, mornyeArgs)
-        }
 
         val existingPlaylist = playlistRepository.ensureLocalSongs()
         val existingTracks = existingPlaylist.tracks
@@ -578,8 +500,6 @@ class LocalMusicLibrary @Inject constructor(
     private suspend fun scanMediaStoreEntries(
         out: MutableList<DiscoveredEntry>,
         unsupported: MutableMap<String, Int>,
-        selection: String? = null,
-        selectionArgs: Array<String>? = null,
     ): Boolean {
         currentCoroutineContext().ensureActive()
         val seenUrls = out.mapTo(HashSet()) { it.audioUrl }
@@ -624,8 +544,8 @@ class LocalMusicLibrary @Inject constructor(
             context.contentResolver.query(
                 collection,
                 cols.toTypedArray(),
-                selection,
-                selectionArgs,
+                null,
+                null,
                 "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC",
             )?.use { c ->
                 val idxId = c.getColumnIndex(MediaStore.Audio.Media._ID)
@@ -766,7 +686,7 @@ class LocalMusicLibrary @Inject constructor(
                 "${MediaStore.Files.FileColumns.DATA} LIKE '%.dff' OR " +
                 "${MediaStore.Files.FileColumns.DATA} LIKE '%.DFF')"
 
-            if (selection == null) runCatching {
+            runCatching {
                 context.contentResolver.query(
                     filesUri,
                     fileCols.toTypedArray(),

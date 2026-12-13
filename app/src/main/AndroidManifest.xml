@@ -42,16 +42,6 @@
         <package android:name="com.discord.debug" />
         <!-- Direct playlist sharing to NetherFlow -->
         <package android:name="io.github.volodya_rua.netherflow" />
-        <!-- Mornye best-quality bridge: presence/version checks, share
-             hand-off, and Mornye's download action when a build exposes it. -->
-        <package android:name="com.zarz.mornye" />
-        <intent>
-            <action android:name="android.intent.action.SEND" />
-            <data android:mimeType="text/plain" />
-        </intent>
-        <intent>
-            <action android:name="com.zarz.mornye.action.DOWNLOAD_TRACK" />
-        </intent>
     </queries>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -173,37 +163,6 @@
                 <data android:scheme="https" />
                 <data android:host="open.spotify.com" />
                 <data android:host="spotify.link" />
-            </intent-filter>
-
-            <!-- Mornye-service deep links (Tidal/Deezer/Qobuz/Apple/Amazon),
-                 resolved to LastWave playback by LinkPlaybackResolver. Keep
-                 the host list in sync with MainActivity's supported-link check. -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-                <data android:host="tidal.com" />
-                <data android:host="listen.tidal.com" />
-                <data android:host="www.deezer.com" />
-                <data android:host="deezer.com" />
-                <data android:host="open.qobuz.com" />
-                <data android:host="play.qobuz.com" />
-                <data android:host="music.apple.com" />
-                <data android:host="music.amazon.com" />
-                <data android:host="music.amazon.co.uk" />
-                <data android:host="music.amazon.de" />
-                <data android:host="music.amazon.fr" />
-                <data android:host="music.amazon.it" />
-                <data android:host="music.amazon.es" />
-                <data android:host="music.amazon.in" />
-                <data android:host="music.amazon.co.jp" />
-                <data android:host="music.amazon.com.au" />
-                <data android:host="music.amazon.com.br" />
-                <data android:host="music.amazon.co" />
-                <data android:host="music.amazon.com.mx" />
-                <data android:host="music.amazon.ca" />
             </intent-filter>
 
             <!-- Local audio files ("Open With" from Files / file managers) -->

@@ -94,8 +94,3 @@
 # Keep Wear OS Data Layer listener and shared protocol models
 -keep class com.lastwave.core.sync.** { *; }
 -keep class * extends com.google.android.gms.wearable.WearableListenerService { <init>(...); }
-
-# Rhino JS engine (Mornye .sflx plugin host) references optional JVM desktop APIs.
--dontwarn org.mozilla.javascript.**
--dontwarn javax.script.**
--dontwarn java.beans.**

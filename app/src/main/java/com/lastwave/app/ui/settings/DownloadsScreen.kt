@@ -165,11 +165,6 @@ fun DownloadsScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
     val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
-    val installedMornyePlugins by viewModel.installedMornyePlugins.collectAsStateWithLifecycle()
-    val mornyeTidalConfigured by viewModel.mornyeTidalConfigured.collectAsStateWithLifecycle()
-    val mornyeQobuzConfigured by viewModel.mornyeQobuzConfigured.collectAsStateWithLifecycle()
-    val mornyeInstalled by viewModel.mornyeInstalled.collectAsStateWithLifecycle()
-    val mornyeFolder by viewModel.mornyeFolder.collectAsStateWithLifecycle()
     val activeDownloads = activeDownloadsMap.values.filter { !it.isFinished && it.error == null }
 
     val haptic = LocalHapticFeedback.current
@@ -196,7 +191,6 @@ fun DownloadsScreen(
     var showBulkDowngradeDialog by remember { mutableStateOf(false) }
     var trackToChangeQuality by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var trackToRepair by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
-    var trackToUpgradeSource by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var showCleanupDialog by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
@@ -1041,73 +1035,23 @@ fun DownloadsScreen(
             onDeleteFile = { file ->
                 viewModel.deleteAlternateFile(file.path)
             },
-            onChooseSource = {
-                trackToUpgradeSource = track
-                trackToChangeQuality = null
-            },
         )
     }
 
-    val sourcePickerTrack = trackToRepair ?: trackToUpgradeSource
-    if (sourcePickerTrack != null) {
-        val isRepairAction = trackToRepair != null
-        com.lastwave.app.ui.common.DownloadSourcePickerDialog(
+    val repairTarget = trackToRepair
+    if (repairTarget != null) {
+        com.lastwave.app.ui.common.LastWaveQualityPickerDialog(
+            title = stringResource(R.string.dl_repair_quality_title),
+            subtitle = repairTarget.title,
             downloadQuality = downloadQuality,
-            downloadTier = com.lastwave.app.ui.common.downloadLabelForQuality(context, downloadQuality),
-            mornyeInstalled = mornyeInstalled,
-            mornyeFolder = mornyeFolder,
-            installedPlugins = installedMornyePlugins,
-            mornyeTidalConfigured = mornyeTidalConfigured,
-            mornyeQobuzConfigured = mornyeQobuzConfigured,
-            onDismiss = {
+            onDismiss = { trackToRepair = null },
+            onSelectQuality = { qualityOverride, strictQuality ->
+                viewModel.repairTrack(
+                    track = repairTarget,
+                    targetQuality = qualityOverride,
+                    strictQuality = strictQuality,
+                )
                 trackToRepair = null
-                trackToUpgradeSource = null
-            },
-            onSelectLastWave = { qualityOverride, strictQuality ->
-                if (isRepairAction) {
-                    viewModel.repairTrack(
-                        track = sourcePickerTrack,
-                        targetQuality = qualityOverride,
-                        strictQuality = strictQuality,
-                    )
-                } else {
-                    viewModel.upgradeTrackWithSource(
-                        track = sourcePickerTrack,
-                        targetQuality = qualityOverride,
-                        mornyeEndpointsOnly = false,
-                        mornyeProviderId = null,
-                        strictQuality = strictQuality,
-                    )
-                }
-                trackToRepair = null
-                trackToUpgradeSource = null
-            },
-            onSelectMornyeExtensions = { providerId, qualityOverride ->
-                val strict = qualityOverride in setOf(28, 27, 7, 6)
-                if (isRepairAction) {
-                    viewModel.repairTrack(
-                        track = sourcePickerTrack,
-                        targetQuality = qualityOverride,
-                        mornyeEndpointsOnly = true,
-                        mornyeProviderId = providerId,
-                        strictQuality = strict,
-                    )
-                } else {
-                    viewModel.upgradeTrackWithSource(
-                        track = sourcePickerTrack,
-                        targetQuality = qualityOverride,
-                        mornyeEndpointsOnly = true,
-                        mornyeProviderId = providerId,
-                        strictQuality = strict,
-                    )
-                }
-                trackToRepair = null
-                trackToUpgradeSource = null
-            },
-            onSelectMornyeApp = {
-                viewModel.sendTrackToMornyeApp(sourcePickerTrack)
-                trackToRepair = null
-                trackToUpgradeSource = null
             },
         )
     }

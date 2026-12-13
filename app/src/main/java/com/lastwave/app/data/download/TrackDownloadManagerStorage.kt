@@ -40,8 +40,6 @@ import com.lastwave.app.data.plugin.SegmentedStreamDescriptor
 import com.lastwave.app.data.local.DownloadFolderStructure
 import com.lastwave.app.data.local.MiscSettings
 import com.lastwave.app.data.local.SettingsPreferences
-import com.lastwave.app.data.local.sanitizeDownloadFolderName
-import com.lastwave.app.data.mornye.MornyeBridge
 import com.lastwave.app.data.artwork.ArtworkNormalizer
 import com.lastwave.app.data.artwork.ArtworkRepository
 import com.lastwave.app.playback.formatDetailedQualityBadge
@@ -576,32 +574,12 @@ private suspend fun TrackDownloadManager.scanStorageDownloadsLocked(
     }
 
     // 1. Scan public download directories on device (Music/<dir>, Music/LastWave,
-    //    Downloads/<dir>/Music fallbacks, and — when the Mornye option is on —
-    //    the shared Music/<mornyeFolder> tree where Mornye saves its downloads,
-    //    including subfolders).
-    val mornyeSettings = try {
-        settingsPreferences.settings.first()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
-    }
-    val mornyeLeaf = if (mornyeSettings?.mornyeEnabled == true) {
-        sanitizeDownloadFolderName(
-            mornyeSettings.mornyeFolder,
-            fallback = MornyeBridge.DEFAULT_FOLDER_LEAF,
-        )
-    } else {
-        null
-    }
-    val mornyeDirs = mornyeLeaf?.let { leaf ->
-        listOf(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), leaf))
-    }.orEmpty()
-    val musicDirs = (allSyncAudioSearchDirs(dirName) + mornyeDirs)
+    //    and Downloads/<dir>/Music fallbacks, including subfolders).
+    val musicDirs = allSyncAudioSearchDirs(dirName)
         .filter { it.exists() && it.isDirectory }
         .distinctBy { it.absolutePath }
     val seenDirs = mutableSetOf<String>()
-    val rootDirNames = setOf(dirName, LEGACY_PUBLIC_DIR_NAME) + listOfNotNull(mornyeLeaf)
+    val rootDirNames = setOf(dirName, LEGACY_PUBLIC_DIR_NAME)
     for (musicDir in musicDirs) {
         if (!seenDirs.add(musicDir.absolutePath)) continue
         val audioFiles = runCatching {

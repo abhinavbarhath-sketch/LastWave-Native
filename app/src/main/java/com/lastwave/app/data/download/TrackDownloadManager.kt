@@ -318,7 +318,6 @@ class TrackDownloadManager internal constructor(
     }
     internal val activeKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     internal val activeJobs = ConcurrentHashMap<String, Job>()
-    private var mornyeSyncJob: Job? = null
     /** Shared with [downloadTrack] so a wipe can freeze admission before it snapshots jobs. */
     internal val admissionLock = Any()
     @Volatile
@@ -359,8 +358,6 @@ class TrackDownloadManager internal constructor(
     fun repairDownloadedTrack(
         track: DownloadedTrackEntity,
         qualityOverride: Int? = null,
-        mornyeEndpointsOnly: Boolean = false,
-        mornyeProviderId: String? = null,
         strictQuality: Boolean = false,
     ) {
         downloadTrack(
@@ -374,8 +371,6 @@ class TrackDownloadManager internal constructor(
             qualityOverride = qualityOverride,
             forceUpgrade = true,
             existingToReplace = track,
-            mornyeEndpointsOnly = mornyeEndpointsOnly,
-            mornyeProviderId = mornyeProviderId,
             strictQuality = strictQuality,
         )
     }
@@ -399,7 +394,6 @@ class TrackDownloadManager internal constructor(
 
     init {
         createNotificationChannel()
-        registerMornyeMediaObserver()
         applicationScope.launch(Dispatchers.IO) {
             runCatching { downloadedTrackDao.getAllList() }.getOrNull().orEmpty().forEach { track ->
                 cacheCanvasForDownload(
@@ -409,48 +403,6 @@ class TrackDownloadManager internal constructor(
                     extractYouTubeIdFromUrlOrPath(track.filePath),
                 )
             }
-        }
-    }
-
-    /**
-     * Live cross-app sync: files Mornye downloads into the shared Music folder
-     * are indexed by MediaStore while LastWave may already be running, so a
-     * debounced observer re-runs the storage sync (which scans the Mornye
-     * folder when the option is on) instead of waiting for the next launch.
-     */
-    private fun registerMornyeMediaObserver() {
-        runCatching {
-            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) {
-                    mornyeSyncJob?.cancel()
-                    mornyeSyncJob = applicationScope.launch(Dispatchers.IO) {
-                        kotlinx.coroutines.delay(2_500L)
-                        val enabled = try {
-                            settingsPreferences.settings.first().mornyeEnabled
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            false
-                        }
-                        if (enabled) {
-                            try {
-                                syncDownloadsFromStorage()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                            }
-                        }
-                    }
-                }
-            }
-            val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-            } else {
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            }
-            context.contentResolver.registerContentObserver(uri, true, observer)
-        }.onFailure { error ->
-            android.util.Log.w("TrackDownloadManager", "Mornye media observer unavailable", error)
         }
     }
 
@@ -691,8 +643,6 @@ class TrackDownloadManager internal constructor(
     fun upgradeTrack(
         track: DownloadedTrackEntity,
         targetQuality: Int? = null,
-        mornyeEndpointsOnly: Boolean = false,
-        mornyeProviderId: String? = null,
         strictQuality: Boolean = false,
     ) {
         val videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
@@ -707,8 +657,6 @@ class TrackDownloadManager internal constructor(
             qualityOverride = targetQuality,
             forceUpgrade = true,
             existingToReplace = track,
-            mornyeEndpointsOnly = mornyeEndpointsOnly,
-            mornyeProviderId = mornyeProviderId,
             strictQuality = strictQuality,
         )
     }
@@ -781,8 +729,6 @@ class TrackDownloadManager internal constructor(
         forceUpgrade: Boolean = false,
         forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
-        mornyeEndpointsOnly: Boolean = false,
-        mornyeProviderId: String? = null,
         strictQuality: Boolean = false,
     ) {
         val key = if ((forceUpgrade || forceReplace) && existingToReplace != null && existingToReplace.trackKey.isNotBlank()) {
@@ -810,8 +756,6 @@ class TrackDownloadManager internal constructor(
                     forceUpgrade = forceUpgrade,
                     forceReplace = forceReplace,
                     existingToReplace = existingToReplace,
-                    mornyeEndpointsOnly = mornyeEndpointsOnly,
-                    mornyeProviderId = mornyeProviderId,
                     strictQuality = strictQuality,
                 )
             }
@@ -833,8 +777,6 @@ class TrackDownloadManager internal constructor(
         forceUpgrade: Boolean = false,
         forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
-        mornyeEndpointsOnly: Boolean = false,
-        mornyeProviderId: String? = null,
         strictQuality: Boolean = false,
     ) {
             // Bound the number of simultaneous downloads: each one holds
@@ -1015,11 +957,10 @@ class TrackDownloadManager internal constructor(
                     it in com.lastwave.app.data.local.AUTO_SAVE_QUALITY_OVERRIDES
                 } ?: misc.downloadQuality.takeUnless { it == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME }
                     ?: LosslessMusicApi.QUALITY_MAX_HI_RES
-                val isYouTubeRequested = !mornyeEndpointsOnly && (
+                val isYouTubeRequested =
                     misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.YOUTUBE ||
                         (misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.AUTO &&
                             requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
-                    )
                 val isRequestedLossless = requestedDownloadQuality in setOf(
                     LosslessMusicApi.QUALITY_DOLBY_ATMOS,
                     LosslessMusicApi.QUALITY_MAX_HI_RES,
@@ -1028,11 +969,10 @@ class TrackDownloadManager internal constructor(
                 )
                 val effectiveStrictLossless = isRequestedLossless && (
                     strictQuality ||
-                        mornyeEndpointsOnly ||
                         misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS ||
                         forceUpgrade
                     )
-                val allowYouTubeFallback = !mornyeEndpointsOnly &&
+                val allowYouTubeFallback =
                     !effectiveStrictLossless &&
                     misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.LOSSLESS
 
@@ -1062,7 +1002,7 @@ class TrackDownloadManager internal constructor(
                 // 0. Reuse bytes already streamed/cached in MusicPlayer's SimpleCache when available
                 // and matching the requested quality tier (complete hit = 0 network bytes; partial hit = Range resume).
                 val cacheProvider = cachedPlaybackProvider
-                if (cacheProvider != null && !mornyeEndpointsOnly && !forceUpgrade && !forceReplace &&
+                if (cacheProvider != null && !forceUpgrade && !forceReplace &&
                     misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.YOUTUBE &&
                     !(misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS &&
                         requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
@@ -1159,7 +1099,7 @@ class TrackDownloadManager internal constructor(
                     }
                 }
 
-                val skipLosslessDueToCooldown = !mornyeEndpointsOnly && allowYouTubeFallback && losslessMusicApi.isCoolingDown
+                val skipLosslessDueToCooldown = allowYouTubeFallback && losslessMusicApi.isCoolingDown
                 if (!downloadSucceeded && !isYouTubeRequested && skipLosslessDueToCooldown) {
                     android.util.Log.i(
                         "TrackDownloadManager",
@@ -1169,7 +1109,7 @@ class TrackDownloadManager internal constructor(
                 }
 
                 if (!downloadSucceeded && !isYouTubeRequested && !skipLosslessDueToCooldown) {
-                    updateStage(if (mornyeEndpointsOnly) "Resolving via Mornye…" else "Finding lossless stream…")
+                    updateStage("Finding lossless stream…")
                     val qualitiesToAttempt =
                         LosslessMusicApi.getLosslessDownloadAttemptOrder(requestedDownloadQuality, effectiveStrictLossless)
                     for (downloadQuality in qualitiesToAttempt) {
@@ -1200,8 +1140,6 @@ class TrackDownloadManager internal constructor(
                                     expectedAlbum = resolvedAlbum,
                                     preferredQuality = downloadQuality,
                                     isDownload = true,
-                                    mornyeEndpointsOnly = mornyeEndpointsOnly,
-                                    mornyeProviderId = mornyeProviderId,
                                     strictLossless = effectiveStrictLossless,
                                 )
                             }.getOrNull()
@@ -1327,7 +1265,7 @@ class TrackDownloadManager internal constructor(
                             }
                         }
 
-                        val desc = if (resolvedUrl != null || mornyeEndpointsOnly) null else runCatching {
+                        val desc = if (resolvedUrl != null) null else runCatching {
                             moduleResolver.resolve(finalTitle, finalArtist, downloadQuality)
                         }.getOrNull()
                         if (desc != null && desc.stream.baseUrl.isNotBlank()) {
@@ -1474,26 +1412,6 @@ class TrackDownloadManager internal constructor(
                                                 "(${dashResult.completedSegments}/${dashResult.expectedSegments}); keeping ${bytesReadTotal} bytes",
                                         )
                                     }
-                                } else if (resolvedUrl!!.startsWith("file:", ignoreCase = true)) {
-                                    val stagedFile = java.io.File(java.net.URI(resolvedUrl!!))
-                                    if (!stagedFile.isFile || stagedFile.length() <= 0L) {
-                                        throw IllegalStateException("Mornye plugin produced an empty file")
-                                    }
-                                    stagedFile.copyTo(rawFile, overwrite = true)
-                                    stagedFile.delete()
-                                    val inspected = AudioHeaderInspector.inspectLocalTrackQuality(
-                                        context = context,
-                                        targetUrl = rawFile.absolutePath,
-                                        fallbackMime = mimeType,
-                                        knownDurationMs = durationMs.takeIf { it > 0L },
-                                    )
-                                    isLossless = inspected.isLossless
-                                    if (inspected.badge.isNotBlank()) formatBadge = inspected.badge
-                                    mimeType = inspected.mimeType
-                                    val stagedExt = detectValidContainer(rawFile) ?: stagedFile.extension.lowercase()
-                                    if (stagedExt.isNotBlank()) extension = stagedExt
-                                    bytesReadTotal = rawFile.length()
-                                    totalBytesRecorded = bytesReadTotal
                                 } else {
                                     val transfer = downloadStreamWithProgress(
                                         downloadKey = key,
@@ -1586,12 +1504,7 @@ class TrackDownloadManager internal constructor(
                 }
 
                 if (!downloadSucceeded && !allowYouTubeFallback) {
-                    val reason = if (mornyeEndpointsOnly) {
-                        "No Mornye lossless stream matched (check .sflx plugins or hifi-api / qobuz-rest-api endpoint in Settings → Provider Modules → Mornye)"
-                    } else {
-                        "No lossless stream available for $finalTitle by $finalArtist"
-                    }
-                    throw IOException(reason)
+                    throw IOException("No lossless stream available for $finalTitle by $finalArtist")
                 }
 
                 // 2. Fallback to YouTube Music if module was not requested or module download failed

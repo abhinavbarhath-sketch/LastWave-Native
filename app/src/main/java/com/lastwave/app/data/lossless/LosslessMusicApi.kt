@@ -9,7 +9,6 @@ import com.lastwave.app.data.addon.AddonTrack
 import com.lastwave.app.data.addon.AddonStream
 import com.lastwave.app.data.addon.HybridMediaServer
 import com.lastwave.app.data.local.SettingsPreferences
-import com.lastwave.app.data.mornye.MornyeEndpointResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -101,10 +100,6 @@ class LosslessMusicApi @Inject constructor(
     private val nativeSecrets: NativeSecrets,
     private val settingsPreferences: SettingsPreferences,
     private val hybridServer: HybridMediaServer,
-    // Defaulted so existing manual constructions in tests keep compiling;
-    // Hilt always supplies the singleton in production.
-    private val mornyeEndpointResolver: MornyeEndpointResolver =
-        MornyeEndpointResolver(okHttpClient, settingsPreferences),
 ) {
     private val client = okHttpClient.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -811,14 +806,9 @@ class LosslessMusicApi @Inject constructor(
         excludedUrls: Set<String> = emptySet(),
         isDownload: Boolean = false,
         timeoutMs: Long? = null,
-        mornyeEndpointsOnly: Boolean = false,
-        mornyeProviderId: String? = null,
         strictLossless: Boolean = false,
-        includeSflxPlugins: Boolean = true,
     ): LosslessAudioStream? = withContext(Dispatchers.IO) {
-        if (preferredQuality == QUALITY_YOUTUBE || title.isBlank() || artist.isBlank() ||
-            (isCoolingDown && !mornyeEndpointsOnly)
-        ) {
+        if (preferredQuality == QUALITY_YOUTUBE || title.isBlank() || artist.isBlank() || isCoolingDown) {
             return@withContext null
         }
 
@@ -834,10 +824,7 @@ class LosslessMusicApi @Inject constructor(
                 preferredQuality = preferredQuality,
                 excludedUrls = excludedUrls,
                 isDownload = isDownload,
-                mornyeEndpointsOnly = mornyeEndpointsOnly,
-                mornyeProviderId = mornyeProviderId,
                 strictLossless = strictLossless,
-                includeSflxPlugins = includeSflxPlugins,
             )
         }
     }
@@ -850,25 +837,8 @@ class LosslessMusicApi @Inject constructor(
         preferredQuality: Int,
         excludedUrls: Set<String>,
         isDownload: Boolean,
-        mornyeEndpointsOnly: Boolean = false,
-        mornyeProviderId: String? = null,
         strictLossless: Boolean = false,
-        includeSflxPlugins: Boolean = true,
     ): LosslessAudioStream? {
-        // Explicit "Mornye extensions" download type: only the configured
-        // Mornye-compatible endpoints and .sflx plugins are asked, never the addon/YouTube chain.
-        if (mornyeEndpointsOnly) {
-            return mornyeEndpointResolver.resolve(
-                title = title,
-                artist = artist,
-                expectedDurationSeconds = expectedDurationSeconds,
-                expectedAlbum = expectedAlbum,
-                preferredQuality = preferredQuality,
-                preferredProviderId = mornyeProviderId,
-                strictLossless = strictLossless,
-                includeSflxPlugins = includeSflxPlugins,
-            )?.takeIf { it.url.isNotBlank() && it.url !in excludedUrls }
-        }
         val allCreds = getAllEnabledCredentials()
         if (allCreds.isEmpty()) {
             return null
