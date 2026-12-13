@@ -317,6 +317,7 @@ class TrackDownloadManager internal constructor(
         }.getOrNull()
     }
     internal val activeKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    internal val autoRepairAttemptedKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     internal val activeJobs = ConcurrentHashMap<String, Job>()
     /** Shared with [downloadTrack] so a wipe can freeze admission before it snapshots jobs. */
     internal val admissionLock = Any()
@@ -359,6 +360,7 @@ class TrackDownloadManager internal constructor(
         track: DownloadedTrackEntity,
         qualityOverride: Int? = null,
         strictQuality: Boolean = false,
+        preResolvedStream: LosslessAudioStream? = null,
     ) {
         downloadTrack(
             title = track.title,
@@ -372,7 +374,51 @@ class TrackDownloadManager internal constructor(
             forceUpgrade = true,
             existingToReplace = track,
             strictQuality = strictQuality,
+            preResolvedStream = preResolvedStream,
         )
+    }
+
+    /**
+     * Automatically repairs a downloaded track if it is blank, corrupt, truncated,
+     * or fake-lossless. Uses [autoRepairAttemptedKeys] so a track whose upstream
+     * cannot be repaired is never re-queued in a loop during the same session.
+     */
+    fun autoRepairIfNeeded(track: DownloadedTrackEntity): Boolean {
+        val key = track.trackKey.ifBlank { makeDownloadKey(track.title, track.artist) }
+        if (key in activeKeys) return false
+        val target = track.mediaStoreUri?.takeIf { it.isNotBlank() } ?: track.filePath
+        val issue = com.lastwave.app.playback.AudioHeaderInspector.diagnoseAudioFile(
+            context = context,
+            targetUrl = target,
+            claimsLossless = track.isLossless,
+            formatBadge = track.formatBadge,
+            expectedDurationMs = track.durationMs.takeIf { it > 0L },
+        ) ?: return false
+        if (!autoRepairAttemptedKeys.add(key)) return false
+        android.util.Log.w(
+            "TrackDownloadManager",
+            "[AUTO-REPAIR] Detected $issue for '${track.title}' by '${track.artist}' (${track.formatBadge}); repairing",
+        )
+        val wantStrictLossless = track.isLossless || issue == com.lastwave.app.playback.AudioIntegrityIssue.FAKE_LOSSLESS
+        repairDownloadedTrack(
+            track = track,
+            qualityOverride = if (wantStrictLossless) LosslessMusicApi.QUALITY_MAX_HI_RES else null,
+            strictQuality = wantStrictLossless,
+        )
+        return true
+    }
+
+    internal fun scheduleAutoRepairScan(tracks: List<DownloadedTrackEntity>, maxRepairs: Int = 5) {
+        if (tracks.isEmpty()) return
+        applicationScope.launch(Dispatchers.IO) {
+            var repaired = 0
+            for (track in tracks) {
+                if (repaired >= maxRepairs) break
+                if (autoRepairIfNeeded(track)) {
+                    repaired++
+                }
+            }
+        }
     }
 
     private fun cacheCanvasForDownload(
@@ -644,6 +690,7 @@ class TrackDownloadManager internal constructor(
         track: DownloadedTrackEntity,
         targetQuality: Int? = null,
         strictQuality: Boolean = false,
+        preResolvedStream: LosslessAudioStream? = null,
     ) {
         val videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
             ?: extractYouTubeIdFromUrlOrPath(track.artworkUrl)
@@ -658,6 +705,7 @@ class TrackDownloadManager internal constructor(
             forceUpgrade = true,
             existingToReplace = track,
             strictQuality = strictQuality,
+            preResolvedStream = preResolvedStream,
         )
     }
 
@@ -730,6 +778,7 @@ class TrackDownloadManager internal constructor(
         forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
         strictQuality: Boolean = false,
+        preResolvedStream: LosslessAudioStream? = null,
     ) {
         val key = if ((forceUpgrade || forceReplace) && existingToReplace != null && existingToReplace.trackKey.isNotBlank()) {
             existingToReplace.trackKey
@@ -757,6 +806,7 @@ class TrackDownloadManager internal constructor(
                     forceReplace = forceReplace,
                     existingToReplace = existingToReplace,
                     strictQuality = strictQuality,
+                    preResolvedStream = preResolvedStream,
                 )
             }
             activeJobs[key] = job
@@ -778,6 +828,7 @@ class TrackDownloadManager internal constructor(
         forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
         strictQuality: Boolean = false,
+        preResolvedStream: LosslessAudioStream? = null,
     ) {
             // Bound the number of simultaneous downloads: each one holds
             // sockets, buffers and (during tagging) a decoded cover bitmap,
@@ -973,6 +1024,7 @@ class TrackDownloadManager internal constructor(
                         forceUpgrade
                     )
                 val allowYouTubeFallback =
+                    preResolvedStream == null &&
                     !effectiveStrictLossless &&
                     misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.LOSSLESS
 
@@ -1002,7 +1054,7 @@ class TrackDownloadManager internal constructor(
                 // 0. Reuse bytes already streamed/cached in MusicPlayer's SimpleCache when available
                 // and matching the requested quality tier (complete hit = 0 network bytes; partial hit = Range resume).
                 val cacheProvider = cachedPlaybackProvider
-                if (cacheProvider != null && !forceUpgrade && !forceReplace &&
+                if (cacheProvider != null && preResolvedStream == null && !forceUpgrade && !forceReplace &&
                     misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.YOUTUBE &&
                     !(misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS &&
                         requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
@@ -1099,7 +1151,7 @@ class TrackDownloadManager internal constructor(
                     }
                 }
 
-                val skipLosslessDueToCooldown = allowYouTubeFallback && losslessMusicApi.isCoolingDown
+                val skipLosslessDueToCooldown = preResolvedStream == null && allowYouTubeFallback && losslessMusicApi.isCoolingDown
                 if (!downloadSucceeded && !isYouTubeRequested && skipLosslessDueToCooldown) {
                     android.util.Log.i(
                         "TrackDownloadManager",
@@ -1109,9 +1161,14 @@ class TrackDownloadManager internal constructor(
                 }
 
                 if (!downloadSucceeded && !isYouTubeRequested && !skipLosslessDueToCooldown) {
-                    updateStage("Finding lossless stream…")
-                    val qualitiesToAttempt =
+                    updateStage(
+                        if (preResolvedStream != null) "Downloading selected quality…" else "Finding lossless stream…",
+                    )
+                    val qualitiesToAttempt = if (preResolvedStream != null) {
+                        listOf(requestedDownloadQuality)
+                    } else {
                         LosslessMusicApi.getLosslessDownloadAttemptOrder(requestedDownloadQuality, effectiveStrictLossless)
+                    }
                     for (downloadQuality in qualitiesToAttempt) {
                     // Spatial-tier veto: if the device cannot render spatial audio,
                     // fallback to stereo tiers unless the user explicitly configured
@@ -1130,21 +1187,23 @@ class TrackDownloadManager internal constructor(
                         val expectedDurationSec = callerDurationMs?.takeIf { it > 0 }?.let { (it / 1000L).toInt() }
                             ?: preloadedBestMatch?.durationSeconds?.takeIf { it > 0 }
                         // One retry: a transient blip must not kill the tier.
-                        var losslessStream: LosslessAudioStream? = null
-                        for (resolveAttempt in 0..1) {
-                            losslessStream = runCatching {
-                                losslessMusicApi.resolveStream(
-                                    title = finalTitle,
-                                    artist = finalArtist,
-                                    expectedDurationSeconds = expectedDurationSec,
-                                    expectedAlbum = resolvedAlbum,
-                                    preferredQuality = downloadQuality,
-                                    isDownload = true,
-                                    strictLossless = effectiveStrictLossless,
-                                )
-                            }.getOrNull()
-                            if (losslessStream != null) break
-                            if (resolveAttempt == 0) delay(400)
+                        var losslessStream: LosslessAudioStream? = preResolvedStream
+                        if (losslessStream == null) {
+                            for (resolveAttempt in 0..1) {
+                                losslessStream = runCatching {
+                                    losslessMusicApi.resolveStream(
+                                        title = finalTitle,
+                                        artist = finalArtist,
+                                        expectedDurationSeconds = expectedDurationSec,
+                                        expectedAlbum = resolvedAlbum,
+                                        preferredQuality = downloadQuality,
+                                        isDownload = true,
+                                        strictLossless = effectiveStrictLossless,
+                                    )
+                                }.getOrNull()
+                                if (losslessStream != null) break
+                                if (resolveAttempt == 0) delay(400)
+                            }
                         }
                         if (losslessStream != null && losslessStream.url.isBlank()) losslessStream = null
                         // Duration guard: never store a different
@@ -1412,6 +1471,26 @@ class TrackDownloadManager internal constructor(
                                                 "(${dashResult.completedSegments}/${dashResult.expectedSegments}); keeping ${bytesReadTotal} bytes",
                                         )
                                     }
+                                } else if (resolvedUrl!!.startsWith("file:", ignoreCase = true)) {
+                                    val stagedFile = java.io.File(java.net.URI(resolvedUrl!!))
+                                    if (!stagedFile.isFile || stagedFile.length() <= 0L) {
+                                        throw IllegalStateException("Plugin produced an empty file")
+                                    }
+                                    stagedFile.copyTo(rawFile, overwrite = true)
+                                    stagedFile.delete()
+                                    val inspected = AudioHeaderInspector.inspectLocalTrackQuality(
+                                        context = context,
+                                        targetUrl = rawFile.absolutePath,
+                                        fallbackMime = mimeType,
+                                        knownDurationMs = durationMs.takeIf { it > 0L },
+                                    )
+                                    isLossless = inspected.isLossless
+                                    if (inspected.badge.isNotBlank()) formatBadge = inspected.badge
+                                    mimeType = inspected.mimeType
+                                    val stagedExt = detectValidContainer(rawFile) ?: stagedFile.extension.lowercase()
+                                    if (stagedExt.isNotBlank()) extension = stagedExt
+                                    bytesReadTotal = rawFile.length()
+                                    totalBytesRecorded = bytesReadTotal
                                 } else {
                                     val transfer = downloadStreamWithProgress(
                                         downloadKey = key,

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
@@ -200,6 +201,7 @@ enum class TrackDownloadStatus {
 @HiltViewModel
 class DownloadMenuViewModel @Inject constructor(
     private val downloadManager: com.lastwave.app.data.download.TrackDownloadManager,
+    private val providerProber: com.lastwave.app.data.download.DownloadProviderProber,
     settingsPreferences: com.lastwave.app.data.local.SettingsPreferences,
     private val routeNavigator: com.lastwave.app.ui.navigation.AppRouteNavigator,
 ) : ViewModel() {
@@ -225,6 +227,26 @@ class DownloadMenuViewModel @Inject constructor(
         return TrackDownloadStatus.NOT_DOWNLOADED
     }
 
+    suspend fun probeProviders(
+        group: com.lastwave.app.data.download.DownloadSourceGroup,
+        title: String,
+        artist: String,
+        album: String?,
+        videoId: String?,
+        durationMs: Long?,
+    ): List<com.lastwave.app.data.download.ProbedProviderOption> = providerProber.probeProviders(
+        group = group,
+        title = title,
+        artist = artist,
+        album = album,
+        videoId = videoId,
+        durationMs = durationMs,
+    )
+
+    fun openProviderModules() {
+        routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.ProviderModules.route)
+    }
+
     fun download(
         title: String,
         artist: String,
@@ -234,6 +256,7 @@ class DownloadMenuViewModel @Inject constructor(
         durationMs: Long? = null,
         qualityOverride: Int? = null,
         strictQuality: Boolean = false,
+        preResolvedStream: com.lastwave.app.data.lossless.LosslessAudioStream? = null,
     ) {
         downloadManager.downloadTrack(
             title = title,
@@ -244,6 +267,7 @@ class DownloadMenuViewModel @Inject constructor(
             durationMs = durationMs,
             qualityOverride = qualityOverride,
             strictQuality = strictQuality,
+            preResolvedStream = preResolvedStream,
         )
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
@@ -257,6 +281,7 @@ class DownloadMenuViewModel @Inject constructor(
         durationMs: Long? = null,
         qualityOverride: Int,
         strictQuality: Boolean = false,
+        preResolvedStream: com.lastwave.app.data.lossless.LosslessAudioStream? = null,
     ) {
         downloadManager.downloadTrack(
             title = title,
@@ -268,6 +293,7 @@ class DownloadMenuViewModel @Inject constructor(
             qualityOverride = qualityOverride,
             forceUpgrade = true,
             strictQuality = strictQuality,
+            preResolvedStream = preResolvedStream,
         )
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
@@ -292,29 +318,46 @@ private fun downloadTierForQuality(context: android.content.Context, quality: In
     return tier
 }
 
+private enum class DownloadPickerStep {
+    SOURCE,
+    PROVIDERS,
+    QUALITIES,
+}
+
 @Composable
-internal fun LastWaveQualityPickerDialog(
-    title: String = stringResource(R.string.download_quality_picker_title),
+internal fun DownloadProviderQualityDialog(
+    title: String = stringResource(R.string.download_source_picker_title),
     subtitle: String? = null,
-    downloadQuality: Int,
     onDismiss: () -> Unit,
-    onSelectQuality: (qualityOverride: Int?, strictQuality: Boolean) -> Unit,
+    onProbeProviders: suspend (com.lastwave.app.data.download.DownloadSourceGroup) -> List<com.lastwave.app.data.download.ProbedProviderOption>,
+    onManagePlugins: (() -> Unit)? = null,
+    onSelectQuality: (com.lastwave.app.data.download.ProbedQualityOption) -> Unit,
 ) {
-    val options = listOf(
-        Triple(28, true, stringResource(R.string.menu_quality_atmos)),
-        Triple(27, true, "${stringResource(R.string.menu_quality_hires)} (24/192)"),
-        Triple(7, true, "${stringResource(R.string.menu_quality_hires)} (24/96)"),
-        Triple(6, true, stringResource(R.string.menu_quality_cd)),
-        Triple(5, false, stringResource(R.string.menu_quality_standard)),
-        Triple(-1, false, "${stringResource(R.string.menu_quality_youtube)} Music"),
-        Triple(null, false, stringResource(R.string.download_lastwave_auto)),
-    )
+    var step by remember { mutableStateOf(DownloadPickerStep.SOURCE) }
+    var selectedGroup by remember { mutableStateOf<com.lastwave.app.data.download.DownloadSourceGroup?>(null) }
+    var probing by remember { mutableStateOf(false) }
+    var providers by remember { mutableStateOf<List<com.lastwave.app.data.download.ProbedProviderOption>>(emptyList()) }
+    var selectedProvider by remember { mutableStateOf<com.lastwave.app.data.download.ProbedProviderOption?>(null) }
+
+    LaunchedEffect(selectedGroup) {
+        val group = selectedGroup ?: return@LaunchedEffect
+        probing = true
+        providers = emptyList()
+        providers = runCatching { onProbeProviders(group) }.getOrDefault(emptyList())
+        probing = false
+    }
+
+    val headerTitle = when (step) {
+        DownloadPickerStep.SOURCE -> title
+        DownloadPickerStep.PROVIDERS -> stringResource(R.string.download_providers_title)
+        DownloadPickerStep.QUALITIES -> selectedProvider?.displayName ?: stringResource(R.string.download_quality_picker_title)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title)
+                Text(headerTitle)
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         subtitle,
@@ -334,34 +377,179 @@ internal fun LastWaveQualityPickerDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                options.forEach { (q, strict, qLabel) ->
-                    val isCurrentDefault = q != null && q == downloadQuality
-                    Surface(
-                        onClick = { onSelectQuality(q, strict) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isCurrentDefault) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                    ) {
-                        Text(
-                            qLabel,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isCurrentDefault) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
+                when (step) {
+                    DownloadPickerStep.SOURCE -> {
+                        Surface(
+                            onClick = {
+                                selectedGroup = com.lastwave.app.data.download.DownloadSourceGroup.LASTWAVE
+                                step = DownloadPickerStep.PROVIDERS
                             },
-                        )
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.download_source_lastwave_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        stringResource(R.string.download_source_lastwave_sub),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                selectedGroup = com.lastwave.app.data.download.DownloadSourceGroup.PLUGINS
+                                step = DownloadPickerStep.PROVIDERS
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Extension, contentDescription = null)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.download_source_plugins_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        stringResource(R.string.download_source_plugins_sub),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    DownloadPickerStep.PROVIDERS -> {
+                        if (probing) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    stringResource(R.string.download_providers_probing),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        } else if (providers.isEmpty()) {
+                            Text(
+                                stringResource(R.string.download_providers_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                            if (selectedGroup == com.lastwave.app.data.download.DownloadSourceGroup.PLUGINS && onManagePlugins != null) {
+                                Surface(
+                                    onClick = onManagePlugins,
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                        Text(
+                                            stringResource(R.string.download_mornye_manage_plugins),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            stringResource(R.string.download_mornye_manage_plugins_sub),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            providers.forEach { provider ->
+                                Surface(
+                                    onClick = {
+                                        selectedProvider = provider
+                                        step = DownloadPickerStep.QUALITIES
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                        Text(
+                                            provider.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        if (provider.subtitle.isNotBlank()) {
+                                            Text(
+                                                provider.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    DownloadPickerStep.QUALITIES -> {
+                        val options = selectedProvider?.qualities.orEmpty()
+                        options.forEach { option ->
+                            Surface(
+                                onClick = { onSelectQuality(option) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                    Text(
+                                        option.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    if (!option.subtitle.isNullOrBlank()) {
+                                        Text(
+                                            option.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = {
+                    when (step) {
+                        DownloadPickerStep.SOURCE -> onDismiss()
+                        DownloadPickerStep.PROVIDERS -> {
+                            selectedGroup = null
+                            step = DownloadPickerStep.SOURCE
+                        }
+                        DownloadPickerStep.QUALITIES -> step = DownloadPickerStep.PROVIDERS
+                    }
+                },
+            ) {
                 Text(stringResource(R.string.common_cancel))
             }
         },
@@ -936,11 +1124,25 @@ fun TrackContextMenuSheet(
     }
 
     if (showQualityPickerDialog && target is TrackMenuTarget.Track && playableTrack != null) {
-        LastWaveQualityPickerDialog(
+        DownloadProviderQualityDialog(
             subtitle = target.name,
-            downloadQuality = downloadQuality,
             onDismiss = { showQualityPickerDialog = false },
-            onSelectQuality = { qualityOverride, strictQuality ->
+            onProbeProviders = { group ->
+                downloadViewModel.probeProviders(
+                    group = group,
+                    title = target.name,
+                    artist = target.artist,
+                    album = playableTrack.album,
+                    videoId = playableTrack.videoId,
+                    durationMs = playableTrack.durationMs,
+                )
+            },
+            onManagePlugins = {
+                showQualityPickerDialog = false
+                downloadViewModel.openProviderModules()
+                dismissMenu()
+            },
+            onSelectQuality = { option ->
                 showQualityPickerDialog = false
                 if (isDownloaded) {
                     downloadViewModel.upgrade(
@@ -950,8 +1152,9 @@ fun TrackContextMenuSheet(
                         artworkUrl = playableTrack.artworkUrl,
                         videoId = playableTrack.videoId,
                         durationMs = playableTrack.durationMs,
-                        qualityOverride = qualityOverride ?: downloadQuality.takeIf { it in 4..7 || it == 27 || it == 28 } ?: 27,
-                        strictQuality = strictQuality,
+                        qualityOverride = option.qualityTier,
+                        strictQuality = option.strictLossless,
+                        preResolvedStream = option.preResolvedStream,
                     )
                 } else {
                     downloadViewModel.download(
@@ -961,8 +1164,9 @@ fun TrackContextMenuSheet(
                         artworkUrl = playableTrack.artworkUrl,
                         videoId = playableTrack.videoId,
                         durationMs = playableTrack.durationMs,
-                        qualityOverride = qualityOverride,
-                        strictQuality = strictQuality,
+                        qualityOverride = option.qualityTier,
+                        strictQuality = option.strictLossless,
+                        preResolvedStream = option.preResolvedStream,
                     )
                 }
                 dismissMenu()

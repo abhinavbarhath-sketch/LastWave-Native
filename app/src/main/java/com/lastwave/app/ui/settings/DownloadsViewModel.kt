@@ -8,6 +8,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lastwave.app.data.download.AlternateDownloadFile
 import com.lastwave.app.data.download.CleanupCandidates
+import com.lastwave.app.data.download.DownloadProviderProber
+import com.lastwave.app.data.download.DownloadSourceGroup
+import com.lastwave.app.data.download.ProbedProviderOption
+import com.lastwave.app.data.download.ProbedQualityOption
 import com.lastwave.app.data.download.TrackDownloadManager
 import com.lastwave.app.data.download.UnwantedFileDeleteResult
 import com.lastwave.app.data.download.canDowngradeTrack
@@ -125,6 +129,7 @@ class DownloadsViewModel @Inject constructor(
     private val musicPlayer: MusicPlayer,
     private val settingsPreferences: com.lastwave.app.data.local.SettingsPreferences,
     private val networkMonitor: NetworkMonitor,
+    private val providerProber: DownloadProviderProber,
 ) : ViewModel() {
 
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
@@ -429,6 +434,18 @@ class DownloadsViewModel @Inject constructor(
         }
     }
 
+    suspend fun probeProviders(
+        group: DownloadSourceGroup,
+        track: DownloadedTrackEntity,
+    ): List<ProbedProviderOption> = providerProber.probeProviders(
+        group = group,
+        title = track.title,
+        artist = track.artist,
+        album = track.album.takeIf { it.isNotBlank() },
+        videoId = TrackDownloadManager.extractSongId(track.filePath),
+        durationMs = track.durationMs.takeIf { it > 0L },
+    )
+
     fun upgradeTrack(
         track: DownloadedTrackEntity,
         targetQuality: Int?,
@@ -441,6 +458,18 @@ class DownloadsViewModel @Inject constructor(
         )
     }
 
+    fun upgradeTrackWithOption(
+        track: DownloadedTrackEntity,
+        option: ProbedQualityOption,
+    ) {
+        downloadManager.upgradeTrack(
+            track = track,
+            targetQuality = option.qualityTier,
+            strictQuality = option.strictLossless,
+            preResolvedStream = option.preResolvedStream,
+        )
+    }
+
     fun repairTrack(
         track: DownloadedTrackEntity,
         targetQuality: Int? = null,
@@ -450,6 +479,18 @@ class DownloadsViewModel @Inject constructor(
             track = track,
             qualityOverride = targetQuality,
             strictQuality = strictQuality,
+        )
+    }
+
+    fun repairTrackWithOption(
+        track: DownloadedTrackEntity,
+        option: ProbedQualityOption,
+    ) {
+        downloadManager.repairDownloadedTrack(
+            track = track,
+            qualityOverride = option.qualityTier,
+            strictQuality = option.strictLossless,
+            preResolvedStream = option.preResolvedStream,
         )
     }
 

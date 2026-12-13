@@ -8,6 +8,13 @@ import java.io.File
 import java.io.InputStream
 import kotlin.math.pow
 
+enum class AudioIntegrityIssue {
+    MISSING_OR_BLANK,
+    CORRUPT_HEADER,
+    FAKE_LOSSLESS,
+    TRUNCATED,
+}
+
 data class LocalAudioInspection(
     val mimeType: String,
     val badge: String,
@@ -150,13 +157,14 @@ object AudioHeaderInspector {
         }
 
         val m = effectiveMime.lowercase()
-        val isAlac = header?.containerLabel == "ALAC" || decodedLower.endsWith(".alac")
-        val isAiff = header?.containerLabel == "AIFF" || m.contains("aiff") ||
-            decodedLower.endsWith(".aiff") || decodedLower.endsWith(".aif") || decodedLower.endsWith(".aifc")
-        val isWav = header?.containerLabel == "WAV" || m.contains("wav") ||
-            decodedLower.endsWith(".wav") || decodedLower.endsWith(".wave")
-        val isFlac = header?.containerLabel == "FLAC" || m.contains("flac") || decodedLower.endsWith(".flac")
-        val isLossless = (header?.isLossless == true) || isFlac || isWav || isAiff || isAlac
+        val headerConfirmsLossy = header != null && !header.isLossless
+        val isAlac = header?.containerLabel == "ALAC" || (!headerConfirmsLossy && decodedLower.endsWith(".alac"))
+        val isAiff = header?.containerLabel == "AIFF" || (!headerConfirmsLossy && (m.contains("aiff") ||
+            decodedLower.endsWith(".aiff") || decodedLower.endsWith(".aif") || decodedLower.endsWith(".aifc")))
+        val isWav = header?.containerLabel == "WAV" || (!headerConfirmsLossy && (m.contains("wav") ||
+            decodedLower.endsWith(".wav") || decodedLower.endsWith(".wave")))
+        val isFlac = header?.containerLabel == "FLAC" || (!headerConfirmsLossy && (m.contains("flac") || decodedLower.endsWith(".flac")))
+        val isLossless = (header?.isLossless == true) || (!headerConfirmsLossy && (isFlac || isWav || isAiff || isAlac))
 
         val containerName = when {
             isAiff -> "AIFF"
@@ -196,6 +204,82 @@ object AudioHeaderInspector {
             bitrateKbps = bitrateKbps,
             durationMs = fileDurationMs ?: knownDurationMs?.takeIf { it > 0L },
         )
+    }
+
+    /**
+     * Checks whether a local/SAF audio file is blank, corrupt, truncated, or
+     * "fake lossless" (claims FLAC/lossless/hi-res via DB metadata or extension
+     * while the actual payload is lossy or impossibly low bitrate).
+     */
+    fun diagnoseAudioFile(
+        context: Context,
+        targetUrl: String,
+        claimsLossless: Boolean = false,
+        formatBadge: String? = null,
+        expectedDurationMs: Long? = null,
+    ): AudioIntegrityIssue? {
+        if (targetUrl.isBlank()) return AudioIntegrityIssue.MISSING_OR_BLANK
+        val minBytes = 16_384L
+        if (!targetUrl.startsWith("content://")) {
+            val f = File(targetUrl.removePrefix("file://"))
+            if (!f.isFile || f.length() < minBytes) return AudioIntegrityIssue.MISSING_OR_BLANK
+        } else {
+            val size = runCatching {
+                context.contentResolver.openAssetFileDescriptor(Uri.parse(targetUrl), "r")?.use { it.length }
+            }.getOrNull()
+            if (size != null && size >= 0L && size < minBytes) return AudioIntegrityIssue.MISSING_OR_BLANK
+        }
+
+        val header = inspect(context, targetUrl)
+        val inspected = inspectLocalTrackQuality(
+            context = context,
+            targetUrl = targetUrl,
+            knownDurationMs = null,
+        )
+        val actualDurationMs = inspected.durationMs ?: 0L
+        if (header == null && actualDurationMs <= 0L) {
+            return AudioIntegrityIssue.CORRUPT_HEADER
+        }
+        if (actualDurationMs <= 0L && !targetUrl.startsWith("content://")) {
+            // Even if header parsed, zero-duration files play blank.
+            val f = File(targetUrl.removePrefix("file://"))
+            if (f.length() < 64_000L) return AudioIntegrityIssue.MISSING_OR_BLANK
+        }
+
+        val lower = targetUrl.lowercase()
+        val badgeUpper = formatBadge.orEmpty().uppercase()
+        val badgeClaimsLossless = badgeUpper.contains("FLAC") ||
+            badgeUpper.contains("ALAC") ||
+            badgeUpper.contains("WAV") ||
+            badgeUpper.contains("AIFF") ||
+            badgeUpper.contains("HI-RES") ||
+            badgeUpper.contains("24/") ||
+            badgeUpper.contains("16/")
+        val extClaimsLossless = lower.endsWith(".flac") ||
+            lower.endsWith(".wav") ||
+            lower.endsWith(".alac") ||
+            lower.endsWith(".aiff") ||
+            lower.endsWith(".aif")
+        if (claimsLossless || badgeClaimsLossless || extClaimsLossless) {
+            if (header != null && !header.isLossless) {
+                return AudioIntegrityIssue.FAKE_LOSSLESS
+            }
+            if (!inspected.isLossless) {
+                return AudioIntegrityIssue.FAKE_LOSSLESS
+            }
+            val kbps = inspected.bitrateKbps ?: 0
+            if (actualDurationMs > 30_000L && kbps in 1..200) {
+                return AudioIntegrityIssue.FAKE_LOSSLESS
+            }
+        }
+
+        val expected = expectedDurationMs?.takeIf { it > 45_000L }
+        if (expected != null && actualDurationMs > 0L) {
+            if (actualDurationMs < 12_000L || actualDurationMs < expected / 2L) {
+                return AudioIntegrityIssue.TRUNCATED
+            }
+        }
+        return null
     }
 
     fun inspectStream(input: InputStream, hint: String = ""): AudioHeaderInfo? {

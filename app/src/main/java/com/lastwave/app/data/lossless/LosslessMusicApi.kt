@@ -57,6 +57,12 @@ data class BackendCredentials(
     val isAddon: Boolean = false,
 )
 
+data class ProbedAddonProvider(
+    val providerId: String,
+    val displayName: String,
+    val streamsByQuality: List<Pair<Int, LosslessAudioStream>>,
+)
+
 /** URI or inline MPD extracted from `/trackManifests`. */
 data class AtmosManifestRef(
     val mpdUri: String? = null,
@@ -890,6 +896,89 @@ class LosslessMusicApi @Inject constructor(
     }
 
     /**
+     * Probes every enabled HTTP addon in parallel for [title] by [artist],
+     * returning only addons that matched the track along with the distinct
+     * quality tiers that actually resolved.
+     */
+    suspend fun probeEnabledAddons(
+        title: String,
+        artist: String,
+        expectedDurationSeconds: Int? = null,
+        expectedAlbum: String? = null,
+    ): List<ProbedAddonProvider> = withContext(Dispatchers.IO) {
+        if (title.isBlank() || artist.isBlank()) return@withContext emptyList()
+        val allCreds = getAllEnabledCredentials()
+        if (allCreds.isEmpty()) return@withContext emptyList()
+        val tiers = listOf(
+            QUALITY_DOLBY_ATMOS,
+            QUALITY_MAX_HI_RES,
+            QUALITY_HI_RES_96,
+            QUALITY_CD_LOSSLESS,
+            QUALITY_MP3_320,
+        )
+        val namesByUrl = settingsPreferences.settings.first().httpAddons
+            .associate { it.url.trim().trimEnd('/') to it.name.trim() }
+        coroutineScope {
+            allCreds.mapIndexed { index, creds ->
+                async {
+                    withTimeoutOrNull(9_000L) {
+                        val resolvedPerTier = tiers.map { tier ->
+                            async {
+                                val stream = runCatching {
+                                    resolveFromAddon(
+                                        creds = creds,
+                                        title = title,
+                                        artist = artist,
+                                        expectedDurationSeconds = expectedDurationSeconds,
+                                        expectedAlbum = expectedAlbum,
+                                        preferredQuality = tier,
+                                        excludedUrls = emptySet(),
+                                        isDownload = true,
+                                    )
+                                }.getOrNull()
+                                if (stream == null || stream.url.isBlank()) return@async null
+                                // Filter out downgrades if we asked for a lossless tier and got lossy.
+                                val isLosslessTier = tier in setOf(
+                                    QUALITY_DOLBY_ATMOS,
+                                    QUALITY_MAX_HI_RES,
+                                    QUALITY_HI_RES_96,
+                                    QUALITY_CD_LOSSLESS,
+                                )
+                                val looksLossy = stream.mimeType.contains("mpeg", ignoreCase = true) ||
+                                    stream.mimeType.contains("mp3", ignoreCase = true) ||
+                                    stream.mimeType.contains("opus", ignoreCase = true) ||
+                                    stream.mimeType.contains("ogg", ignoreCase = true) ||
+                                    stream.mimeType.contains("webm", ignoreCase = true) ||
+                                    (stream.mimeType.contains("mp4", ignoreCase = true) &&
+                                        stream.bitDepth == 0 &&
+                                        stream.audioCodec?.contains("ALAC", ignoreCase = true) != true &&
+                                        tier != QUALITY_DOLBY_ATMOS)
+                                if (isLosslessTier && looksLossy) return@async null
+                                tier to stream
+                            }
+                        }.awaitAll().filterNotNull()
+
+                        if (resolvedPerTier.isEmpty()) return@withTimeoutOrNull null
+                        val seenUrls = HashSet<String>()
+                        val distinctStreams = resolvedPerTier.filter { (_, s) -> seenUrls.add(s.url) }
+                        val hostLabel = runCatching { java.net.URI(creds.baseUrl).host }.getOrNull()
+                            ?.takeIf { it.isNotBlank() } ?: "Addon ${index + 1}"
+                        val configuredName = namesByUrl[creds.baseUrl.trim().trimEnd('/')]
+                            ?.takeIf { it.isNotBlank() }
+                        val displayName = configuredName ?: distinctStreams.firstOrNull()?.second?.sourceName
+                            ?.takeIf { it.isNotBlank() } ?: hostLabel
+                        ProbedAddonProvider(
+                            providerId = "lw_addon:$index:${creds.baseUrl}",
+                            displayName = displayName,
+                            streamsByQuality = distinctStreams,
+                        )
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    /**
      * "Order" mode: addons are asked one after another in the user's order; each one but
      * the last gets [ADDON_TURN_MS] before the next is asked. The first stream found plays.
      */
@@ -1526,11 +1615,6 @@ class LosslessMusicApi @Inject constructor(
         }
         return null
     }
-
-
-
-
-
 
     private suspend fun fetchCandidateStream(
         addonClient: AddonClient,

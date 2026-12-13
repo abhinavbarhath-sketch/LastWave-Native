@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Album
@@ -551,6 +552,7 @@ internal fun ChangeQualityDialog(
     onConfirmQuality: (targetQuality: Int) -> Unit,
     onConfirmFile: (AlternateDownloadFile) -> Unit,
     onDeleteFile: (AlternateDownloadFile) -> Unit,
+    onChooseSource: (() -> Unit)? = null,
 ) {
     val currentRank = qualityRankOf(track)
     val allTiers = listOf(
@@ -680,6 +682,17 @@ internal fun ChangeQualityDialog(
                     stringResource(com.lastwave.app.R.string.dl_change_quality_single),
                     fontWeight = FontWeight.Bold,
                 )
+            }
+            if (onChooseSource != null) {
+                OutlinedButton(
+                    onClick = onChooseSource,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Text(stringResource(com.lastwave.app.R.string.dl_choose_source))
+                }
             }
         }
     }
