@@ -349,6 +349,15 @@
     <string name="mornye_folder_hint">Folder under Music/ where Mornye saves downloads</string>
     <string name="menu_download_choose_source">Download</string>
     <string name="download_source_picker_title">Choose download source</string>
+    <string name="dl_choose_source">Choose source (LastWave / Mornye)</string>
+    <string name="download_mornye_provider_title">Choose Mornye provider</string>
+    <string name="download_mornye_quality_title">Choose quality</string>
+    <string name="download_mornye_provider_auto">Auto (all enabled)</string>
+    <string name="download_mornye_provider_auto_sub">Try enabled .sflx plugins, then Tidal/Qobuz</string>
+    <string name="download_mornye_provider_tidal">Tidal (Mornye)</string>
+    <string name="download_mornye_provider_tidal_sub">Built-in Tidal or configured hifi-api</string>
+    <string name="download_mornye_provider_qobuz">Qobuz (Mornye)</string>
+    <string name="download_mornye_provider_qobuz_sub">Configured qobuz-rest-api endpoint</string>
     <string name="download_source_lastwave_title">LastWave</string>
     <string name="download_source_lastwave_sub">Built-in downloaders • %1$s</string>
     <string name="download_source_mornye_ext_title">Mornye extensions &amp; plugins</string>

@@ -239,6 +239,7 @@ class DownloadMenuViewModel @Inject constructor(
         durationMs: Long? = null,
         qualityOverride: Int? = null,
         mornyeEndpointsOnly: Boolean = false,
+        mornyeProviderId: String? = null,
     ) {
         downloadManager.downloadTrack(
             title = title,
@@ -249,6 +250,7 @@ class DownloadMenuViewModel @Inject constructor(
             durationMs = durationMs,
             qualityOverride = qualityOverride,
             mornyeEndpointsOnly = mornyeEndpointsOnly,
+            mornyeProviderId = mornyeProviderId,
         )
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
@@ -262,6 +264,7 @@ class DownloadMenuViewModel @Inject constructor(
         durationMs: Long? = null,
         qualityOverride: Int,
         mornyeEndpointsOnly: Boolean = false,
+        mornyeProviderId: String? = null,
     ) {
         downloadManager.downloadTrack(
             title = title,
@@ -273,6 +276,7 @@ class DownloadMenuViewModel @Inject constructor(
             qualityOverride = qualityOverride,
             forceUpgrade = true,
             mornyeEndpointsOnly = mornyeEndpointsOnly,
+            mornyeProviderId = mornyeProviderId,
         )
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
@@ -297,18 +301,30 @@ private fun downloadTierForQuality(context: android.content.Context, quality: In
     return tier
 }
 
+private enum class DownloadPickerStep {
+    SOURCE,
+    LASTWAVE_QUALITY,
+    MORNYE_PROVIDER,
+    MORNYE_QUALITY,
+}
+
 @Composable
-private fun DownloadSourcePickerDialog(
+internal fun DownloadSourcePickerDialog(
     downloadQuality: Int,
     downloadTier: String,
     mornyeInstalled: Boolean,
     mornyeFolder: String,
+    installedPlugins: List<com.lastwave.app.data.mornye.InstalledMornyePlugin>,
+    mornyeQobuzConfigured: Boolean,
+    alwaysAskLastWaveQuality: Boolean = false,
     onDismiss: () -> Unit,
     onSelectLastWave: (qualityOverride: Int?) -> Unit,
-    onSelectMornyeExtensions: () -> Unit,
+    onSelectMornyeExtensions: (providerId: String?, qualityOverride: Int) -> Unit,
     onSelectMornyeApp: () -> Unit,
 ) {
-    var showQualityChoices by remember { mutableStateOf(false) }
+    var step by remember { mutableStateOf(DownloadPickerStep.SOURCE) }
+    var selectedMornyeProviderId by remember { mutableStateOf<String?>(null) }
+
     val qualityOptions = listOf(
         28 to stringResource(R.string.menu_quality_atmos),
         27 to "${stringResource(R.string.menu_quality_hires)} (24/192)",
@@ -318,111 +334,245 @@ private fun DownloadSourcePickerDialog(
         4 to stringResource(R.string.menu_quality_saver),
         -1 to "${stringResource(R.string.menu_quality_youtube)} Music",
     )
+    val mornyeQualityOptions = listOf(
+        27 to "${stringResource(R.string.menu_quality_hires)} (24/192)",
+        7 to "${stringResource(R.string.menu_quality_hires)} (24/96)",
+        6 to stringResource(R.string.menu_quality_cd),
+        5 to stringResource(R.string.menu_quality_standard),
+        4 to stringResource(R.string.menu_quality_saver),
+    )
+
+    val titleRes = when (step) {
+        DownloadPickerStep.SOURCE -> R.string.download_source_picker_title
+        DownloadPickerStep.LASTWAVE_QUALITY, DownloadPickerStep.MORNYE_QUALITY -> R.string.download_mornye_quality_title
+        DownloadPickerStep.MORNYE_PROVIDER -> R.string.download_mornye_provider_title
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.download_source_picker_title)) },
+        title = { Text(stringResource(titleRes)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!showQualityChoices) {
-                    Surface(
-                        onClick = {
-                            if (downloadQuality == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME) {
-                                showQualityChoices = true
-                            } else {
-                                onSelectLastWave(null)
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    stringResource(R.string.download_source_lastwave_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    stringResource(R.string.download_source_lastwave_sub, downloadTier),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        onClick = onSelectMornyeExtensions,
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.Extension, contentDescription = null)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    stringResource(R.string.download_source_mornye_ext_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    stringResource(R.string.download_source_mornye_ext_sub),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        onClick = onSelectMornyeApp,
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.HighQuality, contentDescription = null)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    stringResource(R.string.download_source_mornye_app_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    if (mornyeInstalled) {
-                                        stringResource(R.string.download_source_mornye_app_sub, mornyeFolder)
-                                    } else {
-                                        stringResource(R.string.download_source_mornye_app_not_installed)
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    qualityOptions.forEach { (q, qLabel) ->
+                when (step) {
+                    DownloadPickerStep.SOURCE -> {
                         Surface(
-                            onClick = { onSelectLastWave(q) },
+                            onClick = {
+                                if (alwaysAskLastWaveQuality || downloadQuality == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME) {
+                                    step = DownloadPickerStep.LASTWAVE_QUALITY
+                                } else {
+                                    onSelectLastWave(null)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.download_source_lastwave_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        stringResource(R.string.download_source_lastwave_sub, downloadTier),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = { step = DownloadPickerStep.MORNYE_PROVIDER },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Extension, contentDescription = null)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.download_source_mornye_ext_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        stringResource(R.string.download_source_mornye_ext_sub),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = onSelectMornyeApp,
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.HighQuality, contentDescription = null)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.download_source_mornye_app_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        if (mornyeInstalled) {
+                                            stringResource(R.string.download_source_mornye_app_sub, mornyeFolder)
+                                        } else {
+                                            stringResource(R.string.download_source_mornye_app_not_installed)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    DownloadPickerStep.LASTWAVE_QUALITY -> {
+                        qualityOptions.forEach { (q, qLabel) ->
+                            Surface(
+                                onClick = { onSelectLastWave(q) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Text(
+                                    qLabel,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+
+                    DownloadPickerStep.MORNYE_PROVIDER -> {
+                        Surface(
+                            onClick = {
+                                selectedMornyeProviderId = null
+                                step = DownloadPickerStep.MORNYE_QUALITY
+                            },
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
-                            Text(
-                                qLabel,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text(
+                                    stringResource(R.string.download_mornye_provider_auto),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    stringResource(R.string.download_mornye_provider_auto_sub),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        installedPlugins
+                            .filter { it.enabled && it.isDownloadProvider }
+                            .forEach { plugin ->
+                                Surface(
+                                    onClick = {
+                                        selectedMornyeProviderId = plugin.id
+                                        step = DownloadPickerStep.MORNYE_QUALITY
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                        Text(
+                                            "${plugin.displayName} (.sflx)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            if (plugin.needsCustomEndpointOrMornyeApp && !plugin.hasCustomEndpointConfigured) {
+                                                stringResource(R.string.mornye_plugins_needs_endpoint)
+                                            } else {
+                                                stringResource(R.string.mornye_plugins_ready)
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+
+                        Surface(
+                            onClick = {
+                                selectedMornyeProviderId = com.lastwave.app.data.mornye.MornyeEndpointResolver.PROVIDER_TIDAL
+                                step = DownloadPickerStep.MORNYE_QUALITY
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text(
+                                    stringResource(R.string.download_mornye_provider_tidal),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    stringResource(R.string.download_mornye_provider_tidal_sub),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        if (mornyeQobuzConfigured) {
+                            Surface(
+                                onClick = {
+                                    selectedMornyeProviderId = com.lastwave.app.data.mornye.MornyeEndpointResolver.PROVIDER_QOBUZ
+                                    step = DownloadPickerStep.MORNYE_QUALITY
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Text(
+                                        stringResource(R.string.download_mornye_provider_qobuz),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        stringResource(R.string.download_mornye_provider_qobuz_sub),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    DownloadPickerStep.MORNYE_QUALITY -> {
+                        mornyeQualityOptions.forEach { (q, qLabel) ->
+                            Surface(
+                                onClick = { onSelectMornyeExtensions(selectedMornyeProviderId, q) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Text(
+                                    qLabel,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
                         }
                     }
                 }
@@ -430,7 +580,17 @@ private fun DownloadSourcePickerDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = { if (showQualityChoices) showQualityChoices = false else onDismiss() }) {
+            TextButton(
+                onClick = {
+                    when (step) {
+                        DownloadPickerStep.SOURCE -> onDismiss()
+                        DownloadPickerStep.LASTWAVE_QUALITY, DownloadPickerStep.MORNYE_PROVIDER ->
+                            step = DownloadPickerStep.SOURCE
+                        DownloadPickerStep.MORNYE_QUALITY ->
+                            step = DownloadPickerStep.MORNYE_PROVIDER
+                    }
+                },
+            ) {
                 Text(stringResource(R.string.common_cancel))
             }
         },
@@ -670,6 +830,7 @@ class TrackLinkViewModel @Inject constructor(
 @HiltViewModel
 class MornyeMenuViewModel @Inject constructor(
     private val mornyeBridge: com.lastwave.app.data.mornye.MornyeBridge,
+    private val mornyeSflxRepository: com.lastwave.app.data.mornye.MornyeSflxRepository,
     private val innerTube: com.lastwave.app.data.music.InnerTubeMusicApi,
     settingsPreferences: com.lastwave.app.data.local.SettingsPreferences,
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
@@ -679,6 +840,12 @@ class MornyeMenuViewModel @Inject constructor(
 
     val mornyeEnabled: StateFlow<Boolean> = settingsPreferences.mornyeEnabled
     val mornyeFolder: StateFlow<String> = settingsPreferences.mornyeFolder
+    val installedMornyePlugins: StateFlow<List<com.lastwave.app.data.mornye.InstalledMornyePlugin>> =
+        mornyeSflxRepository.installedPlugins
+
+    val mornyeQobuzConfigured: StateFlow<Boolean> = settingsPreferences.settings
+        .map { it.mornyeQobuzEndpoint.isNotBlank() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** True when at least one Mornye-extension endpoint (Tidal/Qobuz) is set. */
     val mornyeEndpointsConfigured: StateFlow<Boolean> = settingsPreferences.settings
@@ -842,6 +1009,8 @@ fun TrackContextMenuSheet(
     val mornyeInstalled by mornyeViewModel.mornyeInstalled.collectAsStateWithLifecycle()
     val mornyeEnabled by mornyeViewModel.mornyeEnabled.collectAsStateWithLifecycle()
     val mornyeFolder by mornyeViewModel.mornyeFolder.collectAsStateWithLifecycle()
+    val installedMornyePlugins by mornyeViewModel.installedMornyePlugins.collectAsStateWithLifecycle()
+    val mornyeQobuzConfigured by mornyeViewModel.mornyeQobuzConfigured.collectAsStateWithLifecycle()
     val mornyeEndpointsConfigured by mornyeViewModel.mornyeEndpointsConfigured.collectAsStateWithLifecycle()
     var isDownloaded by remember(target) { mutableStateOf(false) }
 
@@ -1098,31 +1267,62 @@ fun TrackContextMenuSheet(
             downloadTier = downloadTier,
             mornyeInstalled = mornyeInstalled,
             mornyeFolder = mornyeFolder,
+            installedPlugins = installedMornyePlugins,
+            mornyeQobuzConfigured = mornyeQobuzConfigured,
+            alwaysAskLastWaveQuality = isDownloaded,
             onDismiss = { showDownloadSourceDialog = false },
             onSelectLastWave = { qualityOverride ->
                 showDownloadSourceDialog = false
-                downloadViewModel.download(
-                    title = target.name,
-                    artist = target.artist,
-                    album = playableTrack.album,
-                    artworkUrl = playableTrack.artworkUrl,
-                    videoId = playableTrack.videoId,
-                    durationMs = playableTrack.durationMs,
-                    qualityOverride = qualityOverride,
-                )
+                if (isDownloaded) {
+                    downloadViewModel.upgrade(
+                        title = target.name,
+                        artist = target.artist,
+                        album = playableTrack.album,
+                        artworkUrl = playableTrack.artworkUrl,
+                        videoId = playableTrack.videoId,
+                        durationMs = playableTrack.durationMs,
+                        qualityOverride = qualityOverride ?: downloadQuality.takeIf { it in 4..7 || it == 27 || it == 28 } ?: 27,
+                    )
+                } else {
+                    downloadViewModel.download(
+                        title = target.name,
+                        artist = target.artist,
+                        album = playableTrack.album,
+                        artworkUrl = playableTrack.artworkUrl,
+                        videoId = playableTrack.videoId,
+                        durationMs = playableTrack.durationMs,
+                        qualityOverride = qualityOverride,
+                    )
+                }
                 dismissMenu()
             },
-            onSelectMornyeExtensions = {
+            onSelectMornyeExtensions = { providerId, qualityOverride ->
                 showDownloadSourceDialog = false
-                downloadViewModel.download(
-                    title = target.name,
-                    artist = target.artist,
-                    album = playableTrack.album,
-                    artworkUrl = playableTrack.artworkUrl,
-                    videoId = playableTrack.videoId,
-                    durationMs = playableTrack.durationMs,
-                    mornyeEndpointsOnly = true,
-                )
+                if (isDownloaded) {
+                    downloadViewModel.upgrade(
+                        title = target.name,
+                        artist = target.artist,
+                        album = playableTrack.album,
+                        artworkUrl = playableTrack.artworkUrl,
+                        videoId = playableTrack.videoId,
+                        durationMs = playableTrack.durationMs,
+                        qualityOverride = qualityOverride,
+                        mornyeEndpointsOnly = true,
+                        mornyeProviderId = providerId,
+                    )
+                } else {
+                    downloadViewModel.download(
+                        title = target.name,
+                        artist = target.artist,
+                        album = playableTrack.album,
+                        artworkUrl = playableTrack.artworkUrl,
+                        videoId = playableTrack.videoId,
+                        durationMs = playableTrack.durationMs,
+                        qualityOverride = qualityOverride,
+                        mornyeEndpointsOnly = true,
+                        mornyeProviderId = providerId,
+                    )
+                }
                 dismissMenu()
             },
             onSelectMornyeApp = {
@@ -1280,14 +1480,23 @@ private fun ColumnScope.RedesignedTrackMenuContent(
                     if (!isLocalFile) {
                         add {
                             when {
-                                isDownloaded -> DownloadedUpgradeMenuAction(enabled = !dismissing) { quality ->
-                                    downloadViewModel.upgrade(
-                                        title = t.name, artist = t.artist, album = playable.album,
-                                        artworkUrl = playable.artworkUrl, videoId = playable.videoId,
-                                        durationMs = playable.durationMs,
-                                        qualityOverride = quality,
+                                isDownloaded -> if (isSong) {
+                                    MenuActionRow(
+                                        Icons.Rounded.HighQuality,
+                                        stringResource(R.string.menu_upgrade_quality),
+                                        enabled = !dismissing,
+                                        onClick = openDownloadSourcePicker,
                                     )
-                                    dismissMenu()
+                                } else {
+                                    DownloadedUpgradeMenuAction(enabled = !dismissing) { quality ->
+                                        downloadViewModel.upgrade(
+                                            title = t.name, artist = t.artist, album = playable.album,
+                                            artworkUrl = playable.artworkUrl, videoId = playable.videoId,
+                                            durationMs = playable.durationMs,
+                                            qualityOverride = quality,
+                                        )
+                                        dismissMenu()
+                                    }
                                 }
                                 isDownloading -> MenuActionRow(
                                     Icons.Rounded.Download, stringResource(R.string.menu_downloading),
@@ -1587,17 +1796,27 @@ private fun ColumnScope.ClassicTrackMenuContent(
                 if (!isLocalFile) add { pos ->
                     when {
                         isDownloaded -> {
-                            DownloadedUpgradeMenuAction(position = pos, enabled = !dismissing) { quality ->
-                                downloadViewModel.upgrade(
-                                    title = t.name,
-                                    artist = t.artist,
-                                    album = playable.album,
-                                    artworkUrl = playable.artworkUrl,
-                                    videoId = playable.videoId,
-                                    durationMs = playable.durationMs,
-                                    qualityOverride = quality,
+                            if (isSong) {
+                                ClassicMenuActionRow(
+                                    Icons.Rounded.HighQuality,
+                                    stringResource(R.string.menu_upgrade_quality),
+                                    position = pos,
+                                    enabled = !dismissing,
+                                    onClick = openDownloadSourcePicker,
                                 )
-                                dismissMenu()
+                            } else {
+                                DownloadedUpgradeMenuAction(position = pos, enabled = !dismissing) { quality ->
+                                    downloadViewModel.upgrade(
+                                        title = t.name,
+                                        artist = t.artist,
+                                        album = playable.album,
+                                        artworkUrl = playable.artworkUrl,
+                                        videoId = playable.videoId,
+                                        durationMs = playable.durationMs,
+                                        qualityOverride = quality,
+                                    )
+                                    dismissMenu()
+                                }
                             }
                         }
                         isDownloading -> {

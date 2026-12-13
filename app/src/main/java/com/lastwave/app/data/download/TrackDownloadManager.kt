@@ -353,7 +353,12 @@ class TrackDownloadManager internal constructor(
     suspend fun clearAllDownloadsWithConsent(): ClearAllDownloadsResult = clearAllDownloadsWithConsentImpl()
     suspend fun finishConsentedClearAllDownloads(tracks: List<DownloadedTrackEntity>): Boolean = finishConsentedClearAllDownloadsImpl(tracks)
 
-    fun repairDownloadedTrack(track: DownloadedTrackEntity) {
+    fun repairDownloadedTrack(
+        track: DownloadedTrackEntity,
+        qualityOverride: Int? = null,
+        mornyeEndpointsOnly: Boolean = false,
+        mornyeProviderId: String? = null,
+    ) {
         downloadTrack(
             title = track.title,
             artist = track.artist,
@@ -362,8 +367,11 @@ class TrackDownloadManager internal constructor(
             videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
                 ?: extractYouTubeIdFromUrlOrPath(track.artworkUrl),
             durationMs = track.durationMs.takeIf { it > 0L },
+            qualityOverride = qualityOverride,
             forceUpgrade = true,
             existingToReplace = track,
+            mornyeEndpointsOnly = mornyeEndpointsOnly,
+            mornyeProviderId = mornyeProviderId,
         )
     }
 
@@ -678,6 +686,8 @@ class TrackDownloadManager internal constructor(
     fun upgradeTrack(
         track: DownloadedTrackEntity,
         targetQuality: Int? = null,
+        mornyeEndpointsOnly: Boolean = false,
+        mornyeProviderId: String? = null,
     ) {
         val videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
             ?: extractYouTubeIdFromUrlOrPath(track.artworkUrl)
@@ -691,6 +701,8 @@ class TrackDownloadManager internal constructor(
             qualityOverride = targetQuality,
             forceUpgrade = true,
             existingToReplace = track,
+            mornyeEndpointsOnly = mornyeEndpointsOnly,
+            mornyeProviderId = mornyeProviderId,
         )
     }
 
@@ -763,6 +775,7 @@ class TrackDownloadManager internal constructor(
         forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
         mornyeEndpointsOnly: Boolean = false,
+        mornyeProviderId: String? = null,
     ) {
         val key = if ((forceUpgrade || forceReplace) && existingToReplace != null && existingToReplace.trackKey.isNotBlank()) {
             existingToReplace.trackKey
@@ -790,6 +803,7 @@ class TrackDownloadManager internal constructor(
                     forceReplace = forceReplace,
                     existingToReplace = existingToReplace,
                     mornyeEndpointsOnly = mornyeEndpointsOnly,
+                    mornyeProviderId = mornyeProviderId,
                 )
             }
             activeJobs[key] = job
@@ -811,6 +825,7 @@ class TrackDownloadManager internal constructor(
         forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
         mornyeEndpointsOnly: Boolean = false,
+        mornyeProviderId: String? = null,
     ) {
             // Bound the number of simultaneous downloads: each one holds
             // sockets, buffers and (during tagging) a decoded cover bitmap,
@@ -1165,6 +1180,7 @@ class TrackDownloadManager internal constructor(
                                     preferredQuality = downloadQuality,
                                     isDownload = true,
                                     mornyeEndpointsOnly = mornyeEndpointsOnly,
+                                    mornyeProviderId = mornyeProviderId,
                                 )
                             }.getOrNull()
                             if (losslessStream != null) break

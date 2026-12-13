@@ -551,6 +551,7 @@ internal fun ChangeQualityDialog(
     onConfirmQuality: (targetQuality: Int) -> Unit,
     onConfirmFile: (AlternateDownloadFile) -> Unit,
     onDeleteFile: (AlternateDownloadFile) -> Unit,
+    onChooseSource: (() -> Unit)? = null,
 ) {
     val currentRank = qualityRankOf(track)
     val allTiers = listOf(
@@ -680,6 +681,17 @@ internal fun ChangeQualityDialog(
                     stringResource(com.lastwave.app.R.string.dl_change_quality_single),
                     fontWeight = FontWeight.Bold,
                 )
+            }
+            if (onChooseSource != null) {
+                OutlinedButton(
+                    onClick = onChooseSource,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Text(stringResource(com.lastwave.app.R.string.dl_choose_source))
+                }
             }
         }
     }

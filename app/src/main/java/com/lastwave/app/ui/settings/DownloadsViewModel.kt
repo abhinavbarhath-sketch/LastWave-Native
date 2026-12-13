@@ -15,6 +15,9 @@ import com.lastwave.app.data.download.canUpgradeTrack
 import com.lastwave.app.data.download.hasStoragePermission
 import com.lastwave.app.data.local.db.DownloadedTrackDao
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
+import com.lastwave.app.data.mornye.InstalledMornyePlugin
+import com.lastwave.app.data.mornye.MornyeBridge
+import com.lastwave.app.data.mornye.MornyeSflxRepository
 import com.lastwave.app.data.network.NetworkMonitor
 import com.lastwave.app.playback.MusicPlayer
 import com.lastwave.app.playback.PlayableTrack
@@ -125,6 +128,8 @@ class DownloadsViewModel @Inject constructor(
     private val musicPlayer: MusicPlayer,
     private val settingsPreferences: com.lastwave.app.data.local.SettingsPreferences,
     private val networkMonitor: NetworkMonitor,
+    private val mornyeSflxRepository: MornyeSflxRepository,
+    private val mornyeBridge: MornyeBridge,
 ) : ViewModel() {
 
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
@@ -417,8 +422,22 @@ class DownloadsViewModel @Inject constructor(
                 com.lastwave.app.data.lossless.LosslessMusicApi.QUALITY_MAX_HI_RES,
             )
 
+    val installedMornyePlugins: StateFlow<List<InstalledMornyePlugin>> = mornyeSflxRepository.installedPlugins
+
+    val mornyeFolder: StateFlow<String> = settingsPreferences.mornyeFolder
+
+    val mornyeQobuzConfigured: StateFlow<Boolean> = settingsPreferences.settings
+        .map { it.mornyeQobuzEndpoint.isNotBlank() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    private val _mornyeInstalled = MutableStateFlow(false)
+    val mornyeInstalled: StateFlow<Boolean> = _mornyeInstalled.asStateFlow()
+
     init {
         syncStorageDownloads(notifyResult = false)
+        viewModelScope.launch(Dispatchers.IO) {
+            _mornyeInstalled.value = mornyeBridge.isInstalled()
+        }
         viewModelScope.launch {
             downloadManager.upgradeConsentEvents.collect { (oldTrack, sender) ->
                 _deleteEvents.emit(DeleteEvent.NeedsConsent(oldTrack, sender))
@@ -430,8 +449,47 @@ class DownloadsViewModel @Inject constructor(
         downloadManager.upgradeTrack(track, targetQuality)
     }
 
-    fun repairTrack(track: DownloadedTrackEntity) {
-        downloadManager.repairDownloadedTrack(track)
+    fun upgradeTrackWithSource(
+        track: DownloadedTrackEntity,
+        targetQuality: Int?,
+        mornyeEndpointsOnly: Boolean,
+        mornyeProviderId: String?,
+    ) {
+        downloadManager.upgradeTrack(
+            track = track,
+            targetQuality = targetQuality,
+            mornyeEndpointsOnly = mornyeEndpointsOnly,
+            mornyeProviderId = mornyeProviderId,
+        )
+    }
+
+    fun repairTrack(
+        track: DownloadedTrackEntity,
+        targetQuality: Int? = null,
+        mornyeEndpointsOnly: Boolean = false,
+        mornyeProviderId: String? = null,
+    ) {
+        downloadManager.repairDownloadedTrack(
+            track = track,
+            qualityOverride = targetQuality,
+            mornyeEndpointsOnly = mornyeEndpointsOnly,
+            mornyeProviderId = mornyeProviderId,
+        )
+    }
+
+    fun sendTrackToMornyeApp(track: DownloadedTrackEntity) {
+        if (!mornyeBridge.isInstalled()) {
+            mornyeBridge.openInstallPage()
+            return
+        }
+        val q = java.net.URLEncoder.encode("${track.title} ${track.artist}".trim(), "UTF-8")
+        val url = "https://music.youtube.com/search?q=$q"
+        mornyeBridge.sendTrack(
+            url = url,
+            subject = "${track.title}\n${track.artist}",
+            title = track.title,
+            artist = track.artist,
+        )
     }
 
     fun upgradeAllDownloads(targetQuality: Int, nonLosslessOnly: Boolean) {

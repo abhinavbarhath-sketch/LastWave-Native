@@ -305,14 +305,20 @@ class MornyeEndpointResolver @Inject constructor(
         expectedDurationSeconds: Int?,
         expectedAlbum: String?,
         preferredQuality: Int,
+        preferredProviderId: String? = null,
     ): LosslessAudioStream? = withContext(Dispatchers.IO) {
-        resolveWithInstalledSflxPlugins(
-            title = title,
-            artist = artist,
-            expectedDurationSeconds = expectedDurationSeconds,
-            expectedAlbum = expectedAlbum,
-            preferredQuality = preferredQuality,
-        )?.let { return@withContext it }
+        val providerFilter = preferredProviderId?.trim()?.takeIf { it.isNotEmpty() }
+        if (providerFilter == null || (providerFilter != PROVIDER_TIDAL && providerFilter != PROVIDER_QOBUZ)) {
+            resolveWithInstalledSflxPlugins(
+                title = title,
+                artist = artist,
+                expectedDurationSeconds = expectedDurationSeconds,
+                expectedAlbum = expectedAlbum,
+                preferredQuality = preferredQuality,
+                onlyPluginId = providerFilter,
+            )?.let { return@withContext it }
+            if (providerFilter != null) return@withContext null
+        }
 
         val settings = try {
             settingsPreferences.settings.first()
@@ -332,7 +338,7 @@ class MornyeEndpointResolver @Inject constructor(
         val expectedDurationMs = expectedDurationSeconds?.takeIf { it > 0 }?.times(1_000L)
 
         val candidates = mutableListOf<EndpointCandidate>()
-        if (qobuzBase.isNotBlank()) {
+        if (qobuzBase.isNotBlank() && (providerFilter == null || providerFilter == PROVIDER_QOBUZ)) {
             // Public Qobuz search needs the widget app id header (Mornye
             // qobuz-web getPublicQobuzJSON sends the same value).
             fetchText(qobuzSearchUrl(query), mapOf("X-App-Id" to QOBUZ_WIDGET_APP_ID))?.let { body ->
@@ -340,11 +346,13 @@ class MornyeEndpointResolver @Inject constructor(
             }
         }
         currentCoroutineContext().ensureActive()
-        fetchText(
-            tidalSearchUrl(query),
-            mapOf("X-Tidal-Token" to ExternalMusicLinkParser.TIDAL_PUBLIC_TOKEN),
-        )?.let { body ->
-            candidates += MornyeEndpointParser.parseTidalSearch(body)
+        if (providerFilter == null || providerFilter == PROVIDER_TIDAL) {
+            fetchText(
+                tidalSearchUrl(query),
+                mapOf("X-Tidal-Token" to ExternalMusicLinkParser.TIDAL_PUBLIC_TOKEN),
+            )?.let { body ->
+                candidates += MornyeEndpointParser.parseTidalSearch(body)
+            }
         }
         currentCoroutineContext().ensureActive()
 
@@ -522,10 +530,13 @@ class MornyeEndpointResolver @Inject constructor(
         expectedDurationSeconds: Int?,
         expectedAlbum: String?,
         preferredQuality: Int,
+        onlyPluginId: String? = null,
     ): LosslessAudioStream? {
         val repo = sflxRepository ?: return null
         val context = appContext ?: return null
-        val enabledPlugins = repo.installedPlugins.value.filter { it.enabled && it.isDownloadProvider }
+        val enabledPlugins = repo.installedPlugins.value.filter {
+            it.enabled && it.isDownloadProvider && (onlyPluginId == null || it.id == onlyPluginId)
+        }
         if (enabledPlugins.isEmpty()) return null
 
         val qualityArg = when (preferredQuality) {
@@ -581,8 +592,10 @@ class MornyeEndpointResolver @Inject constructor(
         return null
     }
 
-    private companion object {
+    companion object {
         const val TAG = "MornyeEndpointResolver"
+        const val PROVIDER_TIDAL = "builtin:tidal"
+        const val PROVIDER_QOBUZ = "builtin:qobuz"
 
         /** Public widget app id Mornye's qobuz-web extension sends for search. */
         const val QOBUZ_WIDGET_APP_ID = "735532640"

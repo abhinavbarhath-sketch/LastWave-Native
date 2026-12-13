@@ -165,6 +165,10 @@ fun DownloadsScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
     val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
+    val installedMornyePlugins by viewModel.installedMornyePlugins.collectAsStateWithLifecycle()
+    val mornyeQobuzConfigured by viewModel.mornyeQobuzConfigured.collectAsStateWithLifecycle()
+    val mornyeInstalled by viewModel.mornyeInstalled.collectAsStateWithLifecycle()
+    val mornyeFolder by viewModel.mornyeFolder.collectAsStateWithLifecycle()
     val activeDownloads = activeDownloadsMap.values.filter { !it.isFinished && it.error == null }
 
     val haptic = LocalHapticFeedback.current
@@ -190,6 +194,8 @@ fun DownloadsScreen(
     var showBulkUpgradeDialog by remember { mutableStateOf(false) }
     var showBulkDowngradeDialog by remember { mutableStateOf(false) }
     var trackToChangeQuality by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var trackToRepair by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var trackToUpgradeSource by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var showCleanupDialog by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
@@ -730,7 +736,7 @@ fun DownloadsScreen(
                                     onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                                     onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
                                     onChangeQualityTrack = { trackToChangeQuality = it },
-                                    onRepairTrack = viewModel::repairTrack,
+                                    onRepairTrack = { trackToRepair = it },
                                     onDeleteTrack = { trackToDelete = it },
                                     onCancelDownload = { viewModel.cancelDownload(it) },
                                     onOpenFileManager = { viewModel.openInFileManager() },
@@ -821,7 +827,7 @@ fun DownloadsScreen(
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb -> navigateTo(DownloadSubView.AlbumDetail(alb, currentSubView.artistName)) },
                         onChangeQualityTrack = { trackToChangeQuality = it },
-                        onRepairTrack = viewModel::repairTrack,
+                        onRepairTrack = { trackToRepair = it },
                         onDeleteTrack = { trackToDelete = it },
                     )
                 }
@@ -854,7 +860,7 @@ fun DownloadsScreen(
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
                         onChangeQualityTrack = { trackToChangeQuality = it },
-                        onRepairTrack = viewModel::repairTrack,
+                        onRepairTrack = { trackToRepair = it },
                         onDeleteTrack = { trackToDelete = it },
                     )
                 }
@@ -1012,6 +1018,66 @@ fun DownloadsScreen(
             },
             onDeleteFile = { file ->
                 viewModel.deleteAlternateFile(file.path)
+            },
+            onChooseSource = {
+                trackToUpgradeSource = track
+                trackToChangeQuality = null
+            },
+        )
+    }
+
+    val sourcePickerTrack = trackToRepair ?: trackToUpgradeSource
+    if (sourcePickerTrack != null) {
+        val isRepairAction = trackToRepair != null
+        com.lastwave.app.ui.common.DownloadSourcePickerDialog(
+            downloadQuality = downloadQuality,
+            downloadTier = com.lastwave.app.ui.common.downloadLabelForQuality(context, downloadQuality),
+            mornyeInstalled = mornyeInstalled,
+            mornyeFolder = mornyeFolder,
+            installedPlugins = installedMornyePlugins,
+            mornyeQobuzConfigured = mornyeQobuzConfigured,
+            alwaysAskLastWaveQuality = true,
+            onDismiss = {
+                trackToRepair = null
+                trackToUpgradeSource = null
+            },
+            onSelectLastWave = { qualityOverride ->
+                if (isRepairAction) {
+                    viewModel.repairTrack(sourcePickerTrack, targetQuality = qualityOverride)
+                } else {
+                    viewModel.upgradeTrackWithSource(
+                        track = sourcePickerTrack,
+                        targetQuality = qualityOverride,
+                        mornyeEndpointsOnly = false,
+                        mornyeProviderId = null,
+                    )
+                }
+                trackToRepair = null
+                trackToUpgradeSource = null
+            },
+            onSelectMornyeExtensions = { providerId, qualityOverride ->
+                if (isRepairAction) {
+                    viewModel.repairTrack(
+                        track = sourcePickerTrack,
+                        targetQuality = qualityOverride,
+                        mornyeEndpointsOnly = true,
+                        mornyeProviderId = providerId,
+                    )
+                } else {
+                    viewModel.upgradeTrackWithSource(
+                        track = sourcePickerTrack,
+                        targetQuality = qualityOverride,
+                        mornyeEndpointsOnly = true,
+                        mornyeProviderId = providerId,
+                    )
+                }
+                trackToRepair = null
+                trackToUpgradeSource = null
+            },
+            onSelectMornyeApp = {
+                viewModel.sendTrackToMornyeApp(sourcePickerTrack)
+                trackToRepair = null
+                trackToUpgradeSource = null
             },
         )
     }
