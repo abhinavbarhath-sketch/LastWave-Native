@@ -1483,7 +1483,7 @@ private fun ColumnScope.RedesignedTrackMenuContent(
                                 isDownloaded -> if (isSong) {
                                     MenuActionRow(
                                         Icons.Rounded.HighQuality,
-                                        stringResource(R.string.menu_upgrade_quality),
+                                        stringResource(R.string.menu_downloaded_upgrade),
                                         enabled = !dismissing,
                                         onClick = openDownloadSourcePicker,
                                     )
@@ -1799,7 +1799,7 @@ private fun ColumnScope.ClassicTrackMenuContent(
                             if (isSong) {
                                 ClassicMenuActionRow(
                                     Icons.Rounded.HighQuality,
-                                    stringResource(R.string.menu_upgrade_quality),
+                                    stringResource(R.string.menu_downloaded_upgrade),
                                     position = pos,
                                     enabled = !dismissing,
                                     onClick = openDownloadSourcePicker,
