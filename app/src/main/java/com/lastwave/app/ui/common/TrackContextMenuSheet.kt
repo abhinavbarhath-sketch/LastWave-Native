@@ -1128,7 +1128,7 @@ fun TrackContextMenuSheet(
         val dialogPlayable = playableTrack ?: PlayableTrack(
             title = target.name,
             artist = target.artist,
-            url = target.url,
+            playbackUrl = target.url,
         )
         val resolvedVideoId = dialogPlayable.videoId
             ?: extractYouTubeVideoId(dialogPlayable.playbackUrl ?: target.url)
