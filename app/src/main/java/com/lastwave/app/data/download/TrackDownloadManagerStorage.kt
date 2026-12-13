@@ -40,6 +40,7 @@ import com.lastwave.app.data.plugin.SegmentedStreamDescriptor
 import com.lastwave.app.data.local.DownloadFolderStructure
 import com.lastwave.app.data.local.MiscSettings
 import com.lastwave.app.data.local.SettingsPreferences
+import com.lastwave.app.data.local.sanitizeDownloadFolderName
 import com.lastwave.app.data.artwork.ArtworkNormalizer
 import com.lastwave.app.data.artwork.ArtworkRepository
 import com.lastwave.app.playback.formatDetailedQualityBadge

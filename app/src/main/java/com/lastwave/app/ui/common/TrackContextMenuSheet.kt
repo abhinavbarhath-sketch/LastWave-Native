@@ -398,7 +398,7 @@ private fun DownloadMenuAction(
         if (position != null) {
             ClassicMenuActionRow(
                 Icons.Rounded.Download,
-                label ?: stringResource(R.string.menu_lastwave_download),
+                label ?: stringResource(R.string.menu_download_tier, downloadTier),
                 position = position,
                 enabled = enabled,
                 onClick = onClick,
@@ -406,7 +406,7 @@ private fun DownloadMenuAction(
         } else {
             MenuActionRow(
                 Icons.Rounded.Download,
-                stringResource(R.string.menu_lastwave_download),
+                stringResource(R.string.menu_download_tier, downloadTier),
                 supportingText = downloadTier,
                 enabled = enabled,
                 onClick = onClick,
