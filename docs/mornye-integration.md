@@ -84,6 +84,36 @@ quality to the user's Mornye folder, and return. LastWave detects support
 with `resolveActivity` (declared in its `<queries>`); without it, LastWave
 falls back to the share hand-off above, so nothing breaks either way.
 
+## Three download types (all synced into LastWave)
+
+Every track menu offers three distinct download paths, and all of them end
+up indexed in LastWave's Downloads database and local library:
+
+1. **LastWave download** — the existing flow (YouTube / HTTP addons /
+   provider modules, quality tiers from Download settings).
+2. **Download via Mornye extensions** — in-LastWave downloads through
+   Mornye-extension-compatible sources: search Tidal/Qobuz publicly,
+   strictly match the recording (title/artist/±5s duration), mint the
+   download via the user's hifi-api (Tidal) or qobuz-rest-api (Qobuz)
+   server, then download through LastWave's normal pipeline. Tidal also
+   works **built-in** with no server configured (public search +
+   playback-info manifest minting; PREVIEW assets are rejected) — Qobuz
+   minting needs a configured endpoint because URL signing happens
+   server-side. Endpoints are configured in Settings → Provider Modules →
+   Mornye → Endpoints. Mornye's JavaScript `.sflx` extensions themselves
+   do not run inside LastWave (no JS host; its signed-session/Turnstile
+   grant is Mornye-host machinery) — this type uses the same endpoint
+   servers the extensions support as `customEndpoint`, plus the built-in
+   Tidal path.
+3. **Best quality via Mornye app** — the external bridge above: the track
+   link opens in the installed Mornye app for one-tap download at its
+   configured provider priority; the resulting file syncs back via the
+   shared-folder scan/observers.
+
+All three are optional: Mornye types only activate with the Mornye toggle
+on in Settings (off by default), and type 2 additionally needs an endpoint
+configured. With the toggle off, LastWave behaves exactly as before.
+
 ## Settings
 
 Settings → Provider Modules → **Mornye**: installed/version status, enable

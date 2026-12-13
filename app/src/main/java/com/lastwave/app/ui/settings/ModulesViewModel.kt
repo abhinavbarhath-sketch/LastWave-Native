@@ -20,7 +20,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import com.lastwave.app.data.lossless.LosslessMusicApi
 import com.lastwave.app.data.lossless.NativeSecrets
+import com.lastwave.app.data.mornye.InstalledMornyePlugin
 import com.lastwave.app.data.mornye.MornyeBridge
+import com.lastwave.app.data.mornye.MornyeRegistryEntry
+import com.lastwave.app.data.mornye.MornyeSflxRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -43,6 +46,7 @@ class ModulesViewModel @Inject constructor(
     private val nativeSecrets: NativeSecrets,
     private val losslessMusicApi: LosslessMusicApi,
     private val mornyeBridge: MornyeBridge,
+    private val mornyeSflxRepository: MornyeSflxRepository,
 ) : ViewModel() {
 
     private val refreshTick = MutableStateFlow(0)
@@ -86,6 +90,9 @@ class ModulesViewModel @Inject constructor(
 
     val mornyeEnabled: StateFlow<Boolean> = settingsPreferences.mornyeEnabled
     val mornyeFolder: StateFlow<String> = settingsPreferences.mornyeFolder
+    val mornyeTidalEndpoint: StateFlow<String> = settingsPreferences.mornyeTidalEndpoint
+    val mornyeQobuzEndpoint: StateFlow<String> = settingsPreferences.mornyeQobuzEndpoint
+    val mornyeQobuzApiKey: StateFlow<String> = settingsPreferences.mornyeQobuzApiKey
 
     private val _mornyeStatus = MutableStateFlow(MornyeStatus())
     val mornyeStatus: StateFlow<MornyeStatus> = _mornyeStatus.asStateFlow()
@@ -115,9 +122,81 @@ class ModulesViewModel @Inject constructor(
         viewModelScope.launch { settingsPreferences.setMornyeFolder(folder) }
     }
 
+    fun setMornyeEndpoints(tidal: String, qobuz: String, qobuzApiKey: String) {
+        viewModelScope.launch { settingsPreferences.setMornyeEndpoints(tidal, qobuz, qobuzApiKey) }
+    }
+
     fun openMornye() = mornyeBridge.openMornyeApp()
 
     fun installMornye() = mornyeBridge.openInstallPage()
+
+    val mornyePlugins: StateFlow<List<InstalledMornyePlugin>> = mornyeSflxRepository.installedPlugins
+    val mornyeRegistry: StateFlow<List<MornyeRegistryEntry>> = mornyeSflxRepository.registryEntries
+    val mornyeCustomRegistries: StateFlow<List<String>> = mornyeSflxRepository.customRegistries
+    val mornyeRegistryLoading: StateFlow<Boolean> = mornyeSflxRepository.registryLoading
+    val mornyeRegistryError: StateFlow<String?> = mornyeSflxRepository.registryError
+
+    fun addMornyePluginOrRegistryUrl(rawUrl: String) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                mornyeSflxRepository.addPluginOrRegistryUrl(rawUrl)
+                    .onSuccess { _notice.value = it }
+                    .onFailure { _notice.value = it.message ?: "Failed to add URL" }
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun removeMornyeRegistry(url: String) {
+        mornyeSflxRepository.removeCustomRegistry(url)
+        refreshMornyeRegistry()
+    }
+
+    fun refreshMornyeRegistry() {
+        viewModelScope.launch {
+            mornyeSflxRepository.refreshRegistry()
+        }
+    }
+
+    fun installMornyePlugin(entry: MornyeRegistryEntry) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                mornyeSflxRepository.installFromRegistry(entry)
+                    .onSuccess { _notice.value = "Installed ${it.displayName} v${it.version}" }
+                    .onFailure { _notice.value = it.message ?: "Failed to install ${entry.displayName}" }
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun installMornyePluginFromUri(uri: Uri) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                mornyeSflxRepository.installFromUri(uri)
+                    .onSuccess { _notice.value = "Installed ${it.displayName} v${it.version}" }
+                    .onFailure { _notice.value = it.message ?: "Failed to install .sflx plugin" }
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun setMornyePluginEnabled(id: String, enabled: Boolean) {
+        mornyeSflxRepository.setPluginEnabled(id, enabled)
+    }
+
+    fun updateMornyePluginSettings(id: String, values: Map<String, String>) {
+        mornyeSflxRepository.updatePluginSettings(id, values)
+    }
+
+    fun uninstallMornyePlugin(id: String) {
+        mornyeSflxRepository.uninstall(id)
+    }
 
     fun setAddonEnabled(enabled: Boolean) {
         viewModelScope.launch {

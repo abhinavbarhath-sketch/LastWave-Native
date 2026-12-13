@@ -8,12 +8,15 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -314,6 +317,7 @@ class TrackDownloadManager internal constructor(
     }
     internal val activeKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     internal val activeJobs = ConcurrentHashMap<String, Job>()
+    private var mornyeSyncJob: Job? = null
     /** Shared with [downloadTrack] so a wipe can freeze admission before it snapshots jobs. */
     internal val admissionLock = Any()
     @Volatile
@@ -382,6 +386,7 @@ class TrackDownloadManager internal constructor(
 
     init {
         createNotificationChannel()
+        registerMornyeMediaObserver()
         applicationScope.launch(Dispatchers.IO) {
             runCatching { downloadedTrackDao.getAllList() }.getOrNull().orEmpty().forEach { track ->
                 cacheCanvasForDownload(
@@ -391,6 +396,48 @@ class TrackDownloadManager internal constructor(
                     extractYouTubeIdFromUrlOrPath(track.filePath),
                 )
             }
+        }
+    }
+
+    /**
+     * Live cross-app sync: files Mornye downloads into the shared Music folder
+     * are indexed by MediaStore while LastWave may already be running, so a
+     * debounced observer re-runs the storage sync (which scans the Mornye
+     * folder when the option is on) instead of waiting for the next launch.
+     */
+    private fun registerMornyeMediaObserver() {
+        runCatching {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    mornyeSyncJob?.cancel()
+                    mornyeSyncJob = applicationScope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(2_500L)
+                        val enabled = try {
+                            settingsPreferences.settings.first().mornyeEnabled
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (enabled) {
+                            try {
+                                syncDownloadsFromStorage()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                }
+            }
+            val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            } else {
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            }
+            context.contentResolver.registerContentObserver(uri, true, observer)
+        }.onFailure { error ->
+            android.util.Log.w("TrackDownloadManager", "Mornye media observer unavailable", error)
         }
     }
 
@@ -715,6 +762,7 @@ class TrackDownloadManager internal constructor(
         forceUpgrade: Boolean = false,
         forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
+        mornyeEndpointsOnly: Boolean = false,
     ) {
         val key = if ((forceUpgrade || forceReplace) && existingToReplace != null && existingToReplace.trackKey.isNotBlank()) {
             existingToReplace.trackKey
@@ -741,6 +789,7 @@ class TrackDownloadManager internal constructor(
                     forceUpgrade = forceUpgrade,
                     forceReplace = forceReplace,
                     existingToReplace = existingToReplace,
+                    mornyeEndpointsOnly = mornyeEndpointsOnly,
                 )
             }
             activeJobs[key] = job
@@ -761,6 +810,7 @@ class TrackDownloadManager internal constructor(
         forceUpgrade: Boolean = false,
         forceReplace: Boolean = false,
         existingToReplace: DownloadedTrackEntity? = null,
+        mornyeEndpointsOnly: Boolean = false,
     ) {
             // Bound the number of simultaneous downloads: each one holds
             // sockets, buffers and (during tagging) a decoded cover bitmap,
@@ -1114,6 +1164,7 @@ class TrackDownloadManager internal constructor(
                                     expectedAlbum = resolvedAlbum,
                                     preferredQuality = downloadQuality,
                                     isDownload = true,
+                                    mornyeEndpointsOnly = mornyeEndpointsOnly,
                                 )
                             }.getOrNull()
                             if (losslessStream != null) break
@@ -1385,6 +1436,29 @@ class TrackDownloadManager internal constructor(
                                                 "(${dashResult.completedSegments}/${dashResult.expectedSegments}); keeping ${bytesReadTotal} bytes",
                                         )
                                     }
+                                } else if (resolvedUrl!!.startsWith("file:", ignoreCase = true)) {
+                                    val stagedFile = java.io.File(java.net.URI(resolvedUrl!!))
+                                    if (!stagedFile.isFile || stagedFile.length() <= 0L) {
+                                        throw IllegalStateException("Mornye plugin produced an empty file")
+                                    }
+                                    stagedFile.copyTo(rawFile, overwrite = true)
+                                    stagedFile.delete()
+                                    val stagedExt = stagedFile.extension.lowercase()
+                                    if (stagedExt == "m4a" || stagedExt == "mp4" || stagedExt == "aac") {
+                                        extension = "m4a"
+                                        mimeType = "audio/mp4"
+                                        formatBadge = "M4A AAC"
+                                    } else if (stagedExt == "mp3") {
+                                        extension = "mp3"
+                                        mimeType = "audio/mpeg"
+                                        formatBadge = "MP3"
+                                    } else if (stagedExt == "ogg" || stagedExt == "opus") {
+                                        extension = stagedExt
+                                        mimeType = "audio/ogg"
+                                        formatBadge = stagedExt.uppercase()
+                                    }
+                                    bytesReadTotal = rawFile.length()
+                                    totalBytesRecorded = bytesReadTotal
                                 } else {
                                     val transfer = downloadStreamWithProgress(
                                         downloadKey = key,
