@@ -258,7 +258,7 @@ class DownloadMenuViewModel @Inject constructor(
     }
 
     fun openProviderModules() {
-        routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Modules.route)
+        routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.ProviderModules.route)
     }
 
     fun upgrade(
