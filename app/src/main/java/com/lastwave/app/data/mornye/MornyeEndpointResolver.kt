@@ -571,9 +571,9 @@ class MornyeEndpointResolver @Inject constructor(
             return LosslessAudioStream(
                 url = result.file.toURI().toString(),
                 mimeType = mime,
-                audioQuality = result.qualityLabel.ifBlank { ext.uppercase() },
                 bitDepth = result.bitDepth,
                 samplingRate = result.sampleRate,
+                formatId = preferredQuality,
                 durationSeconds = expectedDurationSeconds ?: 0,
                 sourceName = result.sourceName,
             )
