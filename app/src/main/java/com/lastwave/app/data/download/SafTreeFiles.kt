@@ -120,6 +120,33 @@ object SafTreeFiles {
             ?: runCatching { resolver.openOutputStream(fileUri) }.getOrNull()
     }
 
+    /** Deletes a SAF document URI; returns true if deleted or already missing. */
+    fun deleteDocument(context: Context, documentUri: Uri): Boolean {
+        if (documentExists(context, documentUri) == false) return true
+        return runCatching {
+            DocumentsContract.deleteDocument(context.contentResolver, documentUri)
+        }.getOrDefault(false) || documentExists(context, documentUri) == false
+    }
+
+    /** Checks whether a SAF document URI still exists; null if unknown. */
+    fun documentExists(context: Context, documentUri: Uri): Boolean? = try {
+        context.contentResolver.query(
+            documentUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+            null,
+            null,
+            null,
+        )?.use { it.count > 0 }
+    } catch (_: java.io.FileNotFoundException) {
+        false
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: SecurityException) {
+        null
+    } catch (_: Exception) {
+        null
+    }
+
     private fun findChild(
         resolver: android.content.ContentResolver,
         treeUri: Uri,

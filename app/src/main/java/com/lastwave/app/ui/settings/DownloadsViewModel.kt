@@ -138,6 +138,9 @@ class DownloadsViewModel @Inject constructor(
         /** Android needs the user to approve deleting a file the app doesn't own. */
         class NeedsConsent(val track: DownloadedTrackEntity, val request: android.content.IntentSender) : DeleteEvent
 
+        /** Android needs the user to approve deleting a batch of unowned files. */
+        class NeedsBulkConsent(val tracks: List<DownloadedTrackEntity>, val request: android.content.IntentSender) : DeleteEvent
+
         object Failed : DeleteEvent
     }
 
@@ -426,6 +429,10 @@ class DownloadsViewModel @Inject constructor(
 
     val mornyeFolder: StateFlow<String> = settingsPreferences.mornyeFolder
 
+    val mornyeTidalConfigured: StateFlow<Boolean> = settingsPreferences.settings
+        .map { it.mornyeTidalEndpoint.isNotBlank() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val mornyeQobuzConfigured: StateFlow<Boolean> = settingsPreferences.settings
         .map { it.mornyeQobuzEndpoint.isNotBlank() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
@@ -454,12 +461,14 @@ class DownloadsViewModel @Inject constructor(
         targetQuality: Int?,
         mornyeEndpointsOnly: Boolean,
         mornyeProviderId: String?,
+        strictQuality: Boolean = false,
     ) {
         downloadManager.upgradeTrack(
             track = track,
             targetQuality = targetQuality,
             mornyeEndpointsOnly = mornyeEndpointsOnly,
             mornyeProviderId = mornyeProviderId,
+            strictQuality = strictQuality,
         )
     }
 
@@ -468,12 +477,14 @@ class DownloadsViewModel @Inject constructor(
         targetQuality: Int? = null,
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
+        strictQuality: Boolean = false,
     ) {
         downloadManager.repairDownloadedTrack(
             track = track,
             qualityOverride = targetQuality,
             mornyeEndpointsOnly = mornyeEndpointsOnly,
             mornyeProviderId = mornyeProviderId,
+            strictQuality = strictQuality,
         )
     }
 
@@ -542,13 +553,39 @@ class DownloadsViewModel @Inject constructor(
     }
 
     fun deleteCleanup(tracksToDelete: List<DownloadedTrackEntity>, orphanPaths: List<String>) {
-        tracksToDelete.forEach { deleteTrack(it) }
-        if (orphanPaths.isNotEmpty()) {
-            launchDownloadAction("delete leftover download files") {
-                downloadManager.deleteOrphanFiles(orphanPaths)
+        _cleanupCandidates.value = null
+        launchDownloadAction("delete leftover download files") {
+            val pendingConsent = mutableListOf<DownloadedTrackEntity>()
+            var anyHardFailure = false
+            for (track in tracksToDelete) {
+                when (downloadManager.deleteDownloadedTrack(track)) {
+                    TrackDownloadManager.DeleteDownloadResult.Deleted -> Unit
+                    is TrackDownloadManager.DeleteDownloadResult.NeedsUserConsent -> pendingConsent += track
+                    TrackDownloadManager.DeleteDownloadResult.Failed -> anyHardFailure = true
+                }
+            }
+            for (path in orphanPaths.distinct()) {
+                if (!downloadManager.deleteFileDirectly(path)) {
+                    pendingConsent += DownloadedTrackEntity(
+                        id = -1L,
+                        trackKey = "",
+                        title = java.io.File(path).nameWithoutExtension,
+                        artist = "",
+                        filePath = path,
+                    )
+                }
+            }
+            if (pendingConsent.isNotEmpty()) {
+                val request = downloadManager.consentDeleteRequestFor(pendingConsent)
+                if (request != null) {
+                    _deleteEvents.emit(DeleteEvent.NeedsBulkConsent(pendingConsent, request))
+                } else {
+                    _deleteEvents.emit(DeleteEvent.Failed)
+                }
+            } else if (anyHardFailure) {
+                _deleteEvents.emit(DeleteEvent.Failed)
             }
         }
-        _cleanupCandidates.value = null
     }
 
     fun refreshAudioPermission() {
@@ -641,6 +678,22 @@ class DownloadsViewModel @Inject constructor(
         }
     }
 
+    fun onBulkDeleteConsentResult(tracks: List<DownloadedTrackEntity>, approved: Boolean) {
+        if (!approved) return
+        launchDownloadAction("finish bulk delete") {
+            val allOk = if (tracks.all { it.id > 0L }) {
+                downloadManager.finishConsentedClearAllDownloads(tracks)
+            } else {
+                var ok = true
+                for (t in tracks) {
+                    if (!downloadManager.finishConsentedDelete(t)) ok = false
+                }
+                ok
+            }
+            if (!allOk) _deleteEvents.emit(DeleteEvent.Failed)
+        }
+    }
+
     fun deleteHistoryRecordOnly(track: DownloadedTrackEntity) {
         launchDownloadAction("delete download history") {
             downloadManager.removeFromHistoryOnly(track)
@@ -649,7 +702,13 @@ class DownloadsViewModel @Inject constructor(
 
     fun clearAll() {
         launchDownloadAction("clear downloads") {
-            downloadManager.clearAllDownloads()
+            when (val result = downloadManager.clearAllDownloadsWithConsent()) {
+                TrackDownloadManager.ClearAllDownloadsResult.Cleared -> Unit
+                is TrackDownloadManager.ClearAllDownloadsResult.NeedsUserConsent ->
+                    _deleteEvents.emit(DeleteEvent.NeedsBulkConsent(result.remainingTracks, result.request))
+                TrackDownloadManager.ClearAllDownloadsResult.Failed ->
+                    _deleteEvents.emit(DeleteEvent.Failed)
+            }
         }
     }
 

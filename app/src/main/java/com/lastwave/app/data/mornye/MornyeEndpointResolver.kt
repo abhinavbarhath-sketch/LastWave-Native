@@ -2,9 +2,11 @@ package com.lastwave.app.data.mornye
 
 import android.content.Context
 import android.util.Log
+import com.lastwave.app.data.local.MiscSettings
 import com.lastwave.app.data.local.SettingsPreferences
 import com.lastwave.app.data.lossless.LosslessAudioStream
 import com.lastwave.app.data.lossless.LosslessMusicApi
+import com.lastwave.app.playback.AudioHeaderInspector
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +16,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import okhttp3.Credentials
+import okhttp3.FormBody
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -276,13 +280,15 @@ object MornyeEndpointParser {
 }
 
 /**
- * In-LastWave "Mornye extensions" download resolver: searches Tidal/Qobuz
- * publicly, strictly matches the recording (same matcher as Mornye-library
- * playback, so a wrong version is never downloaded), then mints a download
- * URL through the user's configured Mornye-extension-compatible endpoint
- * server. The stream is handed back as a normal [LosslessAudioStream], so
- * `TrackDownloadManager` downloads, tags, indexes and notifies exactly like
- * a LastWave download — fully synced.
+ * In-LastWave "Mornye extensions" download resolver:
+ *  1. Installed `.sflx` JavaScript plugins (`MornyeSflxRuntime`), skipping
+ *     `signedSession` plugins unless a `customEndpoint` is configured.
+ *  2. Configured `hifi-api` (Tidal) and `qobuz-rest-api` (Qobuz) endpoints
+ *     (supports multiple comma/newline-separated mirrors). Tidal search uses
+ *     Tidal's OAuth client_credentials visitor token so search works cleanly.
+ *
+ * Strictly matches the recording (same matcher as Mornye-library playback)
+ * and enforces strict lossless checks when a lossless tier is requested.
  */
 @Singleton
 class MornyeEndpointResolver @Inject constructor(
@@ -293,11 +299,15 @@ class MornyeEndpointResolver @Inject constructor(
 ) {
     private val client = okHttpClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val sflxRuntime by lazy { MornyeSflxRuntime(okHttpClient) }
+
+    private val tidalAuthLock = Any()
+    @Volatile private var cachedTidalBearer: String? = null
+    @Volatile private var cachedTidalBearerExpiresAtMs: Long = 0L
 
     suspend fun resolve(
         title: String,
@@ -306,53 +316,53 @@ class MornyeEndpointResolver @Inject constructor(
         expectedAlbum: String?,
         preferredQuality: Int,
         preferredProviderId: String? = null,
+        strictLossless: Boolean = preferredQuality in LOSSLESS_QUALITIES,
     ): LosslessAudioStream? = withContext(Dispatchers.IO) {
-        val providerFilter = preferredProviderId?.trim()?.takeIf { it.isNotEmpty() }
-        if (providerFilter == null || (providerFilter != PROVIDER_TIDAL && providerFilter != PROVIDER_QOBUZ)) {
-            resolveWithInstalledSflxPlugins(
-                title = title,
-                artist = artist,
-                expectedDurationSeconds = expectedDurationSeconds,
-                expectedAlbum = expectedAlbum,
-                preferredQuality = preferredQuality,
-                onlyPluginId = providerFilter,
-            )?.let { return@withContext it }
-            if (providerFilter != null) return@withContext null
-        }
-
         val settings = try {
             settingsPreferences.settings.first()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            null
-        } ?: return@withContext null
-        val tidalBase = normalizeBase(settings.mornyeTidalEndpoint)
-        val qobuzBase = normalizeBase(settings.mornyeQobuzEndpoint)
-        // No early-out when both are blank: Tidal search + built-in playback-info
-        // minting below work without any server configured. Qobuz candidates are
-        // only searched when its endpoint is configured.
+            MiscSettings()
+        }
+
+        val providerFilter = preferredProviderId?.trim()?.takeIf { it.isNotEmpty() }
+        if (providerFilter == null || (providerFilter != PROVIDER_TIDAL && providerFilter != PROVIDER_QOBUZ)) {
+            resolveWithInstalledSflxPlugins(
+                settings = settings,
+                title = title,
+                artist = artist,
+                expectedDurationSeconds = expectedDurationSeconds,
+                expectedAlbum = expectedAlbum,
+                preferredQuality = preferredQuality,
+                strictLossless = strictLossless,
+                onlyPluginId = providerFilter,
+            )?.let { return@withContext it }
+            if (providerFilter != null) return@withContext null
+        }
+
+        val tidalMirrors = parseMirrors(settings.mornyeTidalEndpoint)
+        val qobuzMirrors = parseMirrors(settings.mornyeQobuzEndpoint)
+        val wantTidal = (providerFilter == null || providerFilter == PROVIDER_TIDAL) && tidalMirrors.isNotEmpty()
+        val wantQobuz = (providerFilter == null || providerFilter == PROVIDER_QOBUZ) && qobuzMirrors.isNotEmpty()
+        if (!wantTidal && !wantQobuz) {
+            Log.i(TAG, "No configured Mornye hifi-api/qobuz-rest-api mirror for '$title' by '$artist'")
+            return@withContext null
+        }
 
         val query = "$title $artist".trim().replace(Regex("""\s+"""), " ")
         if (query.isBlank()) return@withContext null
         val expectedDurationMs = expectedDurationSeconds?.takeIf { it > 0 }?.times(1_000L)
 
         val candidates = mutableListOf<EndpointCandidate>()
-        if (qobuzBase.isNotBlank() && (providerFilter == null || providerFilter == PROVIDER_QOBUZ)) {
-            // Public Qobuz search needs the widget app id header (Mornye
-            // qobuz-web getPublicQobuzJSON sends the same value).
+        if (wantQobuz) {
             fetchText(qobuzSearchUrl(query), mapOf("X-App-Id" to QOBUZ_WIDGET_APP_ID))?.let { body ->
                 candidates += MornyeEndpointParser.parseQobuzSearch(body)
             }
         }
         currentCoroutineContext().ensureActive()
-        if (providerFilter == null || providerFilter == PROVIDER_TIDAL) {
-            fetchText(
-                tidalSearchUrl(query),
-                mapOf("X-Tidal-Token" to ExternalMusicLinkParser.TIDAL_PUBLIC_TOKEN),
-            )?.let { body ->
-                candidates += MornyeEndpointParser.parseTidalSearch(body)
-            }
+        if (wantTidal) {
+            searchTidalTracks(query)?.let { candidates += it }
         }
         currentCoroutineContext().ensureActive()
 
@@ -376,13 +386,16 @@ class MornyeEndpointResolver @Inject constructor(
         for (candidate in matched) {
             currentCoroutineContext().ensureActive()
             val stream = when (candidate.provider) {
-                MornyeEndpointProvider.QOBUZ -> mintQobuz(qobuzBase, settings.mornyeQobuzApiKey, candidate, preferredQuality)
-                MornyeEndpointProvider.TIDAL ->
-                    if (tidalBase.isNotBlank()) {
-                        mintTidal(tidalBase, candidate, preferredQuality)
-                    } else {
-                        mintTidalBuiltin(candidate, preferredQuality)
+                MornyeEndpointProvider.QOBUZ -> {
+                    qobuzMirrors.firstNotNullOfOrNull { base ->
+                        mintQobuz(base, settings.mornyeQobuzApiKey, candidate, preferredQuality)
                     }
+                }
+                MornyeEndpointProvider.TIDAL -> {
+                    tidalMirrors.firstNotNullOfOrNull { base ->
+                        mintTidal(base, candidate, preferredQuality, strictLossless)
+                    }
+                }
             }
             if (stream != null) {
                 Log.i(TAG, "[MORNYE-ENDPOINT] '${candidate.title}' via ${candidate.provider} for '$title' by '$artist'")
@@ -392,12 +405,73 @@ class MornyeEndpointResolver @Inject constructor(
         null
     }
 
+    private suspend fun searchTidalTracks(query: String): List<EndpointCandidate>? {
+        val url = tidalSearchUrl(query)
+        val bearer = getTidalBearerToken(forceRefresh = false)
+        if (bearer != null) {
+            val res = fetchTextWithStatus(url, mapOf("Authorization" to "Bearer $bearer"))
+            if (res.first == 200 && res.second != null) {
+                return MornyeEndpointParser.parseTidalSearch(res.second!!)
+            }
+            if (res.first == 401) {
+                val refreshed = getTidalBearerToken(forceRefresh = true)
+                if (refreshed != null) {
+                    val retry = fetchTextWithStatus(url, mapOf("Authorization" to "Bearer $refreshed"))
+                    if (retry.first == 200 && retry.second != null) {
+                        return MornyeEndpointParser.parseTidalSearch(retry.second!!)
+                    }
+                }
+            }
+        }
+        val legacy = fetchText(url, mapOf("X-Tidal-Token" to ExternalMusicLinkLinkTokenFallback))
+        return legacy?.let(MornyeEndpointParser::parseTidalSearch)
+    }
+
+    private fun getTidalBearerToken(forceRefresh: Boolean): String? {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val cached = cachedTidalBearer
+            if (!cached.isNullOrBlank() && now < cachedTidalBearerExpiresAtMs) return cached
+        }
+        synchronized(tidalAuthLock) {
+            val nowInner = System.currentTimeMillis()
+            if (!forceRefresh) {
+                val cached = cachedTidalBearer
+                if (!cached.isNullOrBlank() && nowInner < cachedTidalBearerExpiresAtMs) return cached
+            }
+            val request = Request.Builder()
+                .url(TIDAL_AUTH_TOKEN_URL)
+                .header("Authorization", Credentials.basic(TIDAL_WEB_CLIENT_ID, TIDAL_WEB_CLIENT_SECRET))
+                .header("Accept", "application/json")
+                .header("User-Agent", USER_AGENT)
+                .post(FormBody.Builder().add("grant_type", "client_credentials").build())
+                .build()
+            return runCatching {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    val body = response.body?.string().orEmpty()
+                    val obj = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return@use null
+                    val token = (obj["access_token"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: return@use null
+                    val expiresSec = (obj["expires_in"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 3600L
+                    cachedTidalBearer = token
+                    cachedTidalBearerExpiresAtMs = nowInner + (expiresSec - 60L).coerceAtLeast(60L) * 1000L
+                    token
+                }
+            }.getOrNull()
+        }
+    }
+
     private suspend fun mintTidal(
         base: String,
         candidate: EndpointCandidate,
         preferredQuality: Int,
+        strictLossless: Boolean,
     ): LosslessAudioStream? {
         val quality = MornyeEndpointParser.tidalQualityParam(preferredQuality) ?: return null
+        if (strictLossless && quality != "DOLBY_ATMOS" && quality != "HI_RES_LOSSLESS" && quality != "LOSSLESS") {
+            return null
+        }
         val url = "$base/track/?id=${URLEncoder.encode(candidate.id, "UTF-8")}" +
             "&quality=${URLEncoder.encode(quality, "UTF-8")}"
         val body = fetchText(
@@ -419,41 +493,6 @@ class MornyeEndpointResolver @Inject constructor(
             durationSeconds = (candidate.durationMs?.div(1_000L)?.toInt() ?: 0),
             audioCodecOverride = if (parsed.isManifest) null else "flac",
             sourceName = "Mornye Tidal endpoint",
-        )
-    }
-
-    /**
-     * Built-in Tidal mint (no server configured): public playback-info with
-     * the public web token, the same mint hifi-api mirrors perform. Returns
-     * null for PREVIEW assets so previews are never stored as downloads.
-     */
-    private suspend fun mintTidalBuiltin(
-        candidate: EndpointCandidate,
-        preferredQuality: Int,
-    ): LosslessAudioStream? {
-        val quality = MornyeEndpointParser.tidalQualityParam(preferredQuality) ?: return null
-        val url = "https://listen.tidal.com/v1/tracks/${URLEncoder.encode(candidate.id, "UTF-8")}/playbackinfo" +
-            "?countryCode=US&audioquality=${URLEncoder.encode(quality, "UTF-8")}" +
-            "&playbackmode=STREAM&assetpresentation=FULL"
-        val body = fetchText(
-            url,
-            mapOf(
-                "X-Tidal-Token" to ExternalMusicLinkParser.TIDAL_PUBLIC_TOKEN,
-                "Accept" to "application/json",
-            ),
-        ) ?: return null
-        val parsed = MornyeEndpointParser.parseTidalPlaybackInfo(body) ?: return null
-        val depth = parsed.bitDepth ?: candidate.bitDepth ?: 0
-        return LosslessAudioStream(
-            url = parsed.url,
-            mimeType = "application/dash+xml",
-            bitDepth = depth,
-            samplingRate = ((parsed.sampleRateHz ?: 44100.0) / 1000.0).takeIf { it > 0 } ?: 44.1,
-            formatId = preferredQuality,
-            trackId = candidate.id.toLongOrNull() ?: 0L,
-            durationSeconds = (candidate.durationMs?.div(1_000L)?.toInt() ?: 0),
-            audioCodecOverride = null,
-            sourceName = "Mornye Tidal (built-in)",
         )
     }
 
@@ -486,50 +525,14 @@ class MornyeEndpointResolver @Inject constructor(
         )
     }
 
-    private fun tidalSearchUrl(query: String): String =
-        "https://tidal.com/v1/search/tracks?query=${URLEncoder.encode(query, "UTF-8")}" +
-            "&limit=10&offset=0&countryCode=US"
-
-    private fun qobuzSearchUrl(query: String): String =
-        "https://www.qobuz.com/api.json/0.2/track/search?query=${URLEncoder.encode(query, "UTF-8")}" +
-            "&limit=10&offset=0"
-
-    private fun normalizeBase(raw: String): String {
-        val text = raw.trim().trimEnd('/')
-        return if (text.startsWith("http://", ignoreCase = true) ||
-            text.startsWith("https://", ignoreCase = true)
-        ) {
-            text
-        } else {
-            ""
-        }
-    }
-
-    private suspend fun fetchText(url: String, headers: Map<String, String> = emptyMap()): String? {
-        currentCoroutineContext().ensureActive()
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-            .apply { headers.forEach { (name, value) -> header(name, value) } }
-            .build()
-        return try {
-            client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) response.body?.string() else null
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.w(TAG, "Mornye endpoint fetch failed (${e.javaClass.simpleName})")
-            null
-        }
-    }
-
     private suspend fun resolveWithInstalledSflxPlugins(
+        settings: MiscSettings,
         title: String,
         artist: String,
         expectedDurationSeconds: Int?,
         expectedAlbum: String?,
         preferredQuality: Int,
+        strictLossless: Boolean,
         onlyPluginId: String? = null,
     ): LosslessAudioStream? {
         val repo = sflxRepository ?: return null
@@ -539,17 +542,33 @@ class MornyeEndpointResolver @Inject constructor(
         }
         if (enabledPlugins.isEmpty()) return null
 
-        val qualityArg = when (preferredQuality) {
-            LosslessMusicApi.QUALITY_MP3_320, LosslessMusicApi.QUALITY_DATA_SAVER -> "mp3"
-            else -> "flac"
-        }
         val durationMs = expectedDurationSeconds?.takeIf { it > 0 }?.let { it * 1000L }
         val tempDir = File(context.cacheDir, "mornye_dl")
         val callerContext = currentCoroutineContext()
 
+        val globalTidalEndpoint = parseMirrors(settings.mornyeTidalEndpoint).firstOrNull().orEmpty()
+        val globalQobuzEndpoint = parseMirrors(settings.mornyeQobuzEndpoint).firstOrNull().orEmpty()
+
         for (plugin in enabledPlugins) {
             callerContext.ensureActive()
-            if (plugin.needsCustomEndpointOrMornyeApp && !plugin.hasCustomEndpointConfigured) {
+            val overrides = buildMap<String, String> {
+                if (plugin.id.contains("tidal", ignoreCase = true) && globalTidalEndpoint.isNotBlank()) {
+                    put("customEndpoint", globalTidalEndpoint)
+                } else if (plugin.id.contains("qobuz", ignoreCase = true) && globalQobuzEndpoint.isNotBlank()) {
+                    put("customEndpoint", globalQobuzEndpoint)
+                    if (settings.mornyeQobuzApiKey.isNotBlank()) {
+                        put("customEndpointApiKey", settings.mornyeQobuzApiKey)
+                    }
+                }
+            }
+            val effectiveCustomEndpoint = plugin.settingsValues["customEndpoint"].orEmpty().ifBlank {
+                overrides["customEndpoint"].orEmpty()
+            }
+            val effectiveApiBase = plugin.settingsValues["apiBaseUrl"].orEmpty().trim()
+            val hasEffectiveEndpoint = effectiveCustomEndpoint.isNotBlank() ||
+                (effectiveApiBase.isNotBlank() && !effectiveApiBase.contains("api.zarz.moe", ignoreCase = true))
+
+            if (plugin.needsCustomEndpointOrMornyeApp && !hasEffectiveEndpoint) {
                 Log.i(
                     TAG,
                     "[MORNYE-PLUGIN] Skipping '${plugin.id}' (requires Mornye app signedSession or a customEndpoint)",
@@ -557,6 +576,7 @@ class MornyeEndpointResolver @Inject constructor(
                 continue
             }
             val code = repo.readPluginCode(plugin.id) ?: continue
+            val qualityArg = pluginQualityArg(plugin.id, preferredQuality)
             val result = sflxRuntime.resolveAndDownload(
                 plugin = plugin,
                 indexJs = code,
@@ -567,29 +587,112 @@ class MornyeEndpointResolver @Inject constructor(
                 album = expectedAlbum,
                 durationMs = durationMs,
                 quality = qualityArg,
+                allowFallback = !strictLossless,
+                settingsOverrides = overrides,
                 isCancelled = { !callerContext.isActive },
-            ) ?: continue
+            )
+            if (result.failureReason != null || !result.file.isFile || result.file.length() <= 0L) {
+                continue
+            }
 
-            Log.i(TAG, "[MORNYE-PLUGIN] '${title}' resolved via ${plugin.id} (${result.file.length()} bytes)")
-            val ext = result.file.extension.lowercase()
-            val mime = when (ext) {
-                "flac" -> "audio/flac"
-                "mp3" -> "audio/mpeg"
-                "m4a", "mp4", "aac" -> "audio/mp4"
-                "ogg", "opus" -> "audio/ogg"
-                else -> "audio/flac"
+            // Probe actual audio bytes so a lossy plugin output never passes a strict lossless gate.
+            val inspected = AudioHeaderInspector.inspectLocalTrackQuality(
+                context = context,
+                targetUrl = result.file.absolutePath,
+                knownDurationMs = durationMs,
+            )
+            if (strictLossless && !inspected.isLossless) {
+                Log.w(
+                    TAG,
+                    "[MORNYE-PLUGIN] Rejecting '${plugin.id}' output (${inspected.badge}): strict lossless requested",
+                )
+                result.file.delete()
+                continue
+            }
+
+            Log.i(
+                TAG,
+                "[MORNYE-PLUGIN] '$title' resolved via ${plugin.id} (${inspected.badge}, ${result.file.length()} bytes)",
+            )
+            val bitDepth = inspected.bitDepth ?: result.bitDepth
+            val samplingRate = inspected.samplingRateKHz ?: result.sampleRate
+            val durationSec = ((inspected.durationMs ?: durationMs ?: 0L) / 1000L).toInt()
+            val resolvedFormatId = when {
+                !inspected.isLossless && inspected.mimeType.contains("mpeg", ignoreCase = true) -> LosslessMusicApi.QUALITY_MP3_320
+                !inspected.isLossless -> LosslessMusicApi.QUALITY_MP3_320
+                (bitDepth > 16) && samplingRate > 96.0 -> LosslessMusicApi.QUALITY_MAX_HI_RES
+                bitDepth > 16 || samplingRate > 48.0 -> LosslessMusicApi.QUALITY_HI_RES_96
+                else -> LosslessMusicApi.QUALITY_CD_LOSSLESS
             }
             return LosslessAudioStream(
                 url = result.file.toURI().toString(),
-                mimeType = mime,
-                bitDepth = result.bitDepth,
-                samplingRate = result.sampleRate,
-                formatId = preferredQuality,
-                durationSeconds = expectedDurationSeconds ?: 0,
+                mimeType = inspected.mimeType,
+                bitDepth = bitDepth,
+                samplingRate = samplingRate,
+                formatId = resolvedFormatId,
+                bitrateKbps = inspected.bitrateKbps,
+                durationSeconds = durationSec,
                 sourceName = result.sourceName,
+                audioCodecOverride = inspected.badge.takeIf { it.isNotBlank() },
             )
         }
         return null
+    }
+
+    private fun pluginQualityArg(pluginId: String, preferredQuality: Int): String = when {
+        pluginId.contains("qobuz", ignoreCase = true) -> when (preferredQuality) {
+            LosslessMusicApi.QUALITY_MAX_HI_RES -> "27"
+            LosslessMusicApi.QUALITY_HI_RES_96 -> "7"
+            else -> "6"
+        }
+        pluginId.contains("tidal", ignoreCase = true) ->
+            MornyeEndpointParser.tidalQualityParam(preferredQuality) ?: "LOSSLESS"
+        preferredQuality == LosslessMusicApi.QUALITY_MP3_320 ||
+            preferredQuality == LosslessMusicApi.QUALITY_DATA_SAVER -> "mp3"
+        else -> "flac"
+    }
+
+    private fun parseMirrors(raw: String): List<String> =
+        raw.split(',', '\n', ';', ' ')
+            .map { it.trim().trimEnd('/') }
+            .filter {
+                it.startsWith("http://", ignoreCase = true) ||
+                    it.startsWith("https://", ignoreCase = true)
+            }
+            .distinct()
+
+    private fun tidalSearchUrl(query: String): String =
+        "https://tidal.com/v1/search/tracks?query=${URLEncoder.encode(query, "UTF-8")}" +
+            "&limit=10&offset=0&countryCode=US"
+
+    private fun qobuzSearchUrl(query: String): String =
+        "https://www.qobuz.com/api.json/0.2/track/search?query=${URLEncoder.encode(query, "UTF-8")}" +
+            "&limit=10&offset=0"
+
+    private suspend fun fetchText(url: String, headers: Map<String, String> = emptyMap()): String? =
+        fetchTextWithStatus(url, headers).second
+
+    private suspend fun fetchTextWithStatus(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<Int, String?> {
+        currentCoroutineContext().ensureActive()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .apply { headers.forEach { (name, value) -> header(name, value) } }
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val code = response.code
+                code to (if (response.isSuccessful) response.body?.string() else null)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w(TAG, "Mornye endpoint fetch failed (${e.javaClass.simpleName})")
+            0 to null
+        }
     }
 
     companion object {
@@ -599,5 +702,19 @@ class MornyeEndpointResolver @Inject constructor(
 
         /** Public widget app id Mornye's qobuz-web extension sends for search. */
         const val QOBUZ_WIDGET_APP_ID = "735532640"
+
+        private const val USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val TIDAL_AUTH_TOKEN_URL = "https://auth.tidal.com/v1/oauth2/token"
+        private const val TIDAL_WEB_CLIENT_ID = "txNoH4kkV41MfH25"
+        private const val TIDAL_WEB_CLIENT_SECRET = "dQjy0MinCEvxi1O4UmxvxWnDjt4cgHBPw8ll6nYBk98="
+        private const val ExternalMusicLinkLinkTokenFallback = ExternalMusicLinkParser.TIDAL_PUBLIC_TOKEN
+
+        private val LOSSLESS_QUALITIES = setOf(
+            LosslessMusicApi.QUALITY_DOLBY_ATMOS,
+            LosslessMusicApi.QUALITY_MAX_HI_RES,
+            LosslessMusicApi.QUALITY_HI_RES_96,
+            LosslessMusicApi.QUALITY_CD_LOSSLESS,
+        )
     }
 }

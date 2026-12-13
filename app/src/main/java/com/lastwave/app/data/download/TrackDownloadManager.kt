@@ -49,6 +49,7 @@ import com.lastwave.app.data.artwork.ArtworkNormalizer
 import com.lastwave.app.data.artwork.ArtworkRepository
 import com.lastwave.app.data.canvas.CanvasCache
 import com.lastwave.app.data.canvas.CanvasRepository
+import com.lastwave.app.playback.AudioHeaderInspector
 import com.lastwave.app.playback.formatDetailedQualityBadge
 import com.lastwave.app.util.ArtistHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -352,12 +353,15 @@ class TrackDownloadManager internal constructor(
     suspend fun clearAllDownloads() = clearAllDownloadsImpl()
     suspend fun clearAllDownloadsWithConsent(): ClearAllDownloadsResult = clearAllDownloadsWithConsentImpl()
     suspend fun finishConsentedClearAllDownloads(tracks: List<DownloadedTrackEntity>): Boolean = finishConsentedClearAllDownloadsImpl(tracks)
+    fun consentDeleteRequestFor(tracks: List<DownloadedTrackEntity>): android.content.IntentSender? = consentDeleteRequest(tracks)
+    suspend fun deleteFileDirectly(path: String): Boolean = withContext(Dispatchers.IO) { deleteFileIfRecorded(path) }
 
     fun repairDownloadedTrack(
         track: DownloadedTrackEntity,
         qualityOverride: Int? = null,
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
+        strictQuality: Boolean = false,
     ) {
         downloadTrack(
             title = track.title,
@@ -372,6 +376,7 @@ class TrackDownloadManager internal constructor(
             existingToReplace = track,
             mornyeEndpointsOnly = mornyeEndpointsOnly,
             mornyeProviderId = mornyeProviderId,
+            strictQuality = strictQuality,
         )
     }
 
@@ -688,6 +693,7 @@ class TrackDownloadManager internal constructor(
         targetQuality: Int? = null,
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
+        strictQuality: Boolean = false,
     ) {
         val videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
             ?: extractYouTubeIdFromUrlOrPath(track.artworkUrl)
@@ -703,6 +709,7 @@ class TrackDownloadManager internal constructor(
             existingToReplace = track,
             mornyeEndpointsOnly = mornyeEndpointsOnly,
             mornyeProviderId = mornyeProviderId,
+            strictQuality = strictQuality,
         )
     }
 
@@ -776,6 +783,7 @@ class TrackDownloadManager internal constructor(
         existingToReplace: DownloadedTrackEntity? = null,
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
+        strictQuality: Boolean = false,
     ) {
         val key = if ((forceUpgrade || forceReplace) && existingToReplace != null && existingToReplace.trackKey.isNotBlank()) {
             existingToReplace.trackKey
@@ -804,6 +812,7 @@ class TrackDownloadManager internal constructor(
                     existingToReplace = existingToReplace,
                     mornyeEndpointsOnly = mornyeEndpointsOnly,
                     mornyeProviderId = mornyeProviderId,
+                    strictQuality = strictQuality,
                 )
             }
             activeJobs[key] = job
@@ -826,6 +835,7 @@ class TrackDownloadManager internal constructor(
         existingToReplace: DownloadedTrackEntity? = null,
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
+        strictQuality: Boolean = false,
     ) {
             // Bound the number of simultaneous downloads: each one holds
             // sockets, buffers and (during tagging) a decoded cover bitmap,
@@ -1005,9 +1015,26 @@ class TrackDownloadManager internal constructor(
                     it in com.lastwave.app.data.local.AUTO_SAVE_QUALITY_OVERRIDES
                 } ?: misc.downloadQuality.takeUnless { it == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME }
                     ?: LosslessMusicApi.QUALITY_MAX_HI_RES
-                val isYouTubeRequested = misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.YOUTUBE ||
-                    (misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.AUTO &&
-                        requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
+                val isYouTubeRequested = !mornyeEndpointsOnly && (
+                    misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.YOUTUBE ||
+                        (misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.AUTO &&
+                            requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
+                    )
+                val isRequestedLossless = requestedDownloadQuality in setOf(
+                    LosslessMusicApi.QUALITY_DOLBY_ATMOS,
+                    LosslessMusicApi.QUALITY_MAX_HI_RES,
+                    LosslessMusicApi.QUALITY_HI_RES_96,
+                    LosslessMusicApi.QUALITY_CD_LOSSLESS,
+                )
+                val effectiveStrictLossless = isRequestedLossless && (
+                    strictQuality ||
+                        mornyeEndpointsOnly ||
+                        misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS ||
+                        forceUpgrade
+                    )
+                val allowYouTubeFallback = !mornyeEndpointsOnly &&
+                    !effectiveStrictLossless &&
+                    misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.LOSSLESS
 
                 // 1. Provider module (.lwp engine): progressive clear FLAC/MP3 or segmented DASH (Dolby Atmos / Tidal Hi-Res)
                 var moduleDescriptor: SegmentedStreamDescriptor? = null
@@ -1035,7 +1062,7 @@ class TrackDownloadManager internal constructor(
                 // 0. Reuse bytes already streamed/cached in MusicPlayer's SimpleCache when available
                 // and matching the requested quality tier (complete hit = 0 network bytes; partial hit = Range resume).
                 val cacheProvider = cachedPlaybackProvider
-                if (cacheProvider != null && !forceUpgrade && !forceReplace &&
+                if (cacheProvider != null && !mornyeEndpointsOnly && !forceUpgrade && !forceReplace &&
                     misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.YOUTUBE &&
                     !(misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS &&
                         requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
@@ -1043,7 +1070,7 @@ class TrackDownloadManager internal constructor(
                     val cacheRawFile = File.createTempFile("dl_cache_", ".tmp", context.cacheDir)
                     val cachedMatch = runCatching {
                         cacheProvider(finalTitle, finalArtist, resolvedYtVideoId, requestedDownloadQuality, cacheRawFile)
-                    }.getOrNull()
+                    }.getOrNull()?.takeUnless { effectiveStrictLossless && !it.isLossless }
                     if (cachedMatch != null) {
                         val isAtmosCache = cachedMatch.qualityTier == LosslessMusicApi.QUALITY_DOLBY_ATMOS ||
                             cachedMatch.audioCodec == "DOLBY ATMOS"
@@ -1132,7 +1159,8 @@ class TrackDownloadManager internal constructor(
                     }
                 }
 
-                if (!downloadSucceeded && !isYouTubeRequested && losslessMusicApi.isCoolingDown) {
+                val skipLosslessDueToCooldown = !mornyeEndpointsOnly && allowYouTubeFallback && losslessMusicApi.isCoolingDown
+                if (!downloadSucceeded && !isYouTubeRequested && skipLosslessDueToCooldown) {
                     android.util.Log.i(
                         "TrackDownloadManager",
                         "Lossless backend cooling down; '$finalTitle' goes straight to YouTube",
@@ -1140,17 +1168,10 @@ class TrackDownloadManager internal constructor(
                     updateStage("YouTube • lossless cooling down", notify = true)
                 }
 
-                if (!downloadSucceeded && !isYouTubeRequested && !losslessMusicApi.isCoolingDown) {
-                    updateStage("Finding lossless stream…")
-                    // Single source of truth: same tier order as streaming
-                    // (LosslessMusicApi.getQualityAttemptOrder). Rules:
-                    // - YouTube requested: strict, never reaches here.
-                    // - Atmos (28): atmos -> hi-res -> CD -> 320, then YouTube. Only path with 28.
-                    // - Hi-Res (27/7): step DOWN only, never up to Atmos. YouTube last.
-                    // - Lower tiers: preferred first, then higher above, then lower. Never Atmos.
-                    // Data Saver (96k) is skipped unless explicitly chosen (YouTube beats it).
+                if (!downloadSucceeded && !isYouTubeRequested && !skipLosslessDueToCooldown) {
+                    updateStage(if (mornyeEndpointsOnly) "Resolving via Mornye…" else "Finding lossless stream…")
                     val qualitiesToAttempt =
-                        LosslessMusicApi.getQualityAttemptOrder(requestedDownloadQuality)
+                        LosslessMusicApi.getLosslessDownloadAttemptOrder(requestedDownloadQuality, effectiveStrictLossless)
                     for (downloadQuality in qualitiesToAttempt) {
                     // Spatial-tier veto: if the device cannot render spatial audio,
                     // fallback to stereo tiers unless the user explicitly configured
@@ -1181,6 +1202,7 @@ class TrackDownloadManager internal constructor(
                                     isDownload = true,
                                     mornyeEndpointsOnly = mornyeEndpointsOnly,
                                     mornyeProviderId = mornyeProviderId,
+                                    strictLossless = effectiveStrictLossless,
                                 )
                             }.getOrNull()
                             if (losslessStream != null) break
@@ -1305,7 +1327,7 @@ class TrackDownloadManager internal constructor(
                             }
                         }
 
-                        val desc = if (resolvedUrl != null) null else runCatching {
+                        val desc = if (resolvedUrl != null || mornyeEndpointsOnly) null else runCatching {
                             moduleResolver.resolve(finalTitle, finalArtist, downloadQuality)
                         }.getOrNull()
                         if (desc != null && desc.stream.baseUrl.isNotBlank()) {
@@ -1459,20 +1481,17 @@ class TrackDownloadManager internal constructor(
                                     }
                                     stagedFile.copyTo(rawFile, overwrite = true)
                                     stagedFile.delete()
-                                    val stagedExt = stagedFile.extension.lowercase()
-                                    if (stagedExt == "m4a" || stagedExt == "mp4" || stagedExt == "aac") {
-                                        extension = "m4a"
-                                        mimeType = "audio/mp4"
-                                        formatBadge = "M4A AAC"
-                                    } else if (stagedExt == "mp3") {
-                                        extension = "mp3"
-                                        mimeType = "audio/mpeg"
-                                        formatBadge = "MP3"
-                                    } else if (stagedExt == "ogg" || stagedExt == "opus") {
-                                        extension = stagedExt
-                                        mimeType = "audio/ogg"
-                                        formatBadge = stagedExt.uppercase()
-                                    }
+                                    val inspected = AudioHeaderInspector.inspectLocalTrackQuality(
+                                        context = context,
+                                        targetUrl = rawFile.absolutePath,
+                                        fallbackMime = mimeType,
+                                        knownDurationMs = durationMs.takeIf { it > 0L },
+                                    )
+                                    isLossless = inspected.isLossless
+                                    if (inspected.badge.isNotBlank()) formatBadge = inspected.badge
+                                    mimeType = inspected.mimeType
+                                    val stagedExt = detectValidContainer(rawFile) ?: stagedFile.extension.lowercase()
+                                    if (stagedExt.isNotBlank()) extension = stagedExt
                                     bytesReadTotal = rawFile.length()
                                     totalBytesRecorded = bytesReadTotal
                                 } else {
@@ -1566,8 +1585,13 @@ class TrackDownloadManager internal constructor(
                     } // end quality retry loop
                 }
 
-                if (!downloadSucceeded && misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS) {
-                    throw IOException("No lossless provider stream available for $finalTitle by $finalArtist")
+                if (!downloadSucceeded && !allowYouTubeFallback) {
+                    val reason = if (mornyeEndpointsOnly) {
+                        "No Mornye lossless stream matched (check .sflx plugins or hifi-api / qobuz-rest-api endpoint in Settings → Provider Modules → Mornye)"
+                    } else {
+                        "No lossless stream available for $finalTitle by $finalArtist"
+                    }
+                    throw IOException(reason)
                 }
 
                 // 2. Fallback to YouTube Music if module was not requested or module download failed
@@ -1943,6 +1967,28 @@ class TrackDownloadManager internal constructor(
                         }
                     }
 
+                    // Verify actual audio bytes after unwrapping/transcoding so a
+                    // strict lossless request never saves a lossy file under any badge.
+                    val actualInspection = AudioHeaderInspector.inspectLocalTrackQuality(
+                        context = context,
+                        targetUrl = currentAudioFile.absolutePath,
+                        fallbackMime = mimeType,
+                        knownDurationMs = durationMs.takeIf { it > 0L },
+                    )
+                    if (formatBadge != "DOLBY ATMOS") {
+                        isLossless = actualInspection.isLossless
+                        if (actualInspection.badge.isNotBlank() &&
+                            (formatBadge == "FLAC" || !isLossless || actualInspection.bitDepth != null)
+                        ) {
+                            formatBadge = actualInspection.badge
+                        }
+                    }
+                    if (effectiveStrictLossless && !isLossless) {
+                        throw IOException(
+                            "Lossless stream unavailable for $finalTitle (got ${formatBadge.ifBlank { extension.uppercase() }})",
+                        )
+                    }
+
                     val safeFilename = sanitizeFilename("$finalArtist - $finalTitle") + ".$extension"
 
                     // 4. Resolve exact audio duration, lyrics, artwork, and embed file tags
@@ -2097,7 +2143,7 @@ class TrackDownloadManager internal constructor(
                 )
             } catch (cancelled: CancellationException) {
                 // Cancelled by user — clean up partial file
-                destinationUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                destinationUri?.let { runCatching { deleteContentUriIfRecorded(it.toString()) } }
                 destinationFile?.let { runCatching { if (it.exists()) it.delete() } }
                 notificationManager?.cancel(notifId)
                 _downloads.update { it - key }
@@ -2106,7 +2152,7 @@ class TrackDownloadManager internal constructor(
                 // to escape as an uncaught Error and kill the whole process.
                 // Fail just this download instead so the app survives.
                 android.util.Log.e("TrackDownloadManager", "Out of memory downloading $title", oom)
-                destinationUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                destinationUri?.let { runCatching { deleteContentUriIfRecorded(it.toString()) } }
                 destinationFile?.let { runCatching { if (it.exists()) it.delete() } }
                 updateProgress(
                     DownloadProgress(
@@ -2121,7 +2167,7 @@ class TrackDownloadManager internal constructor(
                 }
             } catch (error: Throwable) {
                 if (error is VirtualMachineError) throw error
-                destinationUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                destinationUri?.let { runCatching { deleteContentUriIfRecorded(it.toString()) } }
                 destinationFile?.let { runCatching { if (it.exists()) it.delete() } }
                 updateProgress(
                     DownloadProgress(

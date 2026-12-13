@@ -240,6 +240,7 @@ class DownloadMenuViewModel @Inject constructor(
         qualityOverride: Int? = null,
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
+        strictQuality: Boolean = false,
     ) {
         downloadManager.downloadTrack(
             title = title,
@@ -251,6 +252,7 @@ class DownloadMenuViewModel @Inject constructor(
             qualityOverride = qualityOverride,
             mornyeEndpointsOnly = mornyeEndpointsOnly,
             mornyeProviderId = mornyeProviderId,
+            strictQuality = strictQuality,
         )
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
@@ -265,6 +267,7 @@ class DownloadMenuViewModel @Inject constructor(
         qualityOverride: Int,
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
+        strictQuality: Boolean = false,
     ) {
         downloadManager.downloadTrack(
             title = title,
@@ -277,6 +280,7 @@ class DownloadMenuViewModel @Inject constructor(
             forceUpgrade = true,
             mornyeEndpointsOnly = mornyeEndpointsOnly,
             mornyeProviderId = mornyeProviderId,
+            strictQuality = strictQuality,
         )
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
@@ -315,24 +319,24 @@ internal fun DownloadSourcePickerDialog(
     mornyeInstalled: Boolean,
     mornyeFolder: String,
     installedPlugins: List<com.lastwave.app.data.mornye.InstalledMornyePlugin>,
-    mornyeQobuzConfigured: Boolean,
-    alwaysAskLastWaveQuality: Boolean = false,
+    mornyeTidalConfigured: Boolean = false,
+    mornyeQobuzConfigured: Boolean = false,
     onDismiss: () -> Unit,
-    onSelectLastWave: (qualityOverride: Int?) -> Unit,
+    onSelectLastWave: (qualityOverride: Int?, strictQuality: Boolean) -> Unit,
     onSelectMornyeExtensions: (providerId: String?, qualityOverride: Int) -> Unit,
     onSelectMornyeApp: () -> Unit,
 ) {
     var step by remember { mutableStateOf(DownloadPickerStep.SOURCE) }
     var selectedMornyeProviderId by remember { mutableStateOf<String?>(null) }
 
-    val qualityOptions = listOf(
-        28 to stringResource(R.string.menu_quality_atmos),
-        27 to "${stringResource(R.string.menu_quality_hires)} (24/192)",
-        7 to "${stringResource(R.string.menu_quality_hires)} (24/96)",
-        6 to stringResource(R.string.menu_quality_cd),
-        5 to stringResource(R.string.menu_quality_standard),
-        4 to stringResource(R.string.menu_quality_saver),
-        -1 to "${stringResource(R.string.menu_quality_youtube)} Music",
+    val lastWaveOptions = listOf(
+        Triple(null, false, stringResource(R.string.download_lastwave_auto)),
+        Triple(28, true, stringResource(R.string.menu_quality_atmos)),
+        Triple(27, true, "${stringResource(R.string.menu_quality_hires)} (24/192)"),
+        Triple(7, true, "${stringResource(R.string.menu_quality_hires)} (24/96)"),
+        Triple(6, true, stringResource(R.string.menu_quality_cd)),
+        Triple(5, false, stringResource(R.string.menu_quality_standard)),
+        Triple(-1, false, "${stringResource(R.string.menu_quality_youtube)} Music"),
     )
     val mornyeQualityOptions = listOf(
         27 to "${stringResource(R.string.menu_quality_hires)} (24/192)",
@@ -352,17 +356,17 @@ internal fun DownloadSourcePickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(titleRes)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 when (step) {
                     DownloadPickerStep.SOURCE -> {
                         Surface(
-                            onClick = {
-                                if (alwaysAskLastWaveQuality || downloadQuality == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME) {
-                                    step = DownloadPickerStep.LASTWAVE_QUALITY
-                                } else {
-                                    onSelectLastWave(null)
-                                }
-                            },
+                            onClick = { step = DownloadPickerStep.LASTWAVE_QUALITY },
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
@@ -445,9 +449,9 @@ internal fun DownloadSourcePickerDialog(
                     }
 
                     DownloadPickerStep.LASTWAVE_QUALITY -> {
-                        qualityOptions.forEach { (q, qLabel) ->
+                        lastWaveOptions.forEach { (q, strict, qLabel) ->
                             Surface(
-                                onClick = { onSelectLastWave(q) },
+                                onClick = { onSelectLastWave(q, strict) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             ) {
@@ -486,6 +490,9 @@ internal fun DownloadSourcePickerDialog(
                         installedPlugins
                             .filter { it.enabled && it.isDownloadProvider }
                             .forEach { plugin ->
+                                val hasEndpoint = plugin.hasCustomEndpointConfigured ||
+                                    (plugin.id.contains("tidal", ignoreCase = true) && mornyeTidalConfigured) ||
+                                    (plugin.id.contains("qobuz", ignoreCase = true) && mornyeQobuzConfigured)
                                 Surface(
                                     onClick = {
                                         selectedMornyeProviderId = plugin.id
@@ -501,7 +508,7 @@ internal fun DownloadSourcePickerDialog(
                                             fontWeight = FontWeight.SemiBold,
                                         )
                                         Text(
-                                            if (plugin.needsCustomEndpointOrMornyeApp && !plugin.hasCustomEndpointConfigured) {
+                                            if (plugin.needsCustomEndpointOrMornyeApp && !hasEndpoint) {
                                                 stringResource(R.string.mornye_plugins_needs_endpoint)
                                             } else {
                                                 stringResource(R.string.mornye_plugins_ready)
@@ -528,7 +535,10 @@ internal fun DownloadSourcePickerDialog(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    stringResource(R.string.download_mornye_provider_tidal_sub),
+                                    stringResource(
+                                        if (mornyeTidalConfigured) R.string.download_mornye_provider_tidal_sub
+                                        else R.string.download_mornye_provider_tidal_missing,
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -843,6 +853,10 @@ class MornyeMenuViewModel @Inject constructor(
     val installedMornyePlugins: StateFlow<List<com.lastwave.app.data.mornye.InstalledMornyePlugin>> =
         mornyeSflxRepository.installedPlugins
 
+    val mornyeTidalConfigured: StateFlow<Boolean> = settingsPreferences.settings
+        .map { it.mornyeTidalEndpoint.isNotBlank() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val mornyeQobuzConfigured: StateFlow<Boolean> = settingsPreferences.settings
         .map { it.mornyeQobuzEndpoint.isNotBlank() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
@@ -1010,6 +1024,7 @@ fun TrackContextMenuSheet(
     val mornyeEnabled by mornyeViewModel.mornyeEnabled.collectAsStateWithLifecycle()
     val mornyeFolder by mornyeViewModel.mornyeFolder.collectAsStateWithLifecycle()
     val installedMornyePlugins by mornyeViewModel.installedMornyePlugins.collectAsStateWithLifecycle()
+    val mornyeTidalConfigured by mornyeViewModel.mornyeTidalConfigured.collectAsStateWithLifecycle()
     val mornyeQobuzConfigured by mornyeViewModel.mornyeQobuzConfigured.collectAsStateWithLifecycle()
     val mornyeEndpointsConfigured by mornyeViewModel.mornyeEndpointsConfigured.collectAsStateWithLifecycle()
     var isDownloaded by remember(target) { mutableStateOf(false) }
@@ -1268,10 +1283,10 @@ fun TrackContextMenuSheet(
             mornyeInstalled = mornyeInstalled,
             mornyeFolder = mornyeFolder,
             installedPlugins = installedMornyePlugins,
+            mornyeTidalConfigured = mornyeTidalConfigured,
             mornyeQobuzConfigured = mornyeQobuzConfigured,
-            alwaysAskLastWaveQuality = isDownloaded,
             onDismiss = { showDownloadSourceDialog = false },
-            onSelectLastWave = { qualityOverride ->
+            onSelectLastWave = { qualityOverride, strictQuality ->
                 showDownloadSourceDialog = false
                 if (isDownloaded) {
                     downloadViewModel.upgrade(
@@ -1282,6 +1297,7 @@ fun TrackContextMenuSheet(
                         videoId = playableTrack.videoId,
                         durationMs = playableTrack.durationMs,
                         qualityOverride = qualityOverride ?: downloadQuality.takeIf { it in 4..7 || it == 27 || it == 28 } ?: 27,
+                        strictQuality = strictQuality,
                     )
                 } else {
                     downloadViewModel.download(
@@ -1292,6 +1308,7 @@ fun TrackContextMenuSheet(
                         videoId = playableTrack.videoId,
                         durationMs = playableTrack.durationMs,
                         qualityOverride = qualityOverride,
+                        strictQuality = strictQuality,
                     )
                 }
                 dismissMenu()
@@ -1309,6 +1326,7 @@ fun TrackContextMenuSheet(
                         qualityOverride = qualityOverride,
                         mornyeEndpointsOnly = true,
                         mornyeProviderId = providerId,
+                        strictQuality = qualityOverride in setOf(28, 27, 7, 6),
                     )
                 } else {
                     downloadViewModel.download(
@@ -1321,6 +1339,7 @@ fun TrackContextMenuSheet(
                         qualityOverride = qualityOverride,
                         mornyeEndpointsOnly = true,
                         mornyeProviderId = providerId,
+                        strictQuality = qualityOverride in setOf(28, 27, 7, 6),
                     )
                 }
                 dismissMenu()

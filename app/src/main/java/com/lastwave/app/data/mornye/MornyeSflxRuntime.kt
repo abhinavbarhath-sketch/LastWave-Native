@@ -8,7 +8,6 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.javascript.BaseFunction
 import org.mozilla.javascript.Callable
@@ -22,7 +21,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 data class MornyeSflxDownloadResult(
     val file: File,
@@ -30,18 +32,19 @@ data class MornyeSflxDownloadResult(
     val qualityLabel: String = "",
     val bitDepth: Int = 0,
     val sampleRate: Double = 0.0,
+    val failureReason: String? = null,
 )
 
 /**
- * Pure-Java Mozilla Rhino host that executes Mornye `.sflx` JavaScript
- * extensions (`manifest.json` + `index.js`) inside LastWave.
+ * Pure-Java Mozilla Rhino (1.8.0 ES6) host that executes Mornye `.sflx`
+ * JavaScript extensions (`manifest.json` + `index.js`) inside LastWave.
  *
  * Uses interpreted mode (`optimizationLevel = -1`) so Dalvik/ART never attempts
  * JVM bytecode generation, and registers host APIs via [BaseFunction] so R8
  * shrinking cannot break JS-to-Kotlin method dispatch.
  */
 class MornyeSflxRuntime(
-    private val okHttpClient: OkHttpClient,
+    okHttpClient: OkHttpClient,
 ) {
     private val httpClient: OkHttpClient = okHttpClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -59,9 +62,11 @@ class MornyeSflxRuntime(
         artist: String,
         album: String?,
         durationMs: Long?,
-        quality: String = "flac",
+        quality: String = "LOSSLESS",
+        allowFallback: Boolean = false,
+        settingsOverrides: Map<String, String> = emptyMap(),
         isCancelled: () -> Boolean = { false },
-    ): MornyeSflxDownloadResult? {
+    ): MornyeSflxDownloadResult {
         val deadlineMs = System.currentTimeMillis() + RESOLVE_BUDGET_MS
         val cx = Context.enter()
         cx.optimizationLevel = -1
@@ -78,17 +83,21 @@ class MornyeSflxRuntime(
             )
             cx.evaluateString(scope, indexJs, "${plugin.id}/index.js", 1, null)
 
-            // 1. initialize(settings)
+            val effectiveSettings = buildMap<String, String> {
+                putAll(plugin.settingsValues)
+                settingsOverrides.forEach { (k, v) ->
+                    if (v.isNotBlank() && get(k).isNullOrBlank()) put(k, v)
+                }
+            }
             callIfExists(
                 cx = cx,
                 scope = scope,
                 name = "initialize",
-                args = arrayOf(mapToJs(cx, scope, plugin.settingsValues)),
+                args = arrayOf(mapToJs(cx, scope, effectiveSettings)),
             )
 
             try {
-                if (isCancelled()) return null
-                // 2. checkAvailability(isrc, trackName, artistName, options)
+                if (isCancelled()) return failure(plugin, "Cancelled")
                 val trackObj = buildMap<String, Any?> {
                     put("name", title)
                     put("artists", artist)
@@ -98,6 +107,8 @@ class MornyeSflxRuntime(
                 val optionsMap = buildMap<String, Any?> {
                     if (durationMs != null && durationMs > 0) put("duration_ms", durationMs)
                     if (!album.isNullOrBlank()) put("album", album)
+                    put("allowFallback", allowFallback)
+                    put("allow_fallback", allowFallback)
                     put("track", trackObj)
                 }
                 val availRaw = callIfExists(
@@ -106,29 +117,28 @@ class MornyeSflxRuntime(
                     name = "checkAvailability",
                     args = arrayOf("", title, artist, mapToJs(cx, scope, optionsMap)),
                 )
-                val avail = jsToMap(availRaw) ?: return null
-                val isAvailable = avail["available"] == true
-                if (!isAvailable) {
-                    val reason = avail["reason"]?.toString().orEmpty()
+                val avail = jsToMap(availRaw)
+                    ?: return failure(plugin, "Plugin did not return availability")
+                if (avail["available"] != true) {
+                    val reason = avail["reason"]?.toString()?.takeIf { it.isNotBlank() } ?: "Track unavailable"
                     Log.i(TAG, "[${plugin.id}] checkAvailability=false ($reason) for '$title' by '$artist'")
-                    return null
+                    return failure(plugin, reason)
                 }
 
-                val trackId = firstNonBlank(
-                    avail["track_id"],
-                    avail["trackId"],
-                    avail["id"],
-                ) ?: return null
+                val trackId = firstNonBlank(avail["track_id"], avail["trackId"], avail["id"])
+                    ?: return failure(plugin, "Plugin returned no track ID")
 
-                if (isCancelled()) return null
+                if (isCancelled()) return failure(plugin, "Cancelled")
 
-                // 3. download(trackID, quality, outputPath, onProgress, options)
                 tempDir.mkdirs()
                 val provisionalFile = File(tempDir, "mornye_${plugin.id}_${System.currentTimeMillis()}.flac")
                 val dlOptions = buildMap<String, Any?> {
                     putAll(optionsMap)
-                    avail["prepared_context"]?.let { put("prepared_context", it) }
-                    avail["preparedContext"]?.let { put("preparedContext", it) }
+                    val prepared = avail["prepared_context"] ?: avail["preparedContext"]
+                    if (prepared != null) {
+                        put("prepared_context", prepared)
+                        put("preparedContext", prepared)
+                    }
                 }
                 val onProgress = jsFn { _, _, _ -> Undefined.instance }
                 val dlRaw = callIfExists(
@@ -143,13 +153,17 @@ class MornyeSflxRuntime(
                         mapToJs(cx, scope, dlOptions),
                     ),
                 )
-                val dlResult = jsToMap(dlRaw) ?: return null
-                val success = dlResult["success"] == true
-                if (!success) {
+                val dlResult = jsToMap(dlRaw)
+                    ?: run {
+                        provisionalFile.delete()
+                        return failure(plugin, "Plugin returned no download result")
+                    }
+                if (dlResult["success"] != true) {
                     val err = firstNonBlank(dlResult["error_message"], dlResult["error"], dlResult["message"])
+                        ?: "Plugin download failed"
                     Log.w(TAG, "[${plugin.id}] download failed: $err")
                     provisionalFile.delete()
-                    return null
+                    return failure(plugin, err)
                 }
 
                 val outPath = firstNonBlank(
@@ -160,7 +174,10 @@ class MornyeSflxRuntime(
                 val finalFile = File(outPath)
                 if (!finalFile.isFile || finalFile.length() <= 0L) {
                     provisionalFile.delete()
-                    return null
+                    return failure(plugin, "Plugin produced an empty file")
+                }
+                if (finalFile.absolutePath != provisionalFile.absolutePath) {
+                    provisionalFile.delete()
                 }
 
                 val bitDepth = (dlResult["bit_depth"] as? Number)?.toInt()
@@ -183,11 +200,18 @@ class MornyeSflxRuntime(
             }
         } catch (e: Throwable) {
             Log.w(TAG, "[${plugin.id}] runtime error: ${e.message}", e)
-            return null
+            return failure(plugin, e.message ?: e.javaClass.simpleName)
         } finally {
             Context.exit()
         }
     }
+
+    private fun failure(plugin: InstalledMornyePlugin, reason: String): MornyeSflxDownloadResult =
+        MornyeSflxDownloadResult(
+            file = File(""),
+            sourceName = "Mornye plugin: ${plugin.displayName}",
+            failureReason = reason,
+        )
 
     private fun callIfExists(
         cx: Context,
@@ -207,7 +231,6 @@ class MornyeSflxRuntime(
         deadlineMs: Long,
         isCancelled: () -> Boolean,
     ) {
-        // log
         val logObj = NativeObject()
         fun logFn(level: Int) = jsFn { _, _, args ->
             val msg = args.joinToString(" ") { arg ->
@@ -225,7 +248,6 @@ class MornyeSflxRuntime(
         logObj.put("error", logObj, logFn(Log.ERROR))
         ScriptableObject.putProperty(scope, "log", logObj)
 
-        // storage
         val storageObj = NativeObject()
         storageObj.put("get", storageObj, jsFn { _, _, args ->
             val key = args.firstOrNull()?.let { Context.toString(it) } ?: return@jsFn null
@@ -244,7 +266,6 @@ class MornyeSflxRuntime(
         })
         ScriptableObject.putProperty(scope, "storage", storageObj)
 
-        // http
         val httpObj = NativeObject()
         httpObj.put("get", httpObj, jsFn { fnCx, fnScope, args ->
             val url = args.getOrNull(0)?.let { Context.toString(it) }.orEmpty()
@@ -253,29 +274,35 @@ class MornyeSflxRuntime(
         })
         httpObj.put("post", httpObj, jsFn { fnCx, fnScope, args ->
             val url = args.getOrNull(0)?.let { Context.toString(it) }.orEmpty()
-            val body = args.getOrNull(1)?.takeUnless { it == Undefined.instance }?.let {
-                when (it) {
-                    is String -> it
-                    else -> JSONObject(jsToMap(it) ?: emptyMap<String, Any?>()).toString()
-                }
-            }
+            val body = serializeBodyArg(args.getOrNull(1))
             val headers = jsToStringMap(args.getOrNull(2))
             executeHttp(fnCx, fnScope, "POST", url, body, headers)
+        })
+        httpObj.put("put", httpObj, jsFn { fnCx, fnScope, args ->
+            val url = args.getOrNull(0)?.let { Context.toString(it) }.orEmpty()
+            val body = serializeBodyArg(args.getOrNull(1))
+            val headers = jsToStringMap(args.getOrNull(2))
+            executeHttp(fnCx, fnScope, "PUT", url, body, headers)
+        })
+        httpObj.put("delete", httpObj, jsFn { fnCx, fnScope, args ->
+            val url = args.getOrNull(0)?.let { Context.toString(it) }.orEmpty()
+            val headers = jsToStringMap(args.getOrNull(1))
+            executeHttp(fnCx, fnScope, "DELETE", url, null, headers)
         })
         httpObj.put("request", httpObj, jsFn { fnCx, fnScope, args ->
             val method = args.getOrNull(0)?.let { Context.toString(it) }?.uppercase(Locale.ROOT) ?: "GET"
             val url = args.getOrNull(1)?.let { Context.toString(it) }.orEmpty()
-            val body = args.getOrNull(2)?.takeUnless { it == Undefined.instance }?.let { Context.toString(it) }
+            val body = serializeBodyArg(args.getOrNull(2))
             val headers = jsToStringMap(args.getOrNull(3))
             executeHttp(fnCx, fnScope, method, url, body, headers)
         })
         ScriptableObject.putProperty(scope, "http", httpObj)
 
-        // utils
         val utilsObj = NativeObject()
         utilsObj.put("randomUserAgent", utilsObj, jsFn { _, _, _ -> DEFAULT_USER_AGENT })
         utilsObj.put("appUserAgent", utilsObj, jsFn { _, _, _ -> "LastWave/5.4.0 (Android)" })
         utilsObj.put("appVersion", utilsObj, jsFn { _, _, _ -> "5.4.0" })
+        utilsObj.put("uuid", utilsObj, jsFn { _, _, _ -> UUID.randomUUID().toString() })
         utilsObj.put("sleep", utilsObj, jsFn { _, _, args ->
             val ms = (args.firstOrNull() as? Number)?.toLong()?.coerceIn(0L, 10_000L) ?: 0L
             if (isCancelled()) return@jsFn false
@@ -309,9 +336,15 @@ class MornyeSflxRuntime(
             val input = args.firstOrNull()?.let { Context.toString(it) }.orEmpty()
             digestHex("MD5", input)
         })
+        utilsObj.put("hmacSha256", utilsObj, jsFn { _, _, args ->
+            val key = args.getOrNull(0)?.let { Context.toString(it) }.orEmpty()
+            val message = args.getOrNull(1)?.let { Context.toString(it) }.orEmpty()
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(key.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+            mac.doFinal(message.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        })
         ScriptableObject.putProperty(scope, "utils", utilsObj)
 
-        // file
         val fileObj = NativeObject()
         fileObj.put("download", fileObj, jsFn { fnCx, fnScope, args ->
             val url = args.getOrNull(0)?.let { Context.toString(it) }.orEmpty()
@@ -347,9 +380,22 @@ class MornyeSflxRuntime(
                 true
             }.getOrDefault(false)
         })
+        fileObj.put("readBytes", fileObj, jsFn { _, _, args ->
+            val path = args.firstOrNull()?.let { Context.toString(it) }.orEmpty()
+            runCatching {
+                Base64.encodeToString(File(path).readBytes(), Base64.NO_WRAP)
+            }.getOrNull()
+        })
+        fileObj.put("writeBytes", fileObj, jsFn { _, _, args ->
+            val path = args.getOrNull(0)?.let { Context.toString(it) }.orEmpty()
+            val b64 = args.getOrNull(1)?.let { Context.toString(it) }.orEmpty()
+            runCatching {
+                File(path).apply { parentFile?.mkdirs() }.writeBytes(Base64.decode(b64, Base64.DEFAULT))
+                true
+            }.getOrDefault(false)
+        })
         ScriptableObject.putProperty(scope, "file", fileObj)
 
-        // Stubs for Mornye host objects that are not available in LastWave.
         val ffmpegObj = NativeObject()
         ffmpegObj.put("convert", ffmpegObj, jsFn { fnCx, fnScope, _ ->
             mapToJs(fnCx, fnScope, mapOf("success" to false, "error" to "ffmpeg.convert not available"))
@@ -360,6 +406,14 @@ class MornyeSflxRuntime(
         authObj.put("tidal", authObj, jsFn { _, _, _ -> null })
         ScriptableObject.putProperty(scope, "auth", authObj)
     }
+
+    private fun serializeBodyArg(arg: Any?): String? =
+        arg?.takeUnless { it == Undefined.instance }?.let {
+            when (it) {
+                is String -> it
+                else -> JSONObject(jsToMap(it) ?: emptyMap<String, Any?>()).toString()
+            }
+        }
 
     private fun executeHttp(
         cx: Context,

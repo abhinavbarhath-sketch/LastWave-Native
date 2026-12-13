@@ -163,6 +163,29 @@ class LosslessMusicApi @Inject constructor(
         /** Order mode: how long one addon may take before the next one is asked. */
         private const val ADDON_TURN_MS = 5_000L
 
+        fun getLosslessDownloadAttemptOrder(preferred: Int, strictLossless: Boolean): List<Int> {
+            if (!strictLossless) return getQualityAttemptOrder(preferred)
+            return when (preferred) {
+                QUALITY_DOLBY_ATMOS -> listOf(
+                    QUALITY_DOLBY_ATMOS,
+                    QUALITY_MAX_HI_RES,
+                    QUALITY_HI_RES_96,
+                    QUALITY_CD_LOSSLESS,
+                )
+                QUALITY_MAX_HI_RES -> listOf(
+                    QUALITY_MAX_HI_RES,
+                    QUALITY_HI_RES_96,
+                    QUALITY_CD_LOSSLESS,
+                )
+                QUALITY_HI_RES_96 -> listOf(
+                    QUALITY_HI_RES_96,
+                    QUALITY_CD_LOSSLESS,
+                )
+                QUALITY_CD_LOSSLESS -> listOf(QUALITY_CD_LOSSLESS)
+                else -> getQualityAttemptOrder(preferred)
+            }
+        }
+
         fun getQualityAttemptOrder(preferred: Int): List<Int> {
             // YouTube is strict: no lossless attempt, no upgrade. Empty = caller goes straight to YouTube.
             if (preferred == QUALITY_YOUTUBE) return emptyList()
@@ -790,6 +813,7 @@ class LosslessMusicApi @Inject constructor(
         timeoutMs: Long? = null,
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
+        strictLossless: Boolean = false,
     ): LosslessAudioStream? = withContext(Dispatchers.IO) {
         if (preferredQuality == QUALITY_YOUTUBE || title.isBlank() || artist.isBlank() ||
             (isCoolingDown && !mornyeEndpointsOnly)
@@ -811,6 +835,7 @@ class LosslessMusicApi @Inject constructor(
                 isDownload = isDownload,
                 mornyeEndpointsOnly = mornyeEndpointsOnly,
                 mornyeProviderId = mornyeProviderId,
+                strictLossless = strictLossless,
             )
         }
     }
@@ -825,9 +850,10 @@ class LosslessMusicApi @Inject constructor(
         isDownload: Boolean,
         mornyeEndpointsOnly: Boolean = false,
         mornyeProviderId: String? = null,
+        strictLossless: Boolean = false,
     ): LosslessAudioStream? {
         // Explicit "Mornye extensions" download type: only the configured
-        // Mornye-compatible endpoints are asked, never the addon/YouTube chain.
+        // Mornye-compatible endpoints and .sflx plugins are asked, never the addon/YouTube chain.
         if (mornyeEndpointsOnly) {
             return mornyeEndpointResolver.resolve(
                 title = title,
@@ -836,6 +862,7 @@ class LosslessMusicApi @Inject constructor(
                 expectedAlbum = expectedAlbum,
                 preferredQuality = preferredQuality,
                 preferredProviderId = mornyeProviderId,
+                strictLossless = strictLossless,
             )?.takeIf { it.url.isNotBlank() && it.url !in excludedUrls }
         }
         val allCreds = getAllEnabledCredentials()
@@ -854,6 +881,7 @@ class LosslessMusicApi @Inject constructor(
             excludedUrls = excludedUrls,
             isDownload = isDownload,
             noteFailures = allCreds.size == 1,
+            strictLossless = strictLossless,
         )
 
         Log.i(TAG, "resolveStream starting for '$title' by '$artist' via ${allCreds.size} addon(s) (preferredQuality=$preferredQuality, isDownload=$isDownload)")
@@ -881,6 +909,7 @@ class LosslessMusicApi @Inject constructor(
                 preferredQuality = QUALITY_MAX_HI_RES,
                 excludedUrls = excludedUrls,
                 isDownload = isDownload,
+                strictLossless = strictLossless,
             )
         }
         return null
@@ -1181,12 +1210,20 @@ class LosslessMusicApi @Inject constructor(
         else -> candidates
     }
 
-    private fun qualityTiers(qualityParam: String, isAtmosPreferred: Boolean): List<String> = when {
+    private fun qualityTiers(
+        qualityParam: String,
+        isAtmosPreferred: Boolean,
+        strictLossless: Boolean = false,
+    ): List<String> = when {
+        isAtmosPreferred && strictLossless -> listOf("atmos", "hi_res", "lossless")
         isAtmosPreferred -> listOf("atmos", "hi_res", "lossless", "high")
+        qualityParam == "hi_res" && strictLossless -> listOf("hi_res", "lossless")
         qualityParam == "hi_res" -> listOf("hi_res", "lossless", "high")
+        qualityParam == "lossless" && strictLossless -> listOf("lossless", "hi_res")
         qualityParam == "lossless" -> listOf("lossless", "hi_res", "high")
         qualityParam == "high" -> listOf("high")
         qualityParam == "low" -> listOf("low")
+        strictLossless -> listOf(qualityParam, "lossless")
         else -> listOf(qualityParam, "lossless", "high")
     }
 
@@ -1208,6 +1245,7 @@ class LosslessMusicApi @Inject constructor(
         excludedUrls: Set<String>,
         isDownload: Boolean = false,
         noteFailures: Boolean = true,
+        strictLossless: Boolean = false,
     ): LosslessAudioStream? {
         val configuredAddonName = settingsPreferences.settings.first().enabledHttpAddons
             .firstOrNull { AddonClient.normalizeBase(it.url) == addonBaseUrl }?.name.orEmpty()
@@ -1274,7 +1312,7 @@ class LosslessMusicApi @Inject constructor(
         // - Atmos (28): atmos -> hi_res -> lossless -> high, then YouTube. Only path containing "atmos".
         // - Hi-Res (27/7): step DOWN only (hi_res -> lossless -> high), never up to Atmos. YouTube last.
         // - 320 / Data Saver: exact lossy tier only; never resolve to lossless or Hi-Res.
-        val qualitiesToTry = qualityTiers(qualityParam, isAtmosPreferred)
+        val qualitiesToTry = qualityTiers(qualityParam, isAtmosPreferred, strictLossless)
         for (q in qualitiesToTry) {
             // Each tier declares its own intent: only the immersive tier
             // asks for the spatial mix, later tiers ask for stereo so a
@@ -1431,6 +1469,11 @@ class LosslessMusicApi @Inject constructor(
                     }
                     streamCodec.equals("flac", ignoreCase = true) || effectiveBitDepth == 16 -> QUALITY_CD_LOSSLESS
                     else -> QUALITY_CD_LOSSLESS
+                }
+
+                if (strictLossless && isLossyStream) {
+                    Log.i(TAG, "resolveFromAddon: skipping lossy candidate $trackId (strictLossless=true)")
+                    continue
                 }
 
                 if ((q == "high" && formatId != QUALITY_MP3_320) ||

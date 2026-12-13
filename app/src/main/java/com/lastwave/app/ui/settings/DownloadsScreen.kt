@@ -166,6 +166,7 @@ fun DownloadsScreen(
     val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
     val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
     val installedMornyePlugins by viewModel.installedMornyePlugins.collectAsStateWithLifecycle()
+    val mornyeTidalConfigured by viewModel.mornyeTidalConfigured.collectAsStateWithLifecycle()
     val mornyeQobuzConfigured by viewModel.mornyeQobuzConfigured.collectAsStateWithLifecycle()
     val mornyeInstalled by viewModel.mornyeInstalled.collectAsStateWithLifecycle()
     val mornyeFolder by viewModel.mornyeFolder.collectAsStateWithLifecycle()
@@ -292,31 +293,51 @@ fun DownloadsScreen(
         }
 
     // Files saved by another install or build of the app need the user's OK
-    // before Android lets us delete them.
-    var trackAwaitingDeleteConsent by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    // before Android lets us delete them. Queue prompts sequentially so concurrent
+    // delete/cleanup events never overwrite each other.
+    var activeConsentEvent by remember { mutableStateOf<DownloadsViewModel.DeleteEvent?>(null) }
+    val pendingConsentQueue = remember { mutableStateListOf<DownloadsViewModel.DeleteEvent>() }
+    val deleteFailedMessage = stringResource(R.string.dl_delete_failed)
     val deleteConsentLauncher = rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
-        trackAwaitingDeleteConsent?.let { track ->
-            viewModel.onDeleteConsentResult(track, result.resultCode == android.app.Activity.RESULT_OK)
+        val approved = result.resultCode == android.app.Activity.RESULT_OK
+        when (val current = activeConsentEvent) {
+            is DownloadsViewModel.DeleteEvent.NeedsConsent ->
+                viewModel.onDeleteConsentResult(current.track, approved)
+            is DownloadsViewModel.DeleteEvent.NeedsBulkConsent ->
+                viewModel.onBulkDeleteConsentResult(current.tracks, approved)
+            else -> Unit
         }
-        trackAwaitingDeleteConsent = null
+        activeConsentEvent = null
     }
-    val deleteFailedMessage = stringResource(R.string.dl_delete_failed)
+    LaunchedEffect(activeConsentEvent, pendingConsentQueue.size) {
+        if (activeConsentEvent == null && pendingConsentQueue.isNotEmpty()) {
+            val next = pendingConsentQueue.removeAt(0)
+            val request = when (next) {
+                is DownloadsViewModel.DeleteEvent.NeedsConsent -> next.request
+                is DownloadsViewModel.DeleteEvent.NeedsBulkConsent -> next.request
+                DownloadsViewModel.DeleteEvent.Failed -> null
+            }
+            if (request != null) {
+                activeConsentEvent = next
+                runCatching {
+                    deleteConsentLauncher.launch(
+                        androidx.activity.result.IntentSenderRequest.Builder(request).build(),
+                    )
+                }.onFailure {
+                    activeConsentEvent = null
+                    android.widget.Toast.makeText(context, deleteFailedMessage, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     LaunchedEffect(viewModel) {
         viewModel.deleteEvents.collect { event ->
             when (event) {
-                is DownloadsViewModel.DeleteEvent.NeedsConsent -> {
-                    trackAwaitingDeleteConsent = event.track
-                    runCatching {
-                        deleteConsentLauncher.launch(
-                            androidx.activity.result.IntentSenderRequest.Builder(event.request).build(),
-                        )
-                    }.onFailure {
-                        trackAwaitingDeleteConsent = null
-                        android.widget.Toast.makeText(context, deleteFailedMessage, android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }
+                is DownloadsViewModel.DeleteEvent.NeedsConsent,
+                is DownloadsViewModel.DeleteEvent.NeedsBulkConsent ->
+                    pendingConsentQueue.add(event)
                 DownloadsViewModel.DeleteEvent.Failed ->
                     android.widget.Toast.makeText(context, deleteFailedMessage, android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -1035,33 +1056,40 @@ fun DownloadsScreen(
             mornyeInstalled = mornyeInstalled,
             mornyeFolder = mornyeFolder,
             installedPlugins = installedMornyePlugins,
+            mornyeTidalConfigured = mornyeTidalConfigured,
             mornyeQobuzConfigured = mornyeQobuzConfigured,
-            alwaysAskLastWaveQuality = true,
             onDismiss = {
                 trackToRepair = null
                 trackToUpgradeSource = null
             },
-            onSelectLastWave = { qualityOverride ->
+            onSelectLastWave = { qualityOverride, strictQuality ->
                 if (isRepairAction) {
-                    viewModel.repairTrack(sourcePickerTrack, targetQuality = qualityOverride)
+                    viewModel.repairTrack(
+                        track = sourcePickerTrack,
+                        targetQuality = qualityOverride,
+                        strictQuality = strictQuality,
+                    )
                 } else {
                     viewModel.upgradeTrackWithSource(
                         track = sourcePickerTrack,
                         targetQuality = qualityOverride,
                         mornyeEndpointsOnly = false,
                         mornyeProviderId = null,
+                        strictQuality = strictQuality,
                     )
                 }
                 trackToRepair = null
                 trackToUpgradeSource = null
             },
             onSelectMornyeExtensions = { providerId, qualityOverride ->
+                val strict = qualityOverride in setOf(28, 27, 7, 6)
                 if (isRepairAction) {
                     viewModel.repairTrack(
                         track = sourcePickerTrack,
                         targetQuality = qualityOverride,
                         mornyeEndpointsOnly = true,
                         mornyeProviderId = providerId,
+                        strictQuality = strict,
                     )
                 } else {
                     viewModel.upgradeTrackWithSource(
@@ -1069,6 +1097,7 @@ fun DownloadsScreen(
                         targetQuality = qualityOverride,
                         mornyeEndpointsOnly = true,
                         mornyeProviderId = providerId,
+                        strictQuality = strict,
                     )
                 }
                 trackToRepair = null

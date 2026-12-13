@@ -355,9 +355,11 @@
     <string name="download_mornye_provider_auto">Auto (all enabled)</string>
     <string name="download_mornye_provider_auto_sub">Try enabled .sflx plugins, then Tidal/Qobuz</string>
     <string name="download_mornye_provider_tidal">Tidal (Mornye)</string>
-    <string name="download_mornye_provider_tidal_sub">Built-in Tidal or configured hifi-api</string>
+    <string name="download_mornye_provider_tidal_sub">Configured hifi-api mirror(s)</string>
+    <string name="download_mornye_provider_tidal_missing">Needs hifi-api URL in Settings → Provider Modules → Mornye</string>
     <string name="download_mornye_provider_qobuz">Qobuz (Mornye)</string>
     <string name="download_mornye_provider_qobuz_sub">Configured qobuz-rest-api endpoint</string>
+    <string name="download_lastwave_auto">Auto (best available + YouTube fallback)</string>
     <string name="download_source_lastwave_title">LastWave</string>
     <string name="download_source_lastwave_sub">Built-in downloaders • %1$s</string>
     <string name="download_source_mornye_ext_title">Mornye extensions &amp; plugins</string>
@@ -374,7 +376,7 @@
     <string name="mornye_no_endpoint">Add a Tidal or Qobuz endpoint in Settings → Provider Modules first</string>
     <string name="mornye_endpoints_button">Endpoints</string>
     <string name="mornye_endpoints_title">Mornye extension endpoints</string>
-    <string name="mornye_endpoints_hint">Optional self-hosted servers compatible with Mornye extensions (hifi-api for Tidal, qobuz-rest-api for Qobuz). “Download via Mornye extensions” downloads through these and syncs into LastWave.</string>
+    <string name="mornye_endpoints_hint">Self-hosted servers compatible with Mornye extensions (hifi-api for Tidal, qobuz-rest-api for Qobuz; comma-separated mirrors supported). Downloads run inside LastWave and sync into your library.</string>
     <string name="mornye_tidal_endpoint">Tidal endpoint (hifi-api)</string>
     <string name="mornye_qobuz_endpoint">Qobuz endpoint (qobuz-rest-api)</string>
     <string name="mornye_qobuz_key">Qobuz endpoint API key</string>

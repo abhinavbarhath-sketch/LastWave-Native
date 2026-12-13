@@ -14,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -189,9 +190,10 @@ internal suspend fun TrackDownloadManager.deleteDownloadedTrackImpl(track: Downl
 
     /** Call after the user approved the system delete prompt. */
 internal suspend fun TrackDownloadManager.finishConsentedDeleteImpl(track: DownloadedTrackEntity): Boolean = withContext(Dispatchers.IO) {
-        if (!deleteRecordedDownload(track)) return@withContext false
+        val deleted = deleteRecordedDownload(track) || !isRecordedAudioStillPresent(track)
+        if (!deleted) return@withContext false
         forgetOfflineSidecar(track)
-        downloadedTrackDao.delete(track)
+        if (track.id > 0L) downloadedTrackDao.delete(track)
         true
     }
 
@@ -238,25 +240,44 @@ internal fun TrackDownloadManager.consentDeleteRequest(tracks: List<DownloadedTr
         }
     }
 
-internal fun TrackDownloadManager.mediaStoreUriForPath(path: String): Uri? = try {
-        context.contentResolver.query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.Audio.Media._ID),
-            "${MediaStore.MediaColumns.DATA} = ?",
-            arrayOf(path),
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                android.content.ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cursor.getLong(0))
-            } else {
+internal fun TrackDownloadManager.mediaStoreUriForPath(path: String): Uri? {
+    val candidates = buildList {
+        add(path)
+        runCatching { File(path).canonicalPath }.getOrNull()?.takeIf { it != path }?.let { add(it) }
+    }
+    val tables = buildList {
+        add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            add(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+        }
+        add(MediaStore.Files.getContentUri("external"))
+    }
+    for (table in tables) {
+        for (candidatePath in candidates) {
+            val found = try {
+                context.contentResolver.query(
+                    table,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.DATA} = ?",
+                    arrayOf(candidatePath),
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        android.content.ContentUris.withAppendedId(table, cursor.getLong(0))
+                    } else {
+                        null
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 null
             }
+            if (found != null) return found
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
     }
+    return null
+}
 
 internal fun TrackDownloadManager.filePathForMediaStoreUri(uriString: String): String? = try {
         val uri = Uri.parse(uriString)
@@ -305,9 +326,9 @@ internal suspend fun TrackDownloadManager.finishConsentedClearAllDownloadsImpl(t
             var allDeleted = true
             for (track in tracks) {
                 currentCoroutineContext().ensureActive()
-                if (deleteRecordedDownload(track)) {
+                if (deleteRecordedDownload(track) || !isRecordedAudioStillPresent(track)) {
                     forgetOfflineSidecar(track)
-                    downloadedTrackDao.delete(track)
+                    if (track.id > 0L) downloadedTrackDao.delete(track)
                 } else {
                     allDeleted = false
                 }
@@ -380,27 +401,55 @@ internal fun TrackDownloadManager.abandonAcquiredDownload(key: String) {
         forgetDownloadKey(key)
     }
 
+internal fun TrackDownloadManager.isRecordedAudioStillPresent(track: DownloadedTrackEntity): Boolean {
+        val uriPresent = track.mediaStoreUri?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { Uri.parse(raw) }.getOrNull()?.let { contentUriPresence(it) == true }
+        } == true
+        val filePresent = track.filePath.takeIf { it.isNotBlank() && it != track.mediaStoreUri }?.let { path ->
+            if (path.startsWith("content://")) {
+                runCatching { Uri.parse(path) }.getOrNull()?.let { contentUriPresence(it) == true } == true
+            } else {
+                File(path).exists()
+            }
+        } == true
+        return uriPresent || filePresent
+    }
+
 internal fun TrackDownloadManager.deleteRecordedDownload(track: DownloadedTrackEntity): Boolean {
         val uriDeleted = deleteContentUriIfRecorded(track.mediaStoreUri)
         // MediaStore downloads record the same content:// URI in both fields.
         val audioDeleted = track.filePath == track.mediaStoreUri || deleteFileIfRecorded(track.filePath)
-        val lyricsDeleted = deleteFileIfRecorded(track.lrcFilePath)
-        if (!uriDeleted || !audioDeleted || !lyricsDeleted) {
+        // Lyrics (.lrc) sidecars are best-effort: MediaStore.createDeleteRequest
+        // cannot delete non-media text files owned by another app (e.g. Mornye),
+        // so an external .lrc must never block deleting the audio track itself.
+        runCatching { deleteFileIfRecorded(track.lrcFilePath) }
+        if (!uriDeleted || !audioDeleted) {
             android.util.Log.w(
                 "TrackDownloadManager",
                 "Kept download row for ${track.title} by ${track.artist}; deletion can be retried",
             )
         }
-        return uriDeleted && audioDeleted && lyricsDeleted
+        return uriDeleted && audioDeleted
     }
 
 internal fun TrackDownloadManager.deleteFileIfRecorded(path: String?): Boolean {
         if (path.isNullOrBlank()) return true
         if (path.startsWith("content://")) return deleteContentUriIfRecorded(path)
         val file = File(path)
-        if (!file.exists()) return true
+        if (!file.exists()) {
+            mediaStoreUriForPath(path)?.let { staleUri ->
+                runCatching { context.contentResolver.delete(staleUri, null, null) }
+            }
+            return true
+        }
         return try {
-            file.delete() || !file.exists()
+            val deleted = file.delete() || !file.exists()
+            if (deleted) {
+                mediaStoreUriForPath(path)?.let { staleUri ->
+                    runCatching { context.contentResolver.delete(staleUri, null, null) }
+                }
+            }
+            deleted
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (security: SecurityException) {
@@ -417,6 +466,9 @@ internal fun TrackDownloadManager.deleteContentUriIfRecorded(uriString: String?)
             throw cancelled
         } catch (_: Exception) {
             return false
+        }
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            return SafTreeFiles.deleteDocument(context, uri)
         }
         try {
             if (context.contentResolver.delete(uri, null, null) > 0) return true
@@ -444,7 +496,9 @@ internal fun TrackDownloadManager.contentUriStillPresent(uri: Uri): Boolean = co
      * confirmed gone, null if it can't be told (no permission, provider error).
      */
 internal fun TrackDownloadManager.contentUriPresence(uri: Uri): Boolean? = try {
-        if (uri.authority == MediaStore.AUTHORITY) {
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            SafTreeFiles.documentExists(context, uri)
+        } else if (uri.authority == MediaStore.AUTHORITY) {
             // Opening a deleted MediaStore id throws SecurityException, so ask
             // the index directly. Without audio permission other apps' items
             // are invisible, so an empty result proves nothing.
