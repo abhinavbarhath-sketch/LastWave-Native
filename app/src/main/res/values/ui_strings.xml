@@ -339,6 +339,19 @@
     <string name="lyrics_contribute_off">Nothing is shared</string>
     <string name="jiosaavn_enabled_sub">Enabled • native JioSaavn fallback</string>
     <string name="jiosaavn_disabled_sub">Disabled • JioSaavn will not be used</string>
+    <string name="mornye_enabled_sub">Enabled • Mornye best-quality files play here</string>
+    <string name="mornye_disabled_sub">Disabled • Mornye files are ignored</string>
+    <string name="mornye_not_installed_sub">Not installed • best-quality downloads via Mornye</string>
+    <string name="mornye_installed_sub">Mornye %1$s • Music/%2$s</string>
+    <string name="mornye_open">Open Mornye</string>
+    <string name="mornye_get">Get Mornye</string>
+    <string name="mornye_folder_title">Mornye download folder</string>
+    <string name="mornye_folder_hint">Folder under Music/ where Mornye saves downloads</string>
+    <string name="menu_mornye_best_quality">Best quality via Mornye</string>
+    <string name="mornye_menu_sub">FLAC • Mornye providers</string>
+    <string name="mornye_opened">Opened in Mornye — tap Download there for the best quality</string>
+    <string name="mornye_auto_queued">Queued in Mornye at best quality</string>
+    <string name="mornye_choose_app">Choose Mornye to download the best quality</string>
 
     <!-- Listening statistics. Translations are managed through Crowdin. -->
     <string name="stats_refresh">Refresh statistics</string>

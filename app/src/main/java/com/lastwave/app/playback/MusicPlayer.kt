@@ -96,6 +96,8 @@ import com.lastwave.app.data.lossless.AddonTrackMatched
 import com.lastwave.app.data.lossless.LosslessAudioStream
 import com.lastwave.app.data.lossless.LosslessMusicApi
 import com.lastwave.app.data.jiosaavn.JioSaavnService
+import com.lastwave.app.data.mornye.MornyeBridge
+import com.lastwave.app.data.mornye.MornyeLibrary
 import com.lastwave.app.data.network.NetworkMonitor
 import com.lastwave.app.data.playlist.PlaylistRepository
 import com.lastwave.app.data.plugin.ModuleDrmFactory
@@ -6744,8 +6746,22 @@ class MusicPlayer @Inject constructor(
         val downloadsPublicRoot = runCatching {
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         }.getOrNull()
+        // Mornye downloads land in the shared public Music/<mornyeFolder> tree;
+        // searching it here makes a Mornye best-quality file win playback over
+        // every network resolver, exactly like a LastWave download does.
+        val mornyeLeaf = com.lastwave.app.data.local.sanitizeDownloadFolderName(
+            miscDownloadSnapshot?.mornyeFolder,
+            fallback = MornyeBridge.DEFAULT_FOLDER_LEAF,
+        )
+        val mornyeDir = if (miscDownloadSnapshot?.mornyeEnabled == true) {
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), mornyeLeaf)
+                .takeIf { it.exists() }
+        } else {
+            null
+        }
         val downloadDirs = (
             folderNames.map { File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), it) } +
+                listOfNotNull(mornyeDir) +
                 listOfNotNull(downloadsPublicRoot).flatMap { dlRoot ->
                     folderNames.map { File(dlRoot, "$it/Music") }
                 }
@@ -6886,6 +6902,53 @@ class MusicPlayer @Inject constructor(
                     )
                 }
                 return resolved
+            }
+        }
+
+        // 5. Mornye-tagged match: Mornye's folder template need not match
+        // LastWave's "Artist - Title" filename convention, so also match on
+        // the file's embedded tags via MediaStore (title/artist + duration).
+        if (miscDownloadSnapshot?.mornyeEnabled == true) {
+            val hit = MornyeLibrary.findMatchingFile(
+                context = appContext,
+                folderLeaf = mornyeLeaf,
+                title = title,
+                artist = artist,
+                durationMs = track.durationMs ?: findKnownDuration(track),
+                minBytes = com.lastwave.app.data.download.TrackDownloadManager.MIN_VALID_AUDIO_BYTES,
+            )
+            if (hit != null) {
+                val resolved = checkAndBuildLocalStream(
+                    targetUrl = hit.target,
+                    displayTitle = title,
+                    displayArtist = artist,
+                    knownDurationMs = track.durationMs ?: findKnownDuration(track),
+                )
+                if (resolved != null) {
+                    android.util.Log.i(
+                        "MusicPlayer",
+                        "[MORNYE] matched '${hit.title}' by '${hit.artist}' (${hit.extension}) for '$title' by '$artist'",
+                    )
+                    runCatching {
+                        dao?.insert(
+                            DownloadedTrackEntity(
+                                trackKey = "${cleanArtist.lowercase()}_${cleanTitle.lowercase()}",
+                                title = title,
+                                artist = artist,
+                                album = track.album.orEmpty(),
+                                artworkUrl = track.artworkUrl,
+                                filePath = hit.target,
+                                mediaStoreUri = hit.target,
+                                fileSizeBytes = hit.sizeBytes,
+                                formatBadge = hit.extension.uppercase(),
+                                isLossless = hit.extension.equals("flac", ignoreCase = true) ||
+                                    hit.extension.equals("wav", ignoreCase = true),
+                                downloadedAtMillis = System.currentTimeMillis(),
+                            )
+                        )
+                    }
+                    return resolved
+                }
             }
         }
 

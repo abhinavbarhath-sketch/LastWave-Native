@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,8 +87,13 @@ fun ModulesScreen(
     val addonRace by viewModel.addonRace.collectAsStateWithLifecycle()
     val addonHealthMap by viewModel.addonHealthMap.collectAsStateWithLifecycle()
     val jioSaavnEnabled by viewModel.jioSaavnEnabled.collectAsStateWithLifecycle()
+    val mornyeEnabled by viewModel.mornyeEnabled.collectAsStateWithLifecycle()
+    val mornyeFolder by viewModel.mornyeFolder.collectAsStateWithLifecycle()
+    val mornyeStatus by viewModel.mornyeStatus.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    var showMornyeFolderDialog by remember { mutableStateOf(false) }
+    var mornyeFolderInput by remember { mutableStateOf("") }
     var showAddonDialog by remember { mutableStateOf(false) }
     var editingAddonId by remember { mutableStateOf<String?>(null) }
     var addonInputText by remember { mutableStateOf("") }
@@ -101,7 +107,10 @@ fun ModulesScreen(
 
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshAddonStatuses()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshAddonStatuses()
+                viewModel.refreshMornyeStatus()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -151,6 +160,46 @@ fun ModulesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddonDialog = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    if (showMornyeFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showMornyeFolderDialog = false },
+            title = { Text(stringResource(R.string.mornye_folder_title)) },
+            text = {
+                Column {
+                    Text(
+                        stringResource(R.string.mornye_folder_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = mornyeFolderInput,
+                        onValueChange = { mornyeFolderInput = it },
+                        label = { Text(stringResource(R.string.mornye_folder_title)) },
+                        placeholder = { Text("Mornye") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setMornyeFolder(mornyeFolderInput)
+                        showMornyeFolderDialog = false
+                    },
+                ) {
+                    Text(stringResource(R.string.common_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMornyeFolderDialog = false }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },
@@ -324,6 +373,74 @@ fun ModulesScreen(
                             checked = jioSaavnEnabled,
                             onCheckedChange = viewModel::setJioSaavnEnabled,
                         )
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.HighQuality,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Mornye", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    when {
+                                        !mornyeStatus.installed -> textContext.getString(R.string.mornye_not_installed_sub)
+                                        !mornyeEnabled -> textContext.getString(R.string.mornye_disabled_sub)
+                                        else -> textContext.getString(
+                                            R.string.mornye_installed_sub,
+                                            mornyeStatus.versionName?.let { "v$it" } ?: "",
+                                            mornyeFolder,
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = mornyeEnabled,
+                                onCheckedChange = viewModel::setMornyeEnabled,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (mornyeStatus.installed) {
+                                TextButton(onClick = viewModel::openMornye) {
+                                    Text(stringResource(R.string.mornye_open))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        mornyeFolderInput = mornyeFolder
+                                        showMornyeFolderDialog = true
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.mornye_folder_title))
+                                }
+                            } else {
+                                TextButton(onClick = viewModel::installMornye) {
+                                    Text(stringResource(R.string.mornye_get))
+                                }
+                            }
+                        }
                     }
                 }
             }

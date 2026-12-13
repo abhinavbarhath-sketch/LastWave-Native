@@ -125,6 +125,9 @@ import com.lastwave.app.ui.player.LocalMusicPlayer
 import com.lastwave.app.ui.player.LocalAddToPlaylist
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -512,6 +515,73 @@ class TrackLinkViewModel @Inject constructor(
     }
 }
 
+/**
+ * "Best quality via Mornye": resolves the track's YouTube Music link (same
+ * lookup as [TrackLinkViewModel]) and hands it to Mornye, whose extension
+ * providers download the best available quality into the shared Music folder.
+ * The row is only shown while Mornye is installed and the integration is on.
+ */
+@HiltViewModel
+class MornyeMenuViewModel @Inject constructor(
+    private val mornyeBridge: com.lastwave.app.data.mornye.MornyeBridge,
+    private val innerTube: com.lastwave.app.data.music.InnerTubeMusicApi,
+    settingsPreferences: com.lastwave.app.data.local.SettingsPreferences,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
+) : ViewModel() {
+    private val _mornyeInstalled = MutableStateFlow(false)
+    val mornyeInstalled: StateFlow<Boolean> = _mornyeInstalled.asStateFlow()
+
+    val mornyeEnabled: StateFlow<Boolean> = settingsPreferences.mornyeEnabled
+
+    init {
+        viewModelScope.launch {
+            _mornyeInstalled.value =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { mornyeBridge.isInstalled() }
+        }
+    }
+
+    fun downloadBestQuality(
+        title: String,
+        artist: String,
+        existingVideoId: String?,
+        url: String?,
+    ) {
+        val directId = extractYouTubeVideoId(existingVideoId) ?: extractYouTubeVideoId(url)
+        if (directId != null) {
+            sendToMornye(title, artist, youTubeMusicWatchUrl(directId))
+            return
+        }
+        viewModelScope.launch {
+            val link = runCatching {
+                currentCoroutineContext().ensureActive()
+                innerTube.findBestMatchOrNull(title, artist, prefetchStreams = false)
+                    ?.videoId?.let(::extractYouTubeVideoId)
+                    ?.let(::youTubeMusicWatchUrl)
+                    ?: youTubeMusicSearchUrl(title, artist)
+            }.getOrElse {
+                currentCoroutineContext().ensureActive()
+                youTubeMusicSearchUrl(title, artist)
+            }
+            sendToMornye(title, artist, link)
+        }
+    }
+
+    private fun sendToMornye(title: String, artist: String, link: String) {
+        val result = mornyeBridge.sendTrack(
+            url = link,
+            subject = listOf("$title\n$artist".trim(), link).joinToString("\n"),
+            title = title,
+            artist = artist,
+        )
+        val messageRes = when (result) {
+            com.lastwave.app.data.mornye.MornyeBridge.SendResult.AUTO_DOWNLOAD -> R.string.mornye_auto_queued
+            com.lastwave.app.data.mornye.MornyeBridge.SendResult.SHARED -> R.string.mornye_opened
+            com.lastwave.app.data.mornye.MornyeBridge.SendResult.CHOOSER -> R.string.mornye_choose_app
+        }
+        android.widget.Toast.makeText(appContext, appContext.getString(messageRes), android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
 /** music.youtube.com rather than youtube.com: if YouTube Music is installed
  *  it's registered as that domain's Android App Link target, so a plain
  *  ACTION_VIEW opens the app directly — no explicit package targeting (and
@@ -569,6 +639,7 @@ fun TrackContextMenuSheet(
     downloadViewModel: DownloadMenuViewModel = hiltViewModel(),
     artistAlbumViewModel: ArtistAlbumMenuViewModel = hiltViewModel(),
     trackLinkViewModel: TrackLinkViewModel = hiltViewModel(),
+    mornyeViewModel: MornyeMenuViewModel = hiltViewModel(),
     exclusionViewModel: RecommendationExclusionMenuViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -613,6 +684,8 @@ fun TrackContextMenuSheet(
         downloadTierForQuality(context, downloadQuality)
     }
     val downloadLabel = remember(downloadQuality) { downloadLabelForQuality(context, downloadQuality) }
+    val mornyeInstalled by mornyeViewModel.mornyeInstalled.collectAsStateWithLifecycle()
+    val mornyeEnabled by mornyeViewModel.mornyeEnabled.collectAsStateWithLifecycle()
     var isDownloaded by remember(target) { mutableStateOf(false) }
 
     LaunchedEffect(target, activeDownloads) {
@@ -812,6 +885,9 @@ fun TrackContextMenuSheet(
                 startMixViewModel = startMixViewModel,
                 artistAlbumViewModel = artistAlbumViewModel,
                 trackLinkViewModel = trackLinkViewModel,
+                mornyeViewModel = mornyeViewModel,
+                mornyeInstalled = mornyeInstalled,
+                mornyeEnabled = mornyeEnabled,
                 exclusionViewModel = exclusionViewModel,
                 openDetails = { showDetailsSheet = true },
                 openJam = { showJamSheet = true },
@@ -843,6 +919,9 @@ fun TrackContextMenuSheet(
                 startMixViewModel = startMixViewModel,
                 artistAlbumViewModel = artistAlbumViewModel,
                 trackLinkViewModel = trackLinkViewModel,
+                mornyeViewModel = mornyeViewModel,
+                mornyeInstalled = mornyeInstalled,
+                mornyeEnabled = mornyeEnabled,
                 exclusionViewModel = exclusionViewModel,
                 openDetails = { showDetailsSheet = true },
                 openJam = { showJamSheet = true },
@@ -879,6 +958,9 @@ private fun ColumnScope.RedesignedTrackMenuContent(
     startMixViewModel: StartMixMenuViewModel,
     artistAlbumViewModel: ArtistAlbumMenuViewModel,
     trackLinkViewModel: TrackLinkViewModel,
+    mornyeViewModel: MornyeMenuViewModel,
+    mornyeInstalled: Boolean,
+    mornyeEnabled: Boolean,
     exclusionViewModel: RecommendationExclusionMenuViewModel,
     openDetails: () -> Unit,
     openJam: () -> Unit,
@@ -1021,6 +1103,24 @@ private fun ColumnScope.RedesignedTrackMenuContent(
                         add {
                             MenuActionRow(Icons.Rounded.PlaylistAdd, stringResource(R.string.local_add_to_playlist), enabled = !dismissing) {
                                 addToPlaylist(playable)
+                                dismissMenu()
+                            }
+                        }
+                    }
+                    if (isSong && mornyeInstalled && mornyeEnabled) {
+                        add {
+                            MenuActionRow(
+                                icon = Icons.Rounded.HighQuality,
+                                label = stringResource(R.string.menu_mornye_best_quality),
+                                supportingText = stringResource(R.string.mornye_menu_sub),
+                                enabled = !dismissing,
+                            ) {
+                                mornyeViewModel.downloadBestQuality(
+                                    title = t.name,
+                                    artist = t.artist,
+                                    existingVideoId = playable.videoId,
+                                    url = t.url ?: playable.playbackUrl,
+                                )
                                 dismissMenu()
                             }
                         }
@@ -1177,6 +1277,9 @@ private fun ColumnScope.ClassicTrackMenuContent(
     startMixViewModel: StartMixMenuViewModel,
     artistAlbumViewModel: ArtistAlbumMenuViewModel,
     trackLinkViewModel: TrackLinkViewModel,
+    mornyeViewModel: MornyeMenuViewModel,
+    mornyeInstalled: Boolean,
+    mornyeEnabled: Boolean,
     exclusionViewModel: RecommendationExclusionMenuViewModel,
     openDetails: () -> Unit,
     openJam: () -> Unit,
@@ -1319,6 +1422,24 @@ private fun ColumnScope.ClassicTrackMenuContent(
                                 )
                                 dismissMenu()
                             }
+                        }
+                    }
+                }
+                if (isSong && mornyeInstalled && mornyeEnabled) {
+                    add { pos ->
+                        ClassicMenuActionRow(
+                            Icons.Rounded.HighQuality,
+                            stringResource(R.string.menu_mornye_best_quality),
+                            position = pos,
+                            enabled = !dismissing,
+                        ) {
+                            mornyeViewModel.downloadBestQuality(
+                                title = t.name,
+                                artist = t.artist,
+                                existingVideoId = playable.videoId,
+                                url = t.url ?: playable.playbackUrl,
+                            )
+                            dismissMenu()
                         }
                     }
                 }

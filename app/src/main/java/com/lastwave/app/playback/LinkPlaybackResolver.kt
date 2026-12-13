@@ -5,9 +5,17 @@ import android.net.Uri
 import android.util.Log
 import com.lastwave.app.data.generate.isLocalAudioPath
 import com.lastwave.app.data.localmusic.LocalMusicLibrary
+import com.lastwave.app.data.mornye.ExternalAlbumMeta
+import com.lastwave.app.data.mornye.ExternalKind
+import com.lastwave.app.data.mornye.ExternalMusicLinkParser
+import com.lastwave.app.data.mornye.ExternalSource
+import com.lastwave.app.data.mornye.ExternalTrackMeta
 import com.lastwave.app.data.music.InnerTubeMusicApi
 import com.lastwave.app.data.music.YouTubeMusicTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -21,6 +29,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "LinkPlaybackResolver"
+
+/** Bound on per-track searches when queueing an external album link. */
+private const val MAX_EXTERNAL_ALBUM_TRACKS = 25
 
 @Singleton
 class LinkPlaybackResolver @Inject constructor(
@@ -73,6 +84,10 @@ class LinkPlaybackResolver @Inject constructor(
 
                 // 2. Spotify URLs
                 isSpotifyUrl(clean) -> resolveSpotify(clean)
+
+                // 2b. Mornye-service URLs (Tidal/Deezer/Qobuz/Apple/Amazon),
+                // e.g. a track shared out of Mornye back into LastWave.
+                ExternalMusicLinkParser.classify(clean) != null -> resolveExternalLink(clean)
 
                 // 3. Plain search query shared to app
                 clean.isNotBlank() -> resolveGenericQuery(clean)
@@ -227,6 +242,157 @@ class LinkPlaybackResolver @Inject constructor(
 
         withContext(Dispatchers.Main) {
             musicPlayer.play(playable, sourceLabel = "Spotify Link", startRadio = true)
+        }
+    }
+
+    private suspend fun resolveExternalLink(url: String) {
+        val link = ExternalMusicLinkParser.classify(url) ?: return resolveGenericQuery(url)
+        when (link.kind) {
+            ExternalKind.TRACK -> {
+                val meta = fetchExternalTrack(link) ?: fetchOpenGraphTrack(url)
+                if (meta != null) {
+                    playExternalTrack(meta, link.source)
+                } else {
+                    resolveGenericQuery(url)
+                }
+            }
+            ExternalKind.ALBUM -> {
+                val album = fetchExternalAlbum(link)
+                if (album != null && album.tracks.isNotEmpty()) {
+                    playExternalAlbum(album, link.source)
+                } else {
+                    val meta = fetchOpenGraphTrack(url)
+                    if (meta != null) playExternalTrack(meta, link.source) else resolveGenericQuery(url)
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchExternalTrack(
+        link: com.lastwave.app.data.mornye.ExternalLink,
+    ): ExternalTrackMeta? {
+        currentCoroutineContext().ensureActive()
+        val body = when (link.source) {
+            ExternalSource.TIDAL -> fetchText(
+                ExternalMusicLinkParser.tidalTrackUrl(link.id),
+                mapOf("X-Tidal-Token" to ExternalMusicLinkParser.TIDAL_PUBLIC_TOKEN),
+            )
+            ExternalSource.DEEZER -> fetchText(ExternalMusicLinkParser.deezerTrackUrl(link.id))
+            ExternalSource.APPLE -> fetchText(ExternalMusicLinkParser.appleLookupUrl(link.id, album = false))
+            ExternalSource.QOBUZ, ExternalSource.AMAZON -> null
+        } ?: return null
+        currentCoroutineContext().ensureActive()
+        return when (link.source) {
+            ExternalSource.TIDAL -> ExternalMusicLinkParser.parseTidalTrack(body)
+            ExternalSource.DEEZER -> ExternalMusicLinkParser.parseDeezerTrack(body)
+            ExternalSource.APPLE -> ExternalMusicLinkParser.parseAppleTrack(body)
+            ExternalSource.QOBUZ, ExternalSource.AMAZON -> null
+        }
+    }
+
+    private suspend fun fetchExternalAlbum(
+        link: com.lastwave.app.data.mornye.ExternalLink,
+    ): ExternalAlbumMeta? {
+        currentCoroutineContext().ensureActive()
+        return when (link.source) {
+            ExternalSource.DEEZER -> fetchText(ExternalMusicLinkParser.deezerAlbumUrl(link.id))
+                ?.let { ExternalMusicLinkParser.parseDeezerAlbum(it) }
+            ExternalSource.APPLE -> fetchText(ExternalMusicLinkParser.appleLookupUrl(link.id, album = true))
+                ?.let { ExternalMusicLinkParser.parseAppleAlbum(it) }
+            ExternalSource.TIDAL -> {
+                val albumBody = fetchText(
+                    ExternalMusicLinkParser.tidalAlbumUrl(link.id),
+                    mapOf("X-Tidal-Token" to ExternalMusicLinkParser.TIDAL_PUBLIC_TOKEN),
+                ) ?: return null
+                val album = ExternalMusicLinkParser.parseTidalAlbum(albumBody) ?: return null
+                val tracksBody = fetchText(
+                    ExternalMusicLinkParser.tidalAlbumTracksUrl(link.id),
+                    mapOf("X-Tidal-Token" to ExternalMusicLinkParser.TIDAL_PUBLIC_TOKEN),
+                )
+                val tracks = tracksBody?.let {
+                    ExternalMusicLinkParser.parseTidalAlbumTracks(it, album.title, album.artist, album.artworkUrl)
+                }.orEmpty()
+                album.copy(tracks = tracks)
+            }
+            ExternalSource.QOBUZ, ExternalSource.AMAZON -> null
+        }
+    }
+
+    private suspend fun fetchOpenGraphTrack(url: String): ExternalTrackMeta? {
+        currentCoroutineContext().ensureActive()
+        val html = fetchText(url) ?: return null
+        currentCoroutineContext().ensureActive()
+        return ExternalMusicLinkParser.parseOpenGraph(html)
+    }
+
+    private suspend fun fetchText(url: String, headers: Map<String, String> = emptyMap()): String? {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            .apply { headers.forEach { (name, value) -> header(name, value) } }
+            .build()
+        return try {
+            http.newCall(request).execute().use { response ->
+                if (response.isSuccessful) response.body?.string() else null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "External metadata fetch failed for $url: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    private suspend fun matchExternalTrack(meta: ExternalTrackMeta): PlayableTrack {
+        val match = try {
+            if (meta.artist.isNotBlank()) {
+                innerTube.findBestMatch(meta.title, meta.artist)
+            } else {
+                innerTube.searchSongs(meta.title, limit = 1).firstOrNull()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "External match failed for '${meta.title}': ${e.javaClass.simpleName}")
+            null
+        }
+        return PlayableTrack(
+            title = meta.title.ifBlank { match?.title.orEmpty() },
+            artist = meta.artist.ifBlank { match?.artist.orEmpty() },
+            album = meta.album ?: match?.album,
+            artworkUrl = meta.artworkUrl ?: match?.artworkUrl,
+            videoId = match?.videoId,
+            durationMs = meta.durationMs ?: match?.durationSeconds?.takeIf { it > 0 }?.times(1_000L),
+        )
+    }
+
+    private fun externalSourceLabel(source: ExternalSource): String = when (source) {
+        ExternalSource.TIDAL -> "TIDAL Link"
+        ExternalSource.DEEZER -> "Deezer Link"
+        ExternalSource.QOBUZ -> "Qobuz Link"
+        ExternalSource.APPLE -> "Apple Music Link"
+        ExternalSource.AMAZON -> "Amazon Music Link"
+    }
+
+    private suspend fun playExternalTrack(meta: ExternalTrackMeta, source: ExternalSource) {
+        val playable = matchExternalTrack(meta)
+        withContext(Dispatchers.Main) {
+            musicPlayer.play(playable, sourceLabel = externalSourceLabel(source), startRadio = true)
+        }
+    }
+
+    private suspend fun playExternalAlbum(album: ExternalAlbumMeta, source: ExternalSource) {
+        val playables = album.tracks.take(MAX_EXTERNAL_ALBUM_TRACKS).mapNotNull { meta ->
+            currentCoroutineContext().ensureActive()
+            val playable = matchExternalTrack(meta)
+            playable.takeIf { !it.videoId.isNullOrBlank() }
+        }
+        if (playables.isEmpty()) {
+            Log.w(TAG, "External album '${album.title}' resolved no playable tracks")
+            return
+        }
+        withContext(Dispatchers.Main) {
+            musicPlayer.playQueue(playables, startIndex = 0, sourceLabel = album.title.ifBlank { externalSourceLabel(source) })
         }
     }
 

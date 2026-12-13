@@ -367,6 +367,12 @@ data class MiscSettings(
     val httpAddons: List<HttpAddonConfig> = emptyList(),
     /** Built-in JioSaavn playback fallback. */
     val jioSaavnEnabled: Boolean = true,
+    /** Mornye integration: play best-quality files Mornye downloaded into the
+     *  shared Music folder, and offer "Best quality via Mornye" in track menus. */
+    val mornyeEnabled: Boolean = true,
+    /** Leaf folder under public Music/ where Mornye saves downloads (default
+     *  "Mornye"). Only searched while [mornyeEnabled] is on. */
+    val mornyeFolder: String = "Mornye",
     /** Several addons: ask them all at once (race) or one after another in list order. */
     val addonRace: Boolean = true,
     /** Ids of Home tab sections the user hid ([HomeSection.id]).
@@ -526,13 +532,13 @@ const val DEFAULT_DOWNLOAD_FOLDER = "LastWave"
 
 /** Sanitize a user-entered download folder to a safe single path segment:
  *  no separators, no traversal, max 40 chars, fallback to default. */
-fun sanitizeDownloadFolderName(raw: String?): String {
+fun sanitizeDownloadFolderName(raw: String?, fallback: String = DEFAULT_DOWNLOAD_FOLDER): String {
     var name = raw?.trim().orEmpty()
     // Prevent path traversal: keep only the last segment.
     name = name.split('/', '\\').lastOrNull()?.trim().orEmpty()
     name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().trim('.', '_').trim()
     if (name.length > 40) name = name.take(40).trim()
-    if (name.isBlank() || name == "." || name == "..") return DEFAULT_DOWNLOAD_FOLDER
+    if (name.isBlank() || name == "." || name == "..") return fallback
     return name
 }
 
@@ -634,6 +640,8 @@ class SettingsPreferences @Inject constructor(
         val ADDON_ENABLED = booleanPreferencesKey("lw_addon_enabled")
         val HTTP_ADDONS_JSON = stringPreferencesKey("lw_http_addons_json")
         val JIOSAAVN_ENABLED = booleanPreferencesKey("lw_jiosaavn_enabled")
+        val MORNYE_ENABLED = booleanPreferencesKey("lw_mornye_enabled")
+        val MORNYE_FOLDER = stringPreferencesKey("lw_mornye_folder")
         val ADDON_RACE = booleanPreferencesKey("lw_addon_race")
         val CANVAS_ENABLED = booleanPreferencesKey("lw_canvas_enabled")
         val CANVAS_FULL_BLEED = booleanPreferencesKey("lw_canvas_full_bleed")
@@ -775,6 +783,8 @@ class SettingsPreferences @Inject constructor(
                 addonEnabled = primaryAddon?.enabled ?: legacyEnabled,
                 httpAddons = resolvedAddons,
                 jioSaavnEnabled = p.readSafely(Keys.JIOSAAVN_ENABLED) ?: true,
+                mornyeEnabled = p.readSafely(Keys.MORNYE_ENABLED) ?: true,
+                mornyeFolder = sanitizeDownloadFolderName(p.readSafely(Keys.MORNYE_FOLDER), fallback = "Mornye"),
                 addonRace = p.readSafely(Keys.ADDON_RACE) ?: true,
                 canvasEnabled = p.readSafely(Keys.CANVAS_ENABLED) ?: true,
                 canvasFullBleed = p.readSafely(Keys.CANVAS_FULL_BLEED) ?: true,
@@ -868,6 +878,22 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setJioSaavnEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.JIOSAAVN_ENABLED] = enabled }
+    }
+
+    val mornyeEnabled: StateFlow<Boolean> = settings
+        .map { it.mornyeEnabled }
+        .stateIn(CoroutineScope(Dispatchers.IO + SupervisorJob()), SharingStarted.Eagerly, true)
+
+    val mornyeFolder: StateFlow<String> = settings
+        .map { it.mornyeFolder }
+        .stateIn(CoroutineScope(Dispatchers.IO + SupervisorJob()), SharingStarted.Eagerly, "Mornye")
+
+    suspend fun setMornyeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.MORNYE_ENABLED] = enabled }
+    }
+
+    suspend fun setMornyeFolder(folder: String) {
+        dataStore.edit { it[Keys.MORNYE_FOLDER] = sanitizeDownloadFolderName(folder, fallback = "Mornye") }
     }
 
     suspend fun moveHttpAddon(id: String, offset: Int) {

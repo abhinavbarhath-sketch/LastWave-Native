@@ -419,11 +419,16 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         val uri = intent?.data ?: intent?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
         val scheme = uri?.scheme.orEmpty().lowercase()
         val host = uri?.host.orEmpty().lowercase()
+        // Keep in sync with the VIEW/BROWSABLE intent-filters in AndroidManifest.
         val isSupportedMusicLink = intent?.action == Intent.ACTION_VIEW &&
             (scheme == "http" || scheme == "https") &&
             (host == "youtube.com" || host == "www.youtube.com" ||
                 host == "m.youtube.com" || host == "music.youtube.com" || host == "youtu.be" ||
-                host == "open.spotify.com" || host == "spotify.link")
+                host == "open.spotify.com" || host == "spotify.link" ||
+                host == "tidal.com" || host == "listen.tidal.com" ||
+                host == "www.deezer.com" || host == "deezer.com" ||
+                host == "open.qobuz.com" || host == "play.qobuz.com" ||
+                host == "music.apple.com" || host.startsWith("music.amazon."))
         val isLocalAudioIntent = intent?.action == Intent.ACTION_VIEW &&
             (scheme == "content" || scheme == "file") &&
             uri != null

@@ -20,7 +20,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import com.lastwave.app.data.lossless.LosslessMusicApi
 import com.lastwave.app.data.lossless.NativeSecrets
+import com.lastwave.app.data.mornye.MornyeBridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+/** Mornye app presence snapshot for the Provider Modules screen. */
+data class MornyeStatus(
+    val installed: Boolean = false,
+    val versionName: String? = null,
+    val autoDownload: Boolean = false,
+)
 
 /**
  * Settings -> Provider Modules: install (.lwp), enable/disable, remove.
@@ -32,6 +42,7 @@ class ModulesViewModel @Inject constructor(
     private val settingsPreferences: SettingsPreferences,
     private val nativeSecrets: NativeSecrets,
     private val losslessMusicApi: LosslessMusicApi,
+    private val mornyeBridge: MornyeBridge,
 ) : ViewModel() {
 
     private val refreshTick = MutableStateFlow(0)
@@ -72,6 +83,41 @@ class ModulesViewModel @Inject constructor(
     fun setJioSaavnEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsPreferences.setJioSaavnEnabled(enabled) }
     }
+
+    val mornyeEnabled: StateFlow<Boolean> = settingsPreferences.mornyeEnabled
+    val mornyeFolder: StateFlow<String> = settingsPreferences.mornyeFolder
+
+    private val _mornyeStatus = MutableStateFlow(MornyeStatus())
+    val mornyeStatus: StateFlow<MornyeStatus> = _mornyeStatus.asStateFlow()
+
+    init {
+        refreshMornyeStatus()
+    }
+
+    /** Re-checks Mornye presence; called on init and whenever the screen resumes. */
+    fun refreshMornyeStatus() {
+        viewModelScope.launch {
+            _mornyeStatus.value = withContext(Dispatchers.IO) {
+                MornyeStatus(
+                    installed = mornyeBridge.isInstalled(),
+                    versionName = mornyeBridge.installedVersion(),
+                    autoDownload = mornyeBridge.supportsAutoDownload(),
+                )
+            }
+        }
+    }
+
+    fun setMornyeEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsPreferences.setMornyeEnabled(enabled) }
+    }
+
+    fun setMornyeFolder(folder: String) {
+        viewModelScope.launch { settingsPreferences.setMornyeFolder(folder) }
+    }
+
+    fun openMornye() = mornyeBridge.openMornyeApp()
+
+    fun installMornye() = mornyeBridge.openInstallPage()
 
     fun setAddonEnabled(enabled: Boolean) {
         viewModelScope.launch {
