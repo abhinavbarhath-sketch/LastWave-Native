@@ -296,7 +296,7 @@ fun DownloadsScreen(
     // before Android lets us delete them. Queue prompts sequentially so concurrent
     // delete/cleanup events never overwrite each other.
     var activeConsentEvent by remember { mutableStateOf<DownloadsViewModel.DeleteEvent?>(null) }
-    val pendingConsentQueue = remember { mutableStateListOf<DownloadsViewModel.DeleteEvent>() }
+    var pendingConsentQueue by remember { mutableStateOf<List<DownloadsViewModel.DeleteEvent>>(emptyList()) }
     val deleteFailedMessage = stringResource(R.string.dl_delete_failed)
     val deleteConsentLauncher = rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),
@@ -311,9 +311,10 @@ fun DownloadsScreen(
         }
         activeConsentEvent = null
     }
-    LaunchedEffect(activeConsentEvent, pendingConsentQueue.size) {
+    LaunchedEffect(activeConsentEvent, pendingConsentQueue) {
         if (activeConsentEvent == null && pendingConsentQueue.isNotEmpty()) {
-            val next = pendingConsentQueue.removeAt(0)
+            val next = pendingConsentQueue.first()
+            pendingConsentQueue = pendingConsentQueue.drop(1)
             val request = when (next) {
                 is DownloadsViewModel.DeleteEvent.NeedsConsent -> next.request
                 is DownloadsViewModel.DeleteEvent.NeedsBulkConsent -> next.request
@@ -337,7 +338,7 @@ fun DownloadsScreen(
             when (event) {
                 is DownloadsViewModel.DeleteEvent.NeedsConsent,
                 is DownloadsViewModel.DeleteEvent.NeedsBulkConsent ->
-                    pendingConsentQueue.add(event)
+                    pendingConsentQueue = pendingConsentQueue + event
                 DownloadsViewModel.DeleteEvent.Failed ->
                     android.widget.Toast.makeText(context, deleteFailedMessage, android.widget.Toast.LENGTH_SHORT).show()
             }
