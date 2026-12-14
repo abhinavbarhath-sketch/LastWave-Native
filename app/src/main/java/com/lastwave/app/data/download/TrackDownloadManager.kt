@@ -2646,7 +2646,7 @@ class TrackDownloadManager internal constructor(
     private fun isOnlineForAutoRepair(): Boolean {
         val cm = runCatching {
             context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        }.getOrNull() ?: return true
+        }.getOrNull() ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val active = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(active) ?: return false
