@@ -74,10 +74,15 @@ class ListeningHistoryDaoTest {
                 )
             """.trimIndent())
             it.execSQL("INSERT INTO saved_playlists VALUES (1, 'Saved mix', '', 'custom', '[]', 10, NULL, NULL, 0)")
+            // v18 added two downloaded_tracks columns; restore the v15 shape too.
+            it.execSQL("ALTER TABLE downloaded_tracks DROP COLUMN spectralCutoffHz")
+            it.execSQL("ALTER TABLE downloaded_tracks DROP COLUMN pcmFingerprint")
             it.version = 15
         }
         val after = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
-            .addMigrations(LISTENING_HISTORY_MIGRATION, COMPANION_PLAYLIST_MIGRATION).allowMainThreadQueries().build()
+            .addMigrations(
+                LISTENING_HISTORY_MIGRATION, COMPANION_PLAYLIST_MIGRATION, DOWNLOADED_TRACKS_V18_MIGRATION,
+            ).allowMainThreadQueries().build()
         database = after
         assertThat(after.songPlayStatsDao().find("song|artist")).isEqualTo(old)
         assertThat(after.savedPlaylistDao().getById(1)?.title).isEqualTo("Saved mix")

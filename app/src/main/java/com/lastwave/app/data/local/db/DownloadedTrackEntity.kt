@@ -3,6 +3,16 @@ package com.lastwave.app.data.local.db
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/** v17 -> v18: measured-truth columns (spectral cutoff, PCM fingerprint). */
+internal val DOWNLOADED_TRACKS_V18_MIGRATION = object : Migration(17, 18) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL("ALTER TABLE downloaded_tracks ADD COLUMN spectralCutoffHz INTEGER")
+        database.execSQL("ALTER TABLE downloaded_tracks ADD COLUMN pcmFingerprint TEXT")
+    }
+}
 
 @Entity(
     tableName = "downloaded_tracks",
