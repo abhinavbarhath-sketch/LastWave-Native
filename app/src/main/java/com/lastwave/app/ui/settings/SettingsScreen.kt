@@ -32,6 +32,7 @@ import com.lastwave.app.ui.player.QualityGlyphs
 import com.lastwave.app.ui.support.SupportLinks
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Search
@@ -498,6 +499,7 @@ fun SettingsScreen(
     onOpenSpotifyTokenImport: () -> Unit = {},
     onOpenJam: () -> Unit = {},
     onOpenCompanion: () -> Unit = {},
+    onOpenOtherworldly: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
 ) {
@@ -824,9 +826,22 @@ fun SettingsScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SectionLabel(textContext.getString(R.string.set_collaboration_and_social))
-                                SettingsGroup(rowCount = 2) { index, position ->
-                                    if (index == 1) {
-                                        SettingsActionCard(
+                                SettingsGroup(rowCount = 3) { index, position ->
+                                    when (index) {
+                                        0 -> SettingsActionCard(
+                                            icon = Icons.Rounded.Group,
+                                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            title = stringResource(R.string.settings_jam_title),
+                                            subtitle = if (jamUiState.isConnected) {
+                                                textContext.getString(R.string.set_jam_session_info, (jamUiState.roomCode).toString(), (jamUiState.participants.size).toString())
+                                            } else {
+                                                stringResource(R.string.settings_jam_sub)
+                                            },
+                                            onClick = onOpenJam,
+                                            position = position,
+                                        )
+                                        1 -> SettingsActionCard(
                                             icon = Icons.Rounded.Computer,
                                             iconContainer = MaterialTheme.colorScheme.primaryContainer,
                                             iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -835,19 +850,16 @@ fun SettingsScreen(
                                             onClick = onOpenCompanion,
                                             position = position,
                                         )
-                                    } else SettingsActionCard(
-                                        icon = Icons.Rounded.Group,
-                                        iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        title = stringResource(R.string.settings_jam_title),
-                                        subtitle = if (jamUiState.isConnected) {
-                                            textContext.getString(R.string.set_jam_session_info, (jamUiState.roomCode).toString(), (jamUiState.participants.size).toString())
-                                        } else {
-                                            stringResource(R.string.settings_jam_sub)
-                                        },
-                                        onClick = onOpenJam,
-                                        position = position,
-                                    )
+                                        else -> SettingsActionCard(
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            title = stringResource(R.string.settings_otherworldly_title),
+                                            subtitle = stringResource(R.string.settings_otherworldly_sub),
+                                            onClick = onOpenOtherworldly,
+                                            position = position,
+                                        )
+                                    }
                                 }
                             }
                         }

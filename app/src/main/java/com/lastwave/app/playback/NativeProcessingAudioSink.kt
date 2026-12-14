@@ -209,6 +209,12 @@ class NativeProcessingAudioSink(
      * (DefaultAudioSink skips custom AudioProcessors on the float path).
      */
     var hapticsAnalyzer: com.lastwave.app.playback.haptics.MusicHapticsAnalyzer? = null
+    /** DEAF-FIRST band analyser (Otherworldly 4.4/8.5); live deck only, like rhythm. */
+    var bandAnalyzer: com.lastwave.app.playback.otherworldly.BandAnalyzer? = null
+    /** Bit-Perfect Attestation tap (Otherworldly 8.1); live deck only. */
+    var attestationTap: com.lastwave.app.playback.otherworldly.AttestationTap? = null
+    /** Buffer already attested: Media3 retries the same object until consumed. */
+    private var attestedBuffer: ByteBuffer? = null
     /** AutoMix EQ, kick timing and level on the processed float output; idle outside a mix. */
     val autoMixTaps = com.lastwave.app.playback.automix.engine.DeckTaps()
     /** Renderer timestamps minus this are media time, the clock AutoMix schedules in. */
@@ -789,6 +795,21 @@ class NativeProcessingAudioSink(
         return droppedUs
     }
 
+    private fun attestedBytesPerSample(encoding: Int): Int = when (encoding) {
+        C.ENCODING_PCM_16BIT -> 2
+        C.ENCODING_PCM_24BIT -> 3
+        C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
+        else -> 0
+    }
+
+    private fun attestedEncodingLabel(encoding: Int): String = when (encoding) {
+        C.ENCODING_PCM_16BIT -> "PCM_16"
+        C.ENCODING_PCM_24BIT -> "PCM_24"
+        C.ENCODING_PCM_32BIT -> "PCM_32"
+        C.ENCODING_PCM_FLOAT -> "PCM_FLOAT"
+        else -> "UNKNOWN"
+    }
+
     override fun handleBuffer(
         buffer: ByteBuffer,
         bufferPresentationTimeUs: Long,
@@ -827,11 +848,34 @@ class NativeProcessingAudioSink(
                     )
                 }
             }
+            bandAnalyzer?.let { tap ->
+                tap.isAnalysisActive =
+                    (tap.listener as? com.lastwave.app.playback.otherworldly.DeafBandController)?.isEnabled == true &&
+                        com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink === this
+                runCatching { tap.analyze(buffer, configuredFormat) }
+            }
         }
         // A copy in flight stays the routed buffer until consumed, even if the
         // route or the EQ changes meanwhile: the delegate requires the same
         // object on every retry.
         var activeRouted = prepareRoutedBuffer(buffer)
+        attestationTap?.let { tap ->
+            if (tap.isRecording && attestedBuffer !== activeRouted &&
+                com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink === this
+            ) {
+                attestedBuffer = activeRouted
+                val fmt = configuredFormat
+                if (fmt != null) {
+                    runCatching {
+                        tap.observe(
+                            activeRouted, presentationTimeUs, fmt.sampleRate, fmt.channelCount,
+                            fmt.channelCount * attestedBytesPerSample(fmt.pcmEncoding),
+                            attestedEncodingLabel(fmt.pcmEncoding),
+                        )
+                    }
+                }
+            }
+        }
         if (!processingActive && pcmCheckedBuffer !== buffer && activeRouted.hasRemaining()) {
             pcmCheckedBuffer = buffer
             val enc = configuredFormat?.pcmEncoding ?: C.ENCODING_INVALID
@@ -2241,6 +2285,8 @@ class NativeProcessingAudioSink(
         hapticsBuffer = null
         resetOutputTracking(anchorNow = playing)
         runCatching { hapticsAnalyzer?.flush() }
+        runCatching { bandAnalyzer?.flush() }
+        attestedBuffer = null
         runCatching { rhythmAnalyzer.flush() }
         autoMixTaps.eq.resetFilter()
         autoMixTaps.kicks.reset()
@@ -2301,6 +2347,8 @@ class NativeProcessingAudioSink(
         }
         hapticsBuffer = null
         runCatching { hapticsAnalyzer?.reset() }
+        runCatching { bandAnalyzer?.reset() }
+        attestedBuffer = null
         runCatching { rhythmAnalyzer.reset() }
         usbOutput?.setFormat(null)
         if (usbExclusive && exclusiveWanted) {

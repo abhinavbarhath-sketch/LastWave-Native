@@ -798,6 +798,8 @@
     <string name="menu_cast_short">Cast</string>
     <string name="settings_jam_title">LastWave Jam</string>
     <string name="settings_jam_sub">Listen together in real-time \u2022 Host or join with code</string>
+    <string name="settings_otherworldly_title">Otherworldly</string>
+    <string name="settings_otherworldly_sub">Living DJ, DEAF-FIRST mode, attestation, taste worlds &amp; senses</string>
 
     <!-- Playlists screen -->
     <string name="pl_sort_newest">Newest first</string>

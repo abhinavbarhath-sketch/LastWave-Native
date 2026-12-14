@@ -31,6 +31,8 @@ object WearableProtocol {
     const val PATH_SYNCED_PLAYLISTS = "/lastwave/data/synced_playlists"
     const val PATH_QUEUE_STATE = "/lastwave/data/queue_state"
     const val PATH_PLAYLIST_SNAPSHOT_PREFIX = "/lastwave/data/playlist_tracks/"
+    const val PATH_HEART_RATE = "/lastwave/data/heart_rate"
+    const val PATH_BODY_CONFIG = "/lastwave/data/body_config"
 
     // Capabilities
     const val CAPABILITY_PHONE_APP = "lastwave_phone_app"
@@ -188,6 +190,34 @@ data class WearLyricsPayload(
 
 @Serializable
 data class WearVisibility(val isVisible: Boolean)
+
+/**
+ * Watch -> phone physiology (Otherworldly 2.2/4.1/4.2). Published by the
+ * watch heart-rate sensor only; HRV is null on watches whose sensor exposes
+ * BPM without RR intervals — the phone shows "no HRV signal", never a guess.
+ */
+@Serializable
+data class WearHeartRate(
+    val bpm: Int = 0,
+    val hrvRmssdMs: Float? = null,
+    val restingBpm: Int = 0,
+    @EncodeDefault
+    val timestamp: Long = System.currentTimeMillis(),
+)
+
+/**
+ * Phone -> watch body config (Otherworldly 4.4 DEAF-FIRST): quest-grade beat
+ * patterns run locally on the watch from [bpm] + [phaseAnchorMs] so Data Layer
+ * message latency never lands the thump off the beat.
+ */
+@Serializable
+data class WearBodyConfig(
+    val deafFirstEnabled: Boolean = false,
+    val infrasoundEnabled: Boolean = false,
+    val patternBpm: Float = 120f,
+    val phaseAnchorMs: Long = 0L,
+    val intensity: Float = 0.7f,
+)
 
 /** Keep one bounded neighbourhood; the watch asks again as playback leaves it. */
 fun WearLyricsPayload.windowAt(positionMs: Long, before: Int = 4, after: Int = 8): WearLyricsPayload {

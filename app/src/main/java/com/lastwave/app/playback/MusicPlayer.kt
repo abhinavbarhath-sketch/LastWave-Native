@@ -200,6 +200,8 @@ class MusicPlayer @Inject constructor(
     private val jamRepository: dagger.Lazy<com.lastwave.app.data.jam.JamRepository>,
     internal val autoMixCoordinator: dagger.Lazy<com.lastwave.app.playback.automix.engine.DualDeckTransportCoordinator>,
     internal val musicHapticsController: com.lastwave.app.playback.haptics.MusicHapticsController,
+    private val attestationTap: dagger.Lazy<com.lastwave.app.playback.otherworldly.AttestationTap>,
+    private val deafBandController: dagger.Lazy<com.lastwave.app.playback.otherworldly.DeafBandController>,
     private val networkMonitor: NetworkMonitor,
     private val ytMusicAuthManager: YtMusicAuthManager,
     private val loudnessPrefs: LoudnessPrefs,
@@ -1983,6 +1985,8 @@ class MusicPlayer @Inject constructor(
                         fixed = exclusiveUsbOutput.isFixedBitPerfectVolume(),
                     )
                     createdSink.hapticsAnalyzer = musicHapticsController.createAnalyzer().also(hapticTaps::add)
+                    createdSink.bandAnalyzer = deafBandController.get().createAnalyzer()
+                    createdSink.attestationTap = attestationTap.get()
                     createdSink.onPlatformBitPerfectLost = {
                         if (handleAudioFocus) onMain { updateSignalPath() }
                     }

@@ -32,6 +32,9 @@ class WearApp : Application(), ImageLoaderFactory {
         cacheManager = WearCacheManager(this)
         streamResolver = WatchStreamResolver(OkHttpClient())
         playbackController = WatchPlaybackController(this, repository, syncClient)
+        // Otherworldly body loop: heart-rate publishing + DEAF-FIRST patterns.
+        runCatching { com.lastwave.wear.sync.HeartRatePublisher(this).start() }
+        runCatching { com.lastwave.wear.sync.DeafPatternVibrator(this).start() }
     }
 
     val isSentryEnabled: Boolean

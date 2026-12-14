@@ -452,6 +452,34 @@ private fun RootNavHost(navController: NavHostController) {
                     onOpenExternalImport = { navController.navigate(Screen.ExternalPlaylistImport.route) },
                     onOpenJam = { navController.navigate(Screen.Jam.createRoute()) },
                     onOpenCompanion = { navController.navigate(Screen.DesktopRemote.route) },
+                    onOpenOtherworldly = { navController.navigate(Screen.Otherworldly.route) },
+                )
+            }
+        }
+
+        composable(Screen.Otherworldly.route) { backStackEntry ->
+            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
+                com.lastwave.app.ui.otherworldly.OtherworldlyScreen(
+                    onBack = { navController.safePopBackStack(backStackEntry) },
+                    onOpenTaste = { navController.navigate(Screen.OtherworldlyTaste.route) },
+                    onOpenSenses = { navController.navigate(Screen.OtherworldlySenses.route) },
+                    onOpenJam = { navController.navigate(Screen.Jam.createRoute()) },
+                )
+            }
+        }
+
+        composable(Screen.OtherworldlyTaste.route) { backStackEntry ->
+            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
+                com.lastwave.app.ui.otherworldly.OtherworldlyTasteScreen(
+                    onBack = { navController.safePopBackStack(backStackEntry) },
+                )
+            }
+        }
+
+        composable(Screen.OtherworldlySenses.route) { backStackEntry ->
+            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
+                com.lastwave.app.ui.otherworldly.OtherworldlySensesScreen(
+                    onBack = { navController.safePopBackStack(backStackEntry) },
                 )
             }
         }
