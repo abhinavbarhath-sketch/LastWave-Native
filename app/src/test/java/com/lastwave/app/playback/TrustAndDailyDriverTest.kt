@@ -2,6 +2,8 @@ package com.lastwave.app.playback
 
 import com.google.common.truth.Truth.assertThat
 import com.lastwave.app.data.backup.BackupFile
+import com.lastwave.app.data.backup.BackupPrefsSnapshot
+import com.lastwave.app.data.backup.BackupRecommendationExclusionSnapshot
 import com.lastwave.app.data.backup.BackupRepository
 import com.lastwave.app.data.generate.GeneratedTrack
 import com.lastwave.app.data.local.MiscSettings
@@ -120,11 +122,21 @@ class TrustAndDailyDriverTest {
         val json = Json { encodeDefaults = true }
         val payload = json.encodeToString(
             BackupFile(
+                createdAt = 123456L,
+                appVersion = "5.4.0",
+                prefs = BackupPrefsSnapshot(),
                 playlists = emptyList(),
-                excludedArtists = listOf("Bad Band"),
+                recommendationExclusions = listOf(
+                    BackupRecommendationExclusionSnapshot(
+                        trackKey = "bad_band",
+                        excludedAtMillis = 123L,
+                        trackName = "Song",
+                        artistName = "Bad Band",
+                    ),
+                ),
                 extraStores = mapOf(
-                    "autoeq_prefs" to mapOf("enabled" to "true"),
-                    "unknown_store" to mapOf("foo" to "bar"),
+                    "autoeq_prefs" to BackupPrefsSnapshot(booleans = mapOf("enabled" to true)),
+                    "unknown_store" to BackupPrefsSnapshot(strings = mapOf("foo" to "bar")),
                 ),
             ),
         )

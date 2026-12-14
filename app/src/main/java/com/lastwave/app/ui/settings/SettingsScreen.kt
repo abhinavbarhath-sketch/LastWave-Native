@@ -3297,7 +3297,7 @@ fun SettingsScreen(
 
     if (showConnectionHealthDialog) {
         val healthEntries = remember(
-            authState,
+            ytConnection,
             session.username,
             listenBrainzAccount.connected,
             libreFmAccount,
@@ -3306,8 +3306,8 @@ fun SettingsScreen(
             scrobbleLogEntries.size,
         ) {
             viewModel.evaluateConnectionHealth(
-                youtubeSignedIn = authState.isAuthenticated,
-                youtubeLabel = authState.accountName ?: authState.accountEmail,
+                youtubeSignedIn = ytConnection.isConnected,
+                youtubeLabel = ytConnection.accountName ?: ytConnection.channelHandle,
                 lastFmUsername = session.username.takeIf { !it.equals("Guest User", ignoreCase = true) },
                 listenBrainzConnected = listenBrainzAccount.connected,
                 libreFmUsername = libreFmAccount.user.takeIf { libreFmAccount.connected },

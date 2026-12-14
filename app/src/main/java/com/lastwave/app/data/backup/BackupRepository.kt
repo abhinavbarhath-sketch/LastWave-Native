@@ -169,7 +169,12 @@ class BackupRepository @Inject constructor(
             )
         }
         val warnings = mutableListOf<String>()
-        val emptyPlaylists = backup.playlists.count { it.tracks.isEmpty() }
+        val trackCounts = backup.playlists.map { pl ->
+            runCatching {
+                json.decodeFromString<List<com.lastwave.app.data.generate.StoredTrack>>(pl.tracksJson).size
+            }.getOrDefault(0)
+        }
+        val emptyPlaylists = trackCounts.count { it == 0 }
         if (emptyPlaylists > 0) {
             warnings += "$emptyPlaylists empty playlist(s) present"
         }
@@ -183,8 +188,8 @@ class BackupRepository @Inject constructor(
             reason = "Ready to restore safely",
             schemaVersion = backup.schemaVersion,
             playlistCount = backup.playlists.size,
-            totalTracksCount = backup.playlists.sumOf { it.tracks.size },
-            excludedArtistsCount = backup.excludedArtists.size,
+            totalTracksCount = trackCounts.sum(),
+            excludedArtistsCount = backup.recommendationExclusions.size,
             extraStoresCount = backup.extraStores.keys.count { it in expectedExtra },
             warnings = warnings,
         )

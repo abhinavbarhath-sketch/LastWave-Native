@@ -10055,7 +10055,7 @@ class MusicPlayer @Inject constructor(
 
         val isPlayingLocalCopyNow = (player.currentMediaItem?.localConfiguration?.uri?.scheme in setOf("file", "content")) ||
             current?.isLocalTrack() == true ||
-            streamForCurrent?.isLocal == true
+            (streamForCurrent?.cacheKey?.let { it.startsWith("local:") || it.startsWith("offline:") } == true)
         val next = MusicPlayerState(
             current = current,
             queue = queue,
