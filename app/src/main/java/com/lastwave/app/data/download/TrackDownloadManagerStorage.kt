@@ -542,6 +542,8 @@ internal suspend fun TrackDownloadManager.syncDownloadsFromStorageWithCountImpl(
             val dirName = currentDownloadDirName()
             scanStorageDownloadsLocked(dirName = dirName, respectHiddenHistory = true)
         }
+        val postSyncTracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+        scheduleAutoRepairScan(postSyncTracks)
         restoreImported + syncImported
     }
 

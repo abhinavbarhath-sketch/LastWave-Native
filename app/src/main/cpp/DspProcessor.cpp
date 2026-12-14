@@ -72,6 +72,8 @@ constexpr std::array<float, DspProcessor::kClarityTrimCount> kClarityPresetHeadp
 // DAC: revealing downstream chain, gentler top octave.
 constexpr std::array<float, DspProcessor::kClarityTrimCount> kClarityPresetDacTrims{
     0.0F, 0.0F, 0.0F, 0.0F, 0.0F, -1.5F, 0.0F, -1.0F};
+constexpr std::array<double, DspProcessor::kSpectrumBandCount> kSpectrumBandFreqsHz{
+    60.0, 150.0, 400.0, 1000.0, 2500.0, 6000.0, 10000.0, 16000.0};
 
 double safeFrequency(double sampleRate, double frequency) noexcept {
     return std::clamp(frequency, 1.0, sampleRate * 0.45);
@@ -107,6 +109,7 @@ std::vector<DspProcessor*>& clarityRegistry() {
 DspProcessor::DspProcessor() noexcept {
     for (auto& gain : targetEqGainsDb_) gain.store(0.0F, std::memory_order_relaxed);
     for (auto& trim : targetClarityTrimsDb_) trim.store(0.0F, std::memory_order_relaxed);
+    for (auto& band : telemetryBands_) band.store(0.0F, std::memory_order_relaxed);
     std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
     clarityRegistry().push_back(this);
 }
@@ -161,8 +164,18 @@ void DspProcessor::configure(double sampleRate) noexcept {
     monoBassFilter_ = Biquad::highPass(sampleRate_, 130.0, 0.7071067811865476);
     // 8. Harmonic air exciter: 6000 Hz highpass to isolate highs for tape-style harmonic sheen
     airExciterFilter_ = Biquad::highPass(sampleRate_, 6000.0, 0.7071067811865476);
-    crossfeed_.configure(sampleRate_, 700.0, 4.5);
+    appliedCrossfeedIntensity_ = std::clamp(
+        targetCrossfeedIntensity_.load(std::memory_order_acquire), 0.0F, 1.0F);
+    crossfeed_.configure(
+        sampleRate_,
+        650.0 + static_cast<double>(appliedCrossfeedIntensity_) * 200.0,
+        3.0 + static_cast<double>(appliedCrossfeedIntensity_) * 3.0);
+    for (std::size_t i = 0; i < kSpectrumBandCount; ++i) {
+        analyzerFilters_[i] = Biquad::bandPass(sampleRate_, kSpectrumBandFreqsHz[i], 1.414);
+    }
     rampPerFrame_ = static_cast<float>(1.0 / (sampleRate_ * 0.050));
+    nightAttack_ = static_cast<float>(1.0 - std::exp(-1.0 / (sampleRate_ * 0.015)));
+    nightRelease_ = static_cast<float>(1.0 - std::exp(-1.0 / (sampleRate_ * 0.350)));
     equalizerGainSmoothing_ = static_cast<float>(1.0 - std::exp(
         -static_cast<double>(kEqCoefficientIntervalFrames) / (sampleRate_ * 0.010)));
     limiterRelease_ = static_cast<float>(
@@ -215,6 +228,16 @@ void DspProcessor::configure(double sampleRate) noexcept {
     appliedEqualizerRevision_ = targetEqualizerRevision_.load(std::memory_order_acquire);
     limiterGain_ = 1.0F;
     clarityChainActive_ = currentWet_ > 0.0F;
+    currentCrossfeedWet_ = targetCrossfeedEnabled_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
+    crossfeedChainActive_ = currentCrossfeedWet_ > 0.0F;
+    currentStereoWidth_ = std::clamp(targetStereoWidth_.load(std::memory_order_acquire), 0.50F, 1.50F);
+    currentBalanceDb_ = std::clamp(targetBalanceDb_.load(std::memory_order_acquire), -6.0F, 6.0F);
+    balanceGainL_ = currentBalanceDb_ > 0.001F ? std::pow(10.0F, -currentBalanceDb_ / 20.0F) : 1.0F;
+    balanceGainR_ = currentBalanceDb_ < -0.001F ? std::pow(10.0F, currentBalanceDb_ / 20.0F) : 1.0F;
+    currentNightWet_ = targetNightMode_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
+    nightChainActive_ = currentNightWet_ > 0.0F;
+    currentAbDryWet_ = abCompareBypass_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
+    currentAbCompGain_ = std::pow(10.0F, std::clamp(abCompareCompDb_.load(std::memory_order_acquire), -12.0F, 12.0F) / 20.0F);
     parametricEq_.configure(sampleRate_, 2);
     reset();
 }
@@ -230,11 +253,22 @@ void DspProcessor::reset() noexcept {
     airExciterFilter_.clear();
     crossfeed_.clear();
     for (auto& band : equalizerBands_) band.clear();
+    for (auto& filter : analyzerFilters_) filter.clear();
+    analyzerEnv_.fill(0.0F);
     parametricEq_.reset();
     limiterGain_ = 1.0F;
+    nightEnvelope_ = 0.0F;
+    prevOutL_.fill(0.0F);
+    prevOutR_.fill(0.0F);
     microFadePosition_ = 0;
     dcXPrev_.fill(0.0);
     dcYPrev_.fill(0.0);
+    telemetryRmsL_.store(0.0F, std::memory_order_relaxed);
+    telemetryRmsR_.store(0.0F, std::memory_order_relaxed);
+    telemetryPeakL_.store(0.0F, std::memory_order_relaxed);
+    telemetryPeakR_.store(0.0F, std::memory_order_relaxed);
+    telemetryReductionDb_.store(0.0F, std::memory_order_relaxed);
+    for (auto& band : telemetryBands_) band.store(0.0F, std::memory_order_relaxed);
 }
 
 void DspProcessor::setStudioMasterClarity(bool enabled) noexcept {
@@ -333,6 +367,146 @@ void DspProcessor::broadcastClarityAtmosBypass(bool bypass) {
     }
 }
 
+void DspProcessor::setCrossfeed(bool enabled, float intensity) noexcept {
+    targetCrossfeedEnabled_.store(enabled, std::memory_order_release);
+    const float safeIntensity = std::isfinite(intensity) ? std::clamp(intensity, 0.0F, 1.0F) : 0.5F;
+    targetCrossfeedIntensity_.store(safeIntensity, std::memory_order_release);
+}
+
+void DspProcessor::setStereoWidth(float width) noexcept {
+    const float safeWidth = std::isfinite(width) ? std::clamp(width, 0.50F, 1.50F) : 1.0F;
+    targetStereoWidth_.store(safeWidth, std::memory_order_release);
+}
+
+void DspProcessor::setChannelBalance(float balanceDb) noexcept {
+    const float safeBal = std::isfinite(balanceDb) ? std::clamp(balanceDb, -6.0F, 6.0F) : 0.0F;
+    targetBalanceDb_.store(safeBal, std::memory_order_release);
+}
+
+void DspProcessor::setNightMode(bool enabled) noexcept {
+    targetNightMode_.store(enabled, std::memory_order_release);
+}
+
+void DspProcessor::setAbCompareBypass(bool bypass, float compensationDb) noexcept {
+    abCompareBypass_.store(bypass, std::memory_order_release);
+    const float safeComp = std::isfinite(compensationDb) ? std::clamp(compensationDb, -12.0F, 12.0F) : 0.0F;
+    abCompareCompDb_.store(safeComp, std::memory_order_release);
+}
+
+void DspProcessor::broadcastCrossfeed(bool enabled, float intensity) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setCrossfeed(enabled, intensity);
+    }
+}
+
+void DspProcessor::broadcastStereoWidth(float width) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setStereoWidth(width);
+    }
+}
+
+void DspProcessor::broadcastChannelBalance(float balanceDb) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setChannelBalance(balanceDb);
+    }
+}
+
+void DspProcessor::broadcastNightMode(bool enabled) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setNightMode(enabled);
+    }
+}
+
+void DspProcessor::broadcastAbCompare(bool bypass, float compensationDb) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setAbCompareBypass(bypass, compensationDb);
+    }
+}
+
+bool DspProcessor::readTelemetry(float* out, std::size_t count) noexcept {
+    if (out == nullptr || count < kTelemetryCount) return false;
+    telemetryActiveCounter_.store(45, std::memory_order_relaxed);
+    out[0] = telemetryRmsL_.load(std::memory_order_relaxed);
+    out[1] = telemetryRmsR_.load(std::memory_order_relaxed);
+    out[2] = telemetryPeakL_.load(std::memory_order_relaxed);
+    out[3] = telemetryPeakR_.load(std::memory_order_relaxed);
+    out[4] = telemetryReductionDb_.load(std::memory_order_relaxed);
+    for (std::size_t i = 0; i < kSpectrumBandCount; ++i) {
+        out[5 + i] = telemetryBands_[i].load(std::memory_order_relaxed);
+    }
+    return telemetryEpoch_.load(std::memory_order_relaxed) > 0U;
+}
+
+bool DspProcessor::broadcastReadTelemetry(float* out, std::size_t count) {
+    if (out == nullptr || count < kTelemetryCount) return false;
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    DspProcessor* best = nullptr;
+    std::uint64_t bestEpoch = 0U;
+    for (auto* instance : clarityRegistry()) {
+        if (instance == nullptr) continue;
+        instance->telemetryActiveCounter_.store(45, std::memory_order_relaxed);
+        const auto ep = instance->telemetryEpoch_.load(std::memory_order_relaxed);
+        if (best == nullptr || ep > bestEpoch) {
+            best = instance;
+            bestEpoch = ep;
+        }
+    }
+    if (best == nullptr) return false;
+    return best->readTelemetry(out, count);
+}
+
+void DspProcessor::updateTelemetry(
+    const float* samples,
+    std::int32_t frameCount,
+    std::int32_t channelCount,
+    float reductionDb) noexcept {
+    if (samples == nullptr || frameCount <= 0) return;
+    double sumSqL = 0.0;
+    double sumSqR = 0.0;
+    float peakL = 0.0F;
+    float peakR = 0.0F;
+    const std::int32_t stride = frameCount > 512 ? 2 : 1;
+    std::int32_t counted = 0;
+    for (std::int32_t frame = 0; frame < frameCount; ++frame) {
+        const std::size_t idx = static_cast<std::size_t>(frame) * static_cast<std::size_t>(channelCount);
+        const float l = std::isfinite(samples[idx]) ? samples[idx] : 0.0F;
+        const float r = (channelCount == 2 && std::isfinite(samples[idx + 1U])) ? samples[idx + 1U] : l;
+        const float mono = 0.5F * (l + r);
+        if ((frame % stride) == 0) {
+            sumSqL += static_cast<double>(l) * l;
+            sumSqR += static_cast<double>(r) * r;
+            peakL = std::max(peakL, std::abs(l));
+            peakR = std::max(peakR, std::abs(r));
+            ++counted;
+        }
+        for (std::size_t b = 0; b < kSpectrumBandCount; ++b) {
+            const float filtered = analyzerFilters_[b].tick(mono, 0);
+            const float mag = std::abs(filtered);
+            analyzerEnv_[b] = mag > analyzerEnv_[b]
+                ? analyzerEnv_[b] + (mag - analyzerEnv_[b]) * 0.18F
+                : analyzerEnv_[b] * 0.996F;
+        }
+    }
+    const float invCount = counted > 0 ? (1.0F / static_cast<float>(counted)) : 1.0F;
+    telemetryRmsL_.store(static_cast<float>(std::sqrt(sumSqL * invCount)), std::memory_order_relaxed);
+    telemetryRmsR_.store(static_cast<float>(std::sqrt(sumSqR * invCount)), std::memory_order_relaxed);
+    telemetryPeakL_.store(peakL, std::memory_order_relaxed);
+    telemetryPeakR_.store(peakR, std::memory_order_relaxed);
+    telemetryReductionDb_.store(std::max(0.0F, reductionDb), std::memory_order_relaxed);
+    for (std::size_t b = 0; b < kSpectrumBandCount; ++b) {
+        analyzerFilters_[b].settle();
+        telemetryBands_[b].store(std::clamp(analyzerEnv_[b] * 2.2F, 0.0F, 1.0F), std::memory_order_relaxed);
+    }
+    telemetryEpoch_.fetch_add(1U, std::memory_order_relaxed);
+    const std::int32_t prev = telemetryActiveCounter_.load(std::memory_order_relaxed);
+    if (prev > 0) telemetryActiveCounter_.store(prev - 1, std::memory_order_relaxed);
+}
+
 void DspProcessor::applyClarityTrim(std::size_t stage, float trimDb) noexcept {
     const double trim = static_cast<double>(trimDb);
     switch (stage) {
@@ -372,7 +546,9 @@ void DspProcessor::process(
     std::int32_t frameCount,
     std::int32_t channelCount) noexcept {
     if (samples == nullptr || frameCount <= 0 || (channelCount != 1 && channelCount != 2)) return;
-    const bool parametricApplied = parametricEq_.process(samples, frameCount, channelCount);
+    const bool telemetryRequested = telemetryActiveCounter_.load(std::memory_order_relaxed) > 0;
+    const bool abBypassTargeted = abCompareBypass_.load(std::memory_order_acquire);
+    const bool parametricApplied = !abBypassTargeted && parametricEq_.process(samples, frameCount, channelCount);
     const auto clampParametricOutput = [&]() noexcept {
         if (!parametricApplied) return;
         const std::size_t count = static_cast<std::size_t>(frameCount) *
@@ -384,6 +560,7 @@ void DspProcessor::process(
     };
     if (bitPerfectEnabled_.load(std::memory_order_acquire)) {
         clampParametricOutput();
+        if (telemetryRequested) updateTelemetry(samples, frameCount, channelCount, 0.0F);
         return;
     }
     // Atmos-aware bypass forces the clarity chain off independent of the
@@ -393,6 +570,14 @@ void DspProcessor::process(
     const float target = (targetEnabled_.load(std::memory_order_acquire) && !atmosBypassed)
         ? 1.0F
         : 0.0F;
+    const float crossfeedTarget = targetCrossfeedEnabled_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
+    const float widthTarget = std::clamp(targetStereoWidth_.load(std::memory_order_acquire), 0.50F, 1.50F);
+    const float balanceTarget = std::clamp(targetBalanceDb_.load(std::memory_order_acquire), -6.0F, 6.0F);
+    const float nightTarget = targetNightMode_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
+    const float abDryTarget = abBypassTargeted ? 1.0F : 0.0F;
+    const float abCompGainTarget = abBypassTargeted
+        ? std::pow(10.0F, std::clamp(abCompareCompDb_.load(std::memory_order_acquire), -12.0F, 12.0F) / 20.0F)
+        : 1.0F;
     const bool peakProtectionEnabled = peakProtectionEnabled_.load(std::memory_order_acquire);
     const auto equalizerRevision = targetEqualizerRevision_.load(std::memory_order_acquire);
     if (equalizerRevision != appliedEqualizerRevision_) {
@@ -401,6 +586,8 @@ void DspProcessor::process(
         equalizerHeadroomCountdown_ = 0;
     }
     if (target > 0.0F) clarityChainActive_ = true;
+    if (crossfeedTarget > 0.0F) crossfeedChainActive_ = true;
+    if (nightTarget > 0.0F) nightChainActive_ = true;
 
     bool targetEqualizerHasGain = false;
     if (targetEqualizerEnabled_.load(std::memory_order_acquire)) {
@@ -413,8 +600,18 @@ void DspProcessor::process(
         }
     }
     const bool enhancementTargeted = target > 0.0F ||
-        targetEqualizerHasGain;
+        targetEqualizerHasGain ||
+        crossfeedTarget > 0.0F ||
+        std::abs(widthTarget - 1.0F) >= 0.001F ||
+        std::abs(balanceTarget) >= 0.005F ||
+        nightTarget > 0.0F ||
+        abDryTarget > 0.0F;
     const bool enhancementStateActive = currentWet_ > 0.0F ||
+        currentCrossfeedWet_ > 0.0F ||
+        std::abs(currentStereoWidth_ - 1.0F) >= 0.001F ||
+        std::abs(currentBalanceDb_) >= 0.005F ||
+        currentNightWet_ > 0.0F ||
+        currentAbDryWet_ > 0.0F ||
         activeEqualizerBands_ != 0U ||
         std::abs(currentPreampGain_ - 1.0F) >= 0.00001F ||
         std::abs(limiterGain_ - 1.0F) >= 0.00001F;
@@ -424,24 +621,66 @@ void DspProcessor::process(
     const bool protectionRequired = peakProtectionEnabled &&
         (enhancementTargeted || enhancementStateActive);
     const bool controlsBypassed = !enhancementTargeted && !protectionRequired;
-    const bool stateBypassed = currentWet_ == 0.0F &&
-        activeEqualizerBands_ == 0U &&
-        std::abs(currentPreampGain_ - 1.0F) < 0.00001F &&
-        std::abs(limiterGain_ - 1.0F) < 0.00001F;
-    // With every enhancement disabled, decoded PCM stays transparent. This
-    // avoids the old unconditional -1 dB attenuation and limiter/clamp pass.
+    const bool stateBypassed = !enhancementStateActive;
+    // With every enhancement disabled, decoded PCM stays transparent.
     if (controlsBypassed && stateBypassed) {
         clampParametricOutput();
+        if (telemetryRequested) updateTelemetry(samples, frameCount, channelCount, 0.0F);
         return;
+    }
+
+    // Reconfigure BS2B crossfeed if user adjusted intensity slider.
+    const float desiredCfIntensity = std::clamp(
+        targetCrossfeedIntensity_.load(std::memory_order_acquire), 0.0F, 1.0F);
+    if (std::abs(desiredCfIntensity - appliedCrossfeedIntensity_) > 0.01F) {
+        appliedCrossfeedIntensity_ = desiredCfIntensity;
+        crossfeed_.configure(
+            sampleRate_,
+            650.0 + static_cast<double>(desiredCfIntensity) * 200.0,
+            3.0 + static_cast<double>(desiredCfIntensity) * 3.0);
     }
 
     // Once per block: an acquire load per frame is a barrier on ARM.
     const float targetClarityMix = targetClarityWet_.load(std::memory_order_acquire);
+    const float abRampPerFrame = rampPerFrame_ * 2.5F; // ~20 ms clickless A/B crossfade
     for (std::int32_t frame = 0; frame < frameCount; ++frame) {
         if (currentWet_ < target) {
             currentWet_ = std::min(target, currentWet_ + rampPerFrame_);
         } else if (currentWet_ > target) {
             currentWet_ = std::max(target, currentWet_ - rampPerFrame_);
+        }
+        if (currentCrossfeedWet_ < crossfeedTarget) {
+            currentCrossfeedWet_ = std::min(crossfeedTarget, currentCrossfeedWet_ + rampPerFrame_);
+        } else if (currentCrossfeedWet_ > crossfeedTarget) {
+            currentCrossfeedWet_ = std::max(crossfeedTarget, currentCrossfeedWet_ - rampPerFrame_);
+        }
+        if (currentNightWet_ < nightTarget) {
+            currentNightWet_ = std::min(nightTarget, currentNightWet_ + rampPerFrame_);
+        } else if (currentNightWet_ > nightTarget) {
+            currentNightWet_ = std::max(nightTarget, currentNightWet_ - rampPerFrame_);
+        }
+        if (currentAbDryWet_ < abDryTarget) {
+            currentAbDryWet_ = std::min(abDryTarget, currentAbDryWet_ + abRampPerFrame);
+        } else if (currentAbDryWet_ > abDryTarget) {
+            currentAbDryWet_ = std::max(abDryTarget, currentAbDryWet_ - abRampPerFrame);
+        }
+        currentAbCompGain_ += (abCompGainTarget - currentAbCompGain_) * abRampPerFrame;
+        if (std::abs(abCompGainTarget - currentAbCompGain_) < 0.0005F) {
+            currentAbCompGain_ = abCompGainTarget;
+        }
+        if (std::abs(widthTarget - currentStereoWidth_) > 0.0002F) {
+            currentStereoWidth_ += (widthTarget - currentStereoWidth_) * equalizerGainSmoothing_;
+            if (std::abs(widthTarget - currentStereoWidth_) < 0.0005F) {
+                currentStereoWidth_ = widthTarget;
+            }
+        }
+        if (std::abs(balanceTarget - currentBalanceDb_) > 0.002F) {
+            currentBalanceDb_ += (balanceTarget - currentBalanceDb_) * equalizerGainSmoothing_;
+            if (std::abs(balanceTarget - currentBalanceDb_) < 0.005F) {
+                currentBalanceDb_ = balanceTarget;
+            }
+            balanceGainL_ = currentBalanceDb_ > 0.001F ? std::pow(10.0F, -currentBalanceDb_ / 20.0F) : 1.0F;
+            balanceGainR_ = currentBalanceDb_ < -0.001F ? std::pow(10.0F, currentBalanceDb_ / 20.0F) : 1.0F;
         }
         // Clarity wet/dry mix follows the same 50 ms ramp so mix and preset
         // moves never click. At the default 1.0 the factor stays exactly
@@ -557,7 +796,9 @@ void DspProcessor::process(
             dcInputLeft - dcXPrev_[0] + dcBlockerR_ * dcYPrev_[0];
         dcXPrev_[0] = dcInputLeft;
         dcYPrev_[0] = std::isfinite(dcOutputLeft) ? dcOutputLeft : 0.0;
-        float equalizedLeft = static_cast<float>(dcYPrev_[0]) * currentPreampGain_;
+        const float rawDryLeft = static_cast<float>(dcYPrev_[0]);
+        float equalizedLeft = rawDryLeft * currentPreampGain_;
+        float rawDryRight;
         float equalizedRight;
         if (channelCount == 2) {
             const float rawRight = samples[offset + 1U];
@@ -566,8 +807,10 @@ void DspProcessor::process(
                 dcInputRight - dcXPrev_[1] + dcBlockerR_ * dcYPrev_[1];
             dcXPrev_[1] = dcInputRight;
             dcYPrev_[1] = std::isfinite(dcOutputRight) ? dcOutputRight : 0.0;
-            equalizedRight = static_cast<float>(dcYPrev_[1]) * currentPreampGain_;
+            rawDryRight = static_cast<float>(dcYPrev_[1]);
+            equalizedRight = rawDryRight * currentPreampGain_;
         } else {
+            rawDryRight = rawDryLeft;
             equalizedRight = equalizedLeft;
         }
         if (activeEqualizerBands_ != 0U) {
@@ -645,20 +888,75 @@ void DspProcessor::process(
             outputRight += (wetRight - dryRight) * clarityMix;
         }
 
-        // Analog soft-knee saturation: provides clean headroom without squashing the track
-        auto softSaturate = [](float x) noexcept -> float {
-            const float absX = std::abs(x);
-            if (absX <= kSoftKneeThreshold) return x;
-            constexpr float range = kOutputCeiling - kSoftKneeThreshold;
-            const float excess = absX - kSoftKneeThreshold;
-            const float ratio = std::tanh(excess / range);
-            const float saturated = kSoftKneeThreshold + range * ratio;
-            return x >= 0.0F ? saturated : -saturated;
-        };
+        // Mid/Side Soundstage Width (skip at neutral 1.0x)
+        if (channelCount == 2 && std::abs(currentStereoWidth_ - 1.0F) > 0.0005F) {
+            const float mid = (outputLeft + outputRight) * 0.5F;
+            const float side = (outputLeft - outputRight) * 0.5F * currentStereoWidth_;
+            outputLeft = mid + side;
+            outputRight = mid - side;
+        }
 
-        const float peak = std::max(std::abs(outputLeft), std::abs(outputRight));
-        // Envelope limiter for extreme overloads (> 1.25 peak), preserving dynamic punch
-        constexpr float kLimiterEngageThreshold = 1.25F;
+        // Opt-in Binaural Crossfeed (BS2B-style, safe when enabled for headphones)
+        if (crossfeedChainActive_ && channelCount == 2) {
+            float cfLeft = outputLeft;
+            float cfRight = outputRight;
+            crossfeed_.process(cfLeft, cfRight);
+            outputLeft += (cfLeft - outputLeft) * currentCrossfeedWet_;
+            outputRight += (cfRight - outputRight) * currentCrossfeedWet_;
+        }
+
+        // Night Mode: gentle 2.5:1 RMS/peak leveling above -18 dBFS + 3 dB makeup
+        if (nightChainActive_) {
+            const float lvl = std::max(std::abs(outputLeft), std::abs(outputRight));
+            const float envCoeff = (lvl > nightEnvelope_) ? nightAttack_ : nightRelease_;
+            nightEnvelope_ += (lvl - nightEnvelope_) * envCoeff;
+            float nightGain = 1.4125F;
+            if (nightEnvelope_ > 0.1259F) {
+                nightGain *= std::pow(nightEnvelope_ / 0.1259F, -0.6F);
+            }
+            outputLeft += (outputLeft * nightGain - outputLeft) * currentNightWet_;
+            outputRight += (outputRight * nightGain - outputRight) * currentNightWet_;
+        }
+
+        // Loudness-matched A/B compare bypass blend
+        if (currentAbDryWet_ > 0.0F) {
+            const float abLeft = rawDryLeft * currentAbCompGain_;
+            const float abRight = rawDryRight * currentAbCompGain_;
+            outputLeft += (abLeft - outputLeft) * currentAbDryWet_;
+            outputRight += (abRight - outputRight) * currentAbDryWet_;
+        }
+
+        // Fine L/R Channel Balance (pure attenuation to avoid extra clipping)
+        outputLeft *= balanceGainL_;
+        outputRight *= balanceGainR_;
+
+        // 4x Oversampled True-Peak estimation (Catmull-Rom inter-sample check)
+        auto truePeak4x = [](const std::array<float, 3>& prev, float y3) noexcept -> float {
+            const float y0 = prev[0];
+            const float y1 = prev[1];
+            const float y2 = prev[2];
+            float peakVal = std::abs(y3);
+            const float a = -0.5F * y0 + 1.5F * y1 - 1.5F * y2 + 0.5F * y3;
+            const float b = y0 - 2.5F * y1 + 2.0F * y2 - 0.5F * y3;
+            const float c = -0.5F * y0 + 0.5F * y2;
+            const float d = y1;
+            for (const float t : {0.25F, 0.50F, 0.75F}) {
+                const float interp = ((a * t + b) * t + c) * t + d;
+                peakVal = std::max(peakVal, std::abs(interp));
+            }
+            return peakVal;
+        };
+        const float samplePeak = std::max(std::abs(outputLeft), std::abs(outputRight));
+        float peak = samplePeak;
+        if (protectionRequired) {
+            const float tpL = truePeak4x(prevOutL_, outputLeft);
+            const float tpR = channelCount == 2 ? truePeak4x(prevOutR_, outputRight) : tpL;
+            prevOutL_[0] = prevOutL_[1]; prevOutL_[1] = prevOutL_[2]; prevOutL_[2] = outputLeft;
+            prevOutR_[0] = prevOutR_[1]; prevOutR_[1] = prevOutR_[2]; prevOutR_[2] = outputRight;
+            peak = std::max({samplePeak, tpL, tpR});
+        }
+        // Envelope true-peak limiter for extreme overloads (> 1.05 true-peak)
+        constexpr float kLimiterEngageThreshold = 1.05F;
         const float requiredLimiterGain = protectionRequired && peak > kLimiterEngageThreshold
             ? kLimiterEngageThreshold / peak
             : 1.0F;
@@ -678,6 +976,15 @@ void DspProcessor::process(
         outputLeft *= finalGain;
         outputRight *= finalGain;
         if (protectionRequired) {
+            auto softSaturate = [](float x) noexcept -> float {
+                const float absX = std::abs(x);
+                if (absX <= kSoftKneeThreshold) return x;
+                constexpr float range = kOutputCeiling - kSoftKneeThreshold;
+                const float excess = absX - kSoftKneeThreshold;
+                const float ratio = std::tanh(excess / range);
+                const float saturated = kSoftKneeThreshold + range * ratio;
+                return x >= 0.0F ? saturated : -saturated;
+            };
             outputLeft = softSaturate(outputLeft);
             outputRight = softSaturate(outputRight);
         }
@@ -716,9 +1023,37 @@ void DspProcessor::process(
         boxinessControl_.clear();
         presenceDetail_.clear();
         airDetail_.clear();
-        crossfeed_.clear();
         clarityChainActive_ = false;
     }
+    if (crossfeedTarget == 0.0F && currentCrossfeedWet_ == 0.0F && crossfeedChainActive_) {
+        crossfeed_.clear();
+        crossfeedChainActive_ = false;
+    }
+    if (nightTarget == 0.0F && currentNightWet_ == 0.0F && nightChainActive_) {
+        nightEnvelope_ = 0.0F;
+        nightChainActive_ = false;
+    }
+    const float reductionDb = -20.0F * std::log10(std::max(limiterGain_, 1.0e-4F));
+    if (telemetryRequested) {
+        updateTelemetry(samples, frameCount, channelCount, reductionDb);
+    }
+}
+
+DspProcessor::Biquad DspProcessor::Biquad::bandPass(
+    double sampleRate,
+    double frequency,
+    double q) noexcept {
+    Biquad filter;
+    const double omega = 2.0 * kPi * safeFrequency(sampleRate, frequency) / sampleRate;
+    const double cosine = std::cos(omega);
+    const double alpha = std::sin(omega) / (2.0 * std::max(q, 0.01));
+    const double a0 = 1.0 + alpha;
+    filter.b0 = alpha / a0;
+    filter.b1 = 0.0;
+    filter.b2 = -alpha / a0;
+    filter.a1 = (-2.0 * cosine) / a0;
+    filter.a2 = (1.0 - alpha) / a0;
+    return filter;
 }
 
 DspProcessor::Biquad DspProcessor::Biquad::highPass(

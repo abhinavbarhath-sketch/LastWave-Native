@@ -18,6 +18,30 @@ data class LocalAudioInspection(
     val durationMs: Long? = null,
 )
 
+enum class AudioIntegrityIssue {
+    NONE,
+    EMPTY_OR_MISSING,
+    HTML_OR_TEXT_ERROR,
+    CONTAINER_CORRUPT,
+    FAKE_LOSSLESS,
+    TRUNCATED_OR_UNPLAYABLE,
+}
+
+internal enum class DetectedContainer {
+    UNKNOWN,
+    HTML_OR_TEXT,
+    ZEROED,
+    FLAC,
+    WAV,
+    AIFF,
+    DSD,
+    MP4_UNKNOWN,
+    MP4_ALAC,
+    OGG,
+    MP3_OR_ADTS,
+    MATROSKA,
+}
+
 /**
  * Container-level audio stream properties parsed straight from file headers.
  * Works uniformly across Android API levels and OEMs without depending on
@@ -150,13 +174,21 @@ object AudioHeaderInspector {
         }
 
         val m = effectiveMime.lowercase()
-        val isAlac = header?.containerLabel == "ALAC" || decodedLower.endsWith(".alac")
+        val retrieverLossy = m.contains("opus") || m.contains("vorbis") || m.contains("mp4a") ||
+            m.contains("aac") || m.contains("mpeg") || m.contains("mp3") || m.contains("webm")
+        val headerLosslessKnown = header != null
+        val isAlac = header?.containerLabel == "ALAC" || (!headerLosslessKnown && !retrieverLossy && decodedLower.endsWith(".alac"))
         val isAiff = header?.containerLabel == "AIFF" || m.contains("aiff") ||
-            decodedLower.endsWith(".aiff") || decodedLower.endsWith(".aif") || decodedLower.endsWith(".aifc")
+            (!headerLosslessKnown && !retrieverLossy && (decodedLower.endsWith(".aiff") || decodedLower.endsWith(".aif") || decodedLower.endsWith(".aifc")))
         val isWav = header?.containerLabel == "WAV" || m.contains("wav") ||
-            decodedLower.endsWith(".wav") || decodedLower.endsWith(".wave")
-        val isFlac = header?.containerLabel == "FLAC" || m.contains("flac") || decodedLower.endsWith(".flac")
-        val isLossless = (header?.isLossless == true) || isFlac || isWav || isAiff || isAlac
+            (!headerLosslessKnown && !retrieverLossy && (decodedLower.endsWith(".wav") || decodedLower.endsWith(".wave")))
+        val isFlac = header?.containerLabel == "FLAC" || m.contains("flac") ||
+            (!headerLosslessKnown && !retrieverLossy && decodedLower.endsWith(".flac"))
+        val isLossless = if (header != null) {
+            header.isLossless
+        } else {
+            !retrieverLossy && (isFlac || isWav || isAiff || isAlac)
+        }
 
         val containerName = when {
             isAiff -> "AIFF"
@@ -196,6 +228,190 @@ object AudioHeaderInspector {
             bitrateKbps = bitrateKbps,
             durationMs = fileDurationMs ?: knownDurationMs?.takeIf { it > 0L },
         )
+    }
+
+    /**
+     * Diagnoses blank, HTML-error, corrupt-container, fake-lossless (lossy stream saved under
+     * lossless extension/flag), or severely truncated audio files.
+     */
+    fun diagnoseAudioFile(
+        context: Context,
+        targetUrl: String,
+        expectedLossless: Boolean,
+        expectedDurationMs: Long = 0L,
+    ): AudioIntegrityIssue {
+        val uri = if (targetUrl.startsWith("/") && !targetUrl.startsWith("file://")) {
+            Uri.fromFile(File(targetUrl))
+        } else {
+            Uri.parse(targetUrl)
+        }
+        var totalSize = -1L
+        val prefix = ByteArray(16 * 1024)
+        var filled = 0
+        runCatching {
+            if (targetUrl.startsWith("content://")) {
+                totalSize = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    while (filled < prefix.size) {
+                        val n = stream.read(prefix, filled, prefix.size - filled)
+                        if (n <= 0) break
+                        filled += n
+                    }
+                }
+            } else {
+                val path = uri.path ?: targetUrl.removePrefix("file://")
+                val file = File(path)
+                if (!file.isFile || !file.canRead()) return AudioIntegrityIssue.EMPTY_OR_MISSING
+                totalSize = file.length()
+                file.inputStream().use { stream ->
+                    while (filled < prefix.size) {
+                        val n = stream.read(prefix, filled, prefix.size - filled)
+                        if (n <= 0) break
+                        filled += n
+                    }
+                }
+            }
+        }.onFailure {
+            return AudioIntegrityIssue.EMPTY_OR_MISSING
+        }
+
+        val slice = prefix.copyOf(filled)
+        val ext = (uri.path ?: targetUrl).substringAfterLast('.', "").lowercase()
+        val header = ByteArrayInputStream(slice).use { inspectStream(it, ext) }
+
+        var retrieverMime: String? = null
+        var retrieverDurMs: Long? = null
+        if (header?.isDsd != true && filled >= 12) {
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                if (targetUrl.startsWith("content://")) {
+                    retriever.setDataSource(context, uri)
+                } else {
+                    retriever.setDataSource(uri.path ?: targetUrl.removePrefix("file://"))
+                }
+                retrieverMime = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+                retrieverDurMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.takeIf { it > 0L }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
+        return diagnosePrefixAndMetadata(
+            prefix = slice,
+            totalSizeBytes = if (totalSize >= 0L) totalSize else filled.toLong(),
+            header = header,
+            retrieverMime = retrieverMime,
+            retrieverDurationMs = retrieverDurMs,
+            expectedLossless = expectedLossless,
+            expectedDurationMs = expectedDurationMs,
+            extensionHint = ext,
+        )
+    }
+
+    internal fun detectContainerFromPrefix(buf: ByteArray): DetectedContainer {
+        if (buf.isEmpty()) return DetectedContainer.UNKNOWN
+        val zeroWindow = minOf(buf.size, 512)
+        if ((0 until zeroWindow).all { buf[it] == 0.toByte() }) return DetectedContainer.ZEROED
+
+        val headText = String(buf, 0, minOf(buf.size, 128), Charsets.US_ASCII).trimStart().lowercase()
+        if (headText.startsWith("<!doctype") || headText.startsWith("<html") ||
+            headText.startsWith("<?xml") || headText.startsWith("{\"error") ||
+            headText.startsWith("http/1.")
+        ) {
+            return DetectedContainer.HTML_OR_TEXT
+        }
+
+        if (buf.size < 4) return DetectedContainer.UNKNOWN
+        val fourCc = String(buf, 0, 4, Charsets.US_ASCII)
+        if (fourCc == "fLaC") return DetectedContainer.FLAC
+        if (fourCc == "DSD ") return DetectedContainer.DSD
+        if (fourCc == "OggS") return DetectedContainer.OGG
+        if (buf.size >= 16 && fourCc == "FRM8" && String(buf, 12, 4, Charsets.US_ASCII) == "DSD ") {
+            return DetectedContainer.DSD
+        }
+        if (buf.size >= 16 && fourCc == "FORM") {
+            val sub = String(buf, 8, 4, Charsets.US_ASCII)
+            if (sub == "AIFF" || sub == "AIFC") return DetectedContainer.AIFF
+        }
+        if (buf.size >= 12 && (fourCc == "RIFF" || fourCc == "RF64") &&
+            String(buf, 8, 4, Charsets.US_ASCII) == "WAVE"
+        ) {
+            return DetectedContainer.WAV
+        }
+        if (buf.size >= 24 && String(buf, 4, 4, Charsets.US_ASCII) == "ftyp") {
+            return if (parseMp4AlacHeader(buf)?.isLossless == true) {
+                DetectedContainer.MP4_ALAC
+            } else {
+                DetectedContainer.MP4_UNKNOWN
+            }
+        }
+        if (buf[0] == 0x1A.toByte() && buf[1] == 0x45.toByte() &&
+            buf[2] == 0xDF.toByte() && buf[3] == 0xA3.toByte()
+        ) {
+            return DetectedContainer.MATROSKA
+        }
+        if (buf.size >= 10 && buf[0] == 'I'.code.toByte() && buf[1] == 'D'.code.toByte() && buf[2] == '3'.code.toByte()) {
+            val id3Size = ((buf[6].toInt() and 0x7F) shl 21) or
+                ((buf[7].toInt() and 0x7F) shl 14) or
+                ((buf[8].toInt() and 0x7F) shl 7) or
+                (buf[9].toInt() and 0x7F)
+            val audioOff = 10 + id3Size
+            if (audioOff + 4 <= buf.size && String(buf, audioOff, 4, Charsets.US_ASCII) == "fLaC") {
+                return DetectedContainer.FLAC
+            }
+            return DetectedContainer.MP3_OR_ADTS
+        }
+        if (buf[0] == 0xFF.toByte() && (buf[1].toInt() and 0xE0) == 0xE0) {
+            return DetectedContainer.MP3_OR_ADTS
+        }
+        return DetectedContainer.UNKNOWN
+    }
+
+    internal fun diagnosePrefixAndMetadata(
+        prefix: ByteArray,
+        totalSizeBytes: Long,
+        header: AudioHeaderInfo?,
+        retrieverMime: String?,
+        retrieverDurationMs: Long?,
+        expectedLossless: Boolean,
+        expectedDurationMs: Long,
+        extensionHint: String,
+    ): AudioIntegrityIssue {
+        if (totalSizeBytes < 4096L || prefix.size < 12) return AudioIntegrityIssue.EMPTY_OR_MISSING
+        val container = detectContainerFromPrefix(prefix)
+        if (container == DetectedContainer.ZEROED) return AudioIntegrityIssue.EMPTY_OR_MISSING
+        if (container == DetectedContainer.HTML_OR_TEXT) return AudioIntegrityIssue.HTML_OR_TEXT_ERROR
+
+        val losslessExt = extensionHint.lowercase() in setOf(
+            "flac", "wav", "wave", "aiff", "aif", "aifc", "dsf", "dff", "alac",
+        )
+        val claimsLossless = expectedLossless || losslessExt
+        if (claimsLossless) {
+            val lossyContainer = container == DetectedContainer.OGG ||
+                container == DetectedContainer.MP3_OR_ADTS ||
+                container == DetectedContainer.MATROSKA ||
+                container == DetectedContainer.MP4_UNKNOWN
+            if (lossyContainer) return AudioIntegrityIssue.FAKE_LOSSLESS
+            if (header != null && !header.isLossless) return AudioIntegrityIssue.FAKE_LOSSLESS
+            val m = retrieverMime?.lowercase().orEmpty()
+            if (m.contains("mp4a") || m.contains("opus") || m.contains("vorbis") ||
+                m.contains("mpeg") || m.contains("aac") || m.contains("webm")
+            ) {
+                return AudioIntegrityIssue.FAKE_LOSSLESS
+            }
+        }
+        if (container == DetectedContainer.UNKNOWN && header == null && (retrieverDurationMs ?: 0L) <= 1000L) {
+            return AudioIntegrityIssue.CONTAINER_CORRUPT
+        }
+        val actualDur = header?.durationMs ?: retrieverDurationMs
+        if (expectedDurationMs > 30_000L && actualDur != null && actualDur > 0L &&
+            actualDur < (expectedDurationMs * 0.45).toLong()
+        ) {
+            return AudioIntegrityIssue.TRUNCATED_OR_UNPLAYABLE
+        }
+        return AudioIntegrityIssue.NONE
     }
 
     fun inspectStream(input: InputStream, hint: String = ""): AudioHeaderInfo? {

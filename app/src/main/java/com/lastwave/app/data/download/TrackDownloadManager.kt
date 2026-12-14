@@ -21,6 +21,8 @@ import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.lastwave.app.MainActivity
+import com.lastwave.app.playback.AudioHeaderInspector
+import com.lastwave.app.playback.AudioIntegrityIssue
 import com.lastwave.app.R
 import com.lastwave.app.data.local.db.DownloadedTrackDao
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
@@ -202,6 +204,8 @@ class TrackDownloadManager internal constructor(
         /** googlevideo range limit (same as playback's ChunkedRangeDataSource). */
         internal const val YOUTUBE_RANGE_BYTES = 512L * 1024
         internal const val MIN_VALID_AUDIO_BYTES = 1_024L
+        internal const val AUTO_REPAIR_SCAN_COOLDOWN_MS = 10 * 60_000L
+        internal const val AUTO_REPAIR_TRACK_COOLDOWN_MS = 15 * 60_000L
         internal const val RECONNECT_POLL_INTERVAL_MS = 500L
         internal const val RECONNECT_RETRY_BASE_DELAY_MS = 1_000L
         internal const val RECONNECT_RETRY_MAX_DELAY_MS = 30_000L
@@ -329,6 +333,8 @@ class TrackDownloadManager internal constructor(
     internal val youtubeResolveGate = Semaphore(MAX_CONCURRENT_YOUTUBE_RESOLVES)
     internal val restoreMutex = Mutex()
     internal val syncMutex = Mutex()
+    private val recentAutoRepairMs = ConcurrentHashMap<String, Long>()
+    private val lastAutoRepairScanMs = AtomicLong(0L)
 
     internal val _downloads = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
     val downloads: StateFlow<Map<String, DownloadProgress>> = _downloads.asStateFlow()
@@ -2556,6 +2562,101 @@ class TrackDownloadManager internal constructor(
 
     internal fun updateProgress(progress: DownloadProgress) {
         _downloads.update { it + (progress.key to progress) }
+    }
+
+    /**
+     * Checks whether a downloaded track is blank, HTML-corrupt, container-broken,
+     * truncated, or fake-lossless and queues a native repair re-download if the
+     * user enabled [MiscSettings.autoRepairCorruptDownloads] and connectivity is up.
+     */
+    suspend fun autoRepairIfNeeded(track: DownloadedTrackEntity): Boolean = withContext(Dispatchers.IO) {
+        val enabled = runCatching { settingsPreferences.settings.first().autoRepairCorruptDownloads }.getOrDefault(false)
+        if (!enabled) return@withContext false
+        repairIfBrokenLocked(track)
+    }
+
+    /**
+     * Debounced background integrity sweep invoked after storage sync finishes.
+     */
+    fun scheduleAutoRepairScan(tracks: List<DownloadedTrackEntity>) {
+        if (tracks.isEmpty() || downloadsWiping) return
+        val now = System.currentTimeMillis()
+        val prev = lastAutoRepairScanMs.get()
+        if (now - prev < AUTO_REPAIR_SCAN_COOLDOWN_MS) return
+        if (!lastAutoRepairScanMs.compareAndSet(prev, now)) return
+        applicationScope.launch(Dispatchers.IO) {
+            val enabled = runCatching { settingsPreferences.settings.first().autoRepairCorruptDownloads }.getOrDefault(false)
+            if (!enabled) return@launch
+            scanTracksForRepair(tracks)
+        }
+    }
+
+    /**
+     * Manual Downloads-screen scan that checks all local tracks for blank,
+     * corrupt, truncated, or fake-lossless files and queues repairs immediately.
+     */
+    suspend fun scanAndRepairCorruptDownloads(): Int = withContext(Dispatchers.IO) {
+        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+        scanTracksForRepair(tracks)
+    }
+
+    private suspend fun scanTracksForRepair(tracks: List<DownloadedTrackEntity>): Int {
+        if (!isOnlineForAutoRepair() || downloadsWiping) return 0
+        var queued = 0
+        for (track in tracks) {
+            if (downloadsWiping) break
+            if (repairIfBrokenLocked(track)) queued++
+        }
+        return queued
+    }
+
+    private fun repairIfBrokenLocked(track: DownloadedTrackEntity): Boolean {
+        if (downloadsWiping || !isOnlineForAutoRepair()) return false
+        val key = track.trackKey.ifBlank { makeDownloadKey(track.title, track.artist) }
+        if (key in activeKeys) return false
+        val now = System.currentTimeMillis()
+        val lastAttempt = recentAutoRepairMs[key] ?: 0L
+        if (now - lastAttempt < AUTO_REPAIR_TRACK_COOLDOWN_MS) return false
+
+        val target = track.mediaStoreUri?.takeIf(String::isNotBlank) ?: track.filePath
+        val issue = if (target.isBlank()) {
+            AudioIntegrityIssue.EMPTY_OR_MISSING
+        } else {
+            AudioHeaderInspector.diagnoseAudioFile(
+                context = context,
+                targetUrl = target,
+                expectedLossless = track.isLossless,
+                expectedDurationMs = track.durationMs,
+            )
+        }
+        if (issue == AudioIntegrityIssue.NONE) return false
+
+        if (recentAutoRepairMs.size > 500) recentAutoRepairMs.clear()
+        recentAutoRepairMs[key] = now
+        android.util.Log.w(
+            "TrackDownloadManager",
+            "Detected $issue for '${track.artist} - ${track.title}' ($target); queueing native repair",
+        )
+        repairDownloadedTrack(
+            track = track,
+            strictQuality = issue == AudioIntegrityIssue.FAKE_LOSSLESS,
+        )
+        return true
+    }
+
+    private fun isOnlineForAutoRepair(): Boolean {
+        val cm = runCatching {
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull() ?: return true
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } else {
+            @Suppress("DEPRECATION")
+            cm.activeNetworkInfo?.isConnected == true
+        }
     }
 
     sealed interface DeleteDownloadResult {

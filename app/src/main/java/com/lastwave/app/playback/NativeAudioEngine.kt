@@ -98,6 +98,30 @@ class NativeAudioEngine @Inject constructor(
                     if (!systemFlattened) setEqualizer(settings.enabled, settings.gainsDb.toFloatArray())
                 }
             }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.crossfeedEnabled to it.crossfeedIntensity }
+                    .distinctUntilChanged()
+                    .collect { (on, intensity) -> if (!systemFlattened) setCrossfeed(on, intensity) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.stereoWidth }
+                    .distinctUntilChanged()
+                    .collect { if (!systemFlattened) setStereoWidth(it) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.channelBalanceDb }
+                    .distinctUntilChanged()
+                    .collect { if (!systemFlattened) setChannelBalance(it) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.nightModeEnabled }
+                    .distinctUntilChanged()
+                    .collect { if (!systemFlattened) setNightMode(it) }
+            }
         }
     }
 
@@ -196,6 +220,45 @@ class NativeAudioEngine @Inject constructor(
     fun setClarityAtmosBypass(bypass: Boolean) {
         if (systemFlattened) return
         withHandle(Unit) { nativeSetClarityAtmosBypass(it, bypass) }
+    }
+
+    /** Opt-in BS2B binaural headphone crossfeed. */
+    fun setCrossfeed(enabled: Boolean, intensity: Float) {
+        if (systemFlattened) return
+        val safe = if (intensity.isFinite()) intensity.coerceIn(0f, 1f) else 0.5f
+        withHandle(Unit) { nativeSetCrossfeed(it, enabled, safe) }
+    }
+
+    /** Mid/Side soundstage width (0.5..1.5, default 1.0). */
+    fun setStereoWidth(width: Float) {
+        if (systemFlattened) return
+        val safe = if (width.isFinite()) width.coerceIn(0.5f, 1.5f) else 1.0f
+        withHandle(Unit) { nativeSetStereoWidth(it, safe) }
+    }
+
+    /** Fine L/R channel balance (-6..+6 dB, attenuation-only). */
+    fun setChannelBalance(balanceDb: Float) {
+        if (systemFlattened) return
+        val safe = if (balanceDb.isFinite()) balanceDb.coerceIn(-6f, 6f) else 0f
+        withHandle(Unit) { nativeSetChannelBalance(it, safe) }
+    }
+
+    /** Gentle 2.5:1 Night Mode dynamic range compression + +3 dB makeup. */
+    fun setNightMode(enabled: Boolean) {
+        if (systemFlattened) return
+        withHandle(Unit) { nativeSetNightMode(it, enabled) }
+    }
+
+    /** Loudness-matched A/B DSP bypass with clickless 20 ms crossfade. */
+    fun setAbCompareBypass(bypass: Boolean, compensationDb: Float = 0f) {
+        val safe = if (compensationDb.isFinite()) compensationDb.coerceIn(-12f, 12f) else 0f
+        withHandle(Unit) { nativeSetAbCompareBypass(it, bypass, safe) }
+    }
+
+    /** Reads live RMS/Peak/Reduction + 8 spectrum bands ([TELEMETRY_FLOAT_COUNT] floats). */
+    fun getAudioTelemetry(out: FloatArray): Boolean {
+        if (out.size < TELEMETRY_FLOAT_COUNT) return false
+        return withHandle(false) { nativeGetAudioTelemetry(it, out) }
     }
 
     internal fun configureMediaProcessor(
@@ -401,6 +464,12 @@ class NativeAudioEngine @Inject constructor(
     private external fun nativeSetClarityTrims(handle: Long, trimsDb: FloatArray)
     private external fun nativeSetClarityPreset(handle: Long, preset: Int)
     private external fun nativeSetClarityAtmosBypass(handle: Long, bypass: Boolean)
+    private external fun nativeSetCrossfeed(handle: Long, enabled: Boolean, intensity: Float)
+    private external fun nativeSetStereoWidth(handle: Long, width: Float)
+    private external fun nativeSetChannelBalance(handle: Long, balanceDb: Float)
+    private external fun nativeSetNightMode(handle: Long, enabled: Boolean)
+    private external fun nativeSetAbCompareBypass(handle: Long, bypass: Boolean, compensationDb: Float)
+    private external fun nativeGetAudioTelemetry(handle: Long, outTelemetry: FloatArray): Boolean
     private external fun nativeConfigureMediaProcessor(
         handle: Long,
         inputSampleRate: Int,
@@ -455,6 +524,7 @@ class NativeAudioEngine @Inject constructor(
         const val TAG = "NativeAudioEngine"
         const val EQUALIZER_BAND_COUNT = 15
         const val CLARITY_TRIM_MAX_DB = 12f
+        const val TELEMETRY_FLOAT_COUNT = 13
 
         val libraryLoaded = try {
             System.loadLibrary("lastwave_audio")

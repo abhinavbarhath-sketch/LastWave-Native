@@ -160,6 +160,9 @@ class DownloadsViewModel @Inject constructor(
     private val _fileDeleteEvents = MutableSharedFlow<UnwantedFileDeleteResult>(extraBufferCapacity = 4)
     val fileDeleteEvents: SharedFlow<UnwantedFileDeleteResult> = _fileDeleteEvents.asSharedFlow()
 
+    private val _repairScanEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val repairScanEvents: SharedFlow<Int> = _repairScanEvents.asSharedFlow()
+
     private val _cleanupCandidates = MutableStateFlow<CleanupCandidates?>(null)
     val cleanupCandidates: StateFlow<CleanupCandidates?> = _cleanupCandidates.asStateFlow()
 
@@ -550,6 +553,13 @@ class DownloadsViewModel @Inject constructor(
             if (notifyResult) {
                 _syncEvents.emit(imported)
             }
+        }
+    }
+
+    fun scanAndRepairCorruptDownloads() {
+        launchDownloadAction("scan and repair corrupt downloads") {
+            val queued = downloadManager.scanAndRepairCorruptDownloads()
+            _repairScanEvents.emit(queued)
         }
     }
 

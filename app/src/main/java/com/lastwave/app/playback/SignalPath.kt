@@ -98,6 +98,8 @@ data class SignalPathInput(
     val wireBits: Int = 0,
     /** AutoEQ / manual parametric EQ is changing the signal (any route). */
     val parametricEqActive: Boolean = false,
+    /** Active Bluetooth A2DP codec telemetry when routed over Bluetooth. */
+    val bluetoothCodec: BluetoothCodecInfo? = null,
 )
 
 /**
@@ -150,6 +152,8 @@ data class SignalPathReport(
     val dspSummary: String = "Float32 / PCM",
     val fidelityScore: Int = 100,
     val dspScore: String = "—",
+    val bluetoothCodec: BluetoothCodecInfo? = null,
+    val resamplingMismatch: Boolean = false,
 ) {
     companion object {
         fun initial() = SignalPathReport(
@@ -648,6 +652,12 @@ private fun finishReport(
     }
 
     val dspScore = if (i.dspBypassEnabled && !i.crossfadeMixing && i.speed == 1f) "—" else "21"
+    val resamplingMismatch = src != null &&
+        outRate > 0 &&
+        src != outRate &&
+        !isBp &&
+        !i.usbExclusiveActive &&
+        internal == null
 
     return SignalPathReport(
         checks = checks,
@@ -680,6 +690,8 @@ private fun finishReport(
         dspSummary = dspSum,
         fidelityScore = fidelity,
         dspScore = dspScore,
+        bluetoothCodec = i.bluetoothCodec,
+        resamplingMismatch = resamplingMismatch,
     )
 }
 

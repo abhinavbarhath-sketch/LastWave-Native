@@ -277,6 +277,19 @@ class EqualizerPreferences @Inject constructor(
         applyPreset(EqualizerPresets.FLAT)
     }
 
+    suspend fun applySnapshot(enabled: Boolean, presetName: String, gainsDb: List<Float>) {
+        val safeGains = List(EQ_BAND_FREQS_HZ.size) { index ->
+            val g = gainsDb.getOrNull(index) ?: 0f
+            if (g.isFinite()) g.coerceIn(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB) else 0f
+        }
+        val cleanName = cleanEqPresetName(presetName).ifBlank { EqualizerPresets.CUSTOM_NAME }
+        dataStore.edit {
+            it[Keys.ENABLED] = enabled
+            it[Keys.PRESET_NAME] = cleanName
+            it[Keys.GAINS_DB] = encodeGains(safeGains)
+        }
+    }
+
     private fun encodeGains(gains: List<Float>): String =
         gains.joinToString(",") { gain ->
             "%.1f".format(java.util.Locale.ROOT, if (gain.isFinite()) gain.coerceIn(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB) else 0f)

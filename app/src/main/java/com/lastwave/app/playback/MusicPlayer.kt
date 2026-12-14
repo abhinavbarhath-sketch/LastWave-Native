@@ -204,6 +204,8 @@ class MusicPlayer @Inject constructor(
     private val ytMusicAuthManager: YtMusicAuthManager,
     private val loudnessPrefs: LoudnessPrefs,
     internal val previewQueueRepository: dagger.Lazy<com.lastwave.app.data.queue.PreviewQueueRepository>,
+    internal val audioDeviceProfileManager: dagger.Lazy<AudioDeviceProfileManager>,
+    private val trackDownloadManager: dagger.Lazy<com.lastwave.app.data.download.TrackDownloadManager>,
 ) {
 
     private var localListenTrack: String? = null
@@ -2354,6 +2356,8 @@ class MusicPlayer @Inject constructor(
         autoMixCoord.analysisInput = ::autoMixAnalysisInput
         autoMixCoord.deckSink = { deck -> playerToSink[deck]?.autoMixTaps }
         setupSpatializerListener()
+        // Initialize per-device audio profile auto-switching with the player.
+        runCatching { audioDeviceProfileManager.get() }
         // Offload SharedPreferences disk read and session JSON decode off the main thread
         // to avoid MainThreadStallException (LASTWAVE-ANDROID-CA) on large queues.
         runCatching { restorePlaybackSessionAsync() }.onFailure { error ->
@@ -6790,10 +6794,32 @@ class MusicPlayer @Inject constructor(
                     knownDurationMs = downloaded.durationMs.takeIf { it > 0L },
                 )
                 if (resolved != null) {
+                    val issue = AudioHeaderInspector.diagnoseAudioFile(
+                        context = appContext,
+                        targetUrl = candidate,
+                        expectedLossless = downloaded.isLossless,
+                        expectedDurationMs = downloaded.durationMs,
+                    )
+                    if (issue != AudioIntegrityIssue.NONE) {
+                        applicationScope.launch(Dispatchers.IO) {
+                            runCatching { trackDownloadManager.get().autoRepairIfNeeded(downloaded) }
+                        }
+                        if (issue == AudioIntegrityIssue.EMPTY_OR_MISSING ||
+                            issue == AudioIntegrityIssue.HTML_OR_TEXT_ERROR ||
+                            issue == AudioIntegrityIssue.CONTAINER_CORRUPT
+                        ) {
+                            continue
+                        }
+                    }
                     if (candidate != downloaded.filePath && candidate.startsWith("/")) {
                         runCatching { dao?.insert(downloaded.copy(filePath = candidate)) }
                     }
                     return resolved
+                }
+            }
+            if (!deepScan) {
+                applicationScope.launch(Dispatchers.IO) {
+                    runCatching { trackDownloadManager.get().autoRepairIfNeeded(downloaded) }
                 }
             }
             if (deepScan) {

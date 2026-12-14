@@ -69,6 +69,16 @@ public:
     // independent of the on/off toggle. The toggle state itself is kept,
     // so clearing the flag restores the previous mix without clicks.
     void setClarityAtmosBypass(bool bypass) noexcept;
+    static constexpr std::size_t kSpectrumBandCount = 8;
+    static constexpr std::size_t kTelemetryCount = 5 + kSpectrumBandCount; // rmsL, rmsR, peakL, peakR, reductionDb, 8 bands
+
+    void setCrossfeed(bool enabled, float intensity) noexcept;
+    void setStereoWidth(float width) noexcept;
+    void setChannelBalance(float balanceDb) noexcept;
+    void setNightMode(bool enabled) noexcept;
+    void setAbCompareBypass(bool bypass, float compensationDb) noexcept;
+    bool readTelemetry(float* out, std::size_t count) noexcept;
+
     // Process-wide broadcast helpers for the JNI layer, which owns the
     // engine handle but not the individual DSP instances. Each call
     // forwards to every live instance (playback and media paths). Control
@@ -77,6 +87,12 @@ public:
     static void broadcastClarityTrims(const float* trimsDb, std::size_t trimCount);
     static void broadcastClarityPreset(int preset);
     static void broadcastClarityAtmosBypass(bool bypass);
+    static void broadcastCrossfeed(bool enabled, float intensity);
+    static void broadcastStereoWidth(float width);
+    static void broadcastChannelBalance(float balanceDb);
+    static void broadcastNightMode(bool enabled);
+    static void broadcastAbCompare(bool bypass, float compensationDb);
+    static bool broadcastReadTelemetry(float* out, std::size_t count);
     void process(
         float* interleaved,
         std::int32_t frameCount,
@@ -101,6 +117,7 @@ private:
         std::array<double, 2> z2{};
 
         static Biquad highPass(double sampleRate, double frequency, double q) noexcept;
+        static Biquad bandPass(double sampleRate, double frequency, double q) noexcept;
         static Biquad peaking(
             double sampleRate,
             double frequency,
@@ -249,6 +266,48 @@ private:
     Biquad monoBassFilter_{};
     Biquad airExciterFilter_{};
     Crossfeed crossfeed_{};
+    std::atomic<bool> targetCrossfeedEnabled_{false};
+    std::atomic<float> targetCrossfeedIntensity_{0.5F};
+    float currentCrossfeedWet_{0.0F};
+    float appliedCrossfeedIntensity_{0.5F};
+    bool crossfeedChainActive_{false};
+
+    std::atomic<float> targetStereoWidth_{1.0F};
+    float currentStereoWidth_{1.0F};
+
+    std::atomic<float> targetBalanceDb_{0.0F};
+    float currentBalanceDb_{0.0F};
+    float balanceGainL_{1.0F};
+    float balanceGainR_{1.0F};
+
+    std::atomic<bool> targetNightMode_{false};
+    float currentNightWet_{0.0F};
+    float nightEnvelope_{0.0F};
+    float nightAttack_{0.01F};
+    float nightRelease_{0.0005F};
+    bool nightChainActive_{false};
+
+    std::atomic<bool> abCompareBypass_{false};
+    std::atomic<float> abCompareCompDb_{0.0F};
+    float currentAbDryWet_{0.0F};
+    float currentAbCompGain_{1.0F};
+
+    std::array<float, 3> prevOutL_{};
+    std::array<float, 3> prevOutR_{};
+
+    std::atomic<std::int32_t> telemetryActiveCounter_{0};
+    std::atomic<std::uint64_t> telemetryEpoch_{0};
+    std::atomic<float> telemetryRmsL_{0.0F};
+    std::atomic<float> telemetryRmsR_{0.0F};
+    std::atomic<float> telemetryPeakL_{0.0F};
+    std::atomic<float> telemetryPeakR_{0.0F};
+    std::atomic<float> telemetryReductionDb_{0.0F};
+    std::array<std::atomic<float>, kSpectrumBandCount> telemetryBands_{};
+    std::array<Biquad, kSpectrumBandCount> analyzerFilters_{};
+    std::array<float, kSpectrumBandCount> analyzerEnv_{};
+
+    void updateTelemetry(const float* samples, std::int32_t frameCount, std::int32_t channelCount, float reductionDb) noexcept;
+
     // AutoEQ / manual parametric EQ. Runs first in the chain and, unlike
     // the rest of the DSP, also while Bit-Perfect is on: the user asked for
     // the correction, so it is applied and the verdict reports "Direct + EQ".

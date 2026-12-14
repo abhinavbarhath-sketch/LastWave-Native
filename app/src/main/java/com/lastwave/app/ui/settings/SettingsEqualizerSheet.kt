@@ -30,6 +30,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -39,7 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -50,7 +55,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -81,8 +88,11 @@ import com.lastwave.app.data.local.EQ_MAX_GAIN_DB
 import com.lastwave.app.data.local.EqualizerPresets
 import com.lastwave.app.data.local.EqualizerSettings
 import com.lastwave.app.data.local.eqBandLabel
+import com.lastwave.app.playback.NativeAudioEngine
 import com.lastwave.app.ui.common.ConnectedButtonGroup
 import com.lastwave.app.ui.common.ConnectedButtonItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import com.lastwave.app.ui.common.adaptiveContentWidth
 import com.lastwave.app.ui.common.safeDrawingBottomPadding
 
@@ -247,6 +257,7 @@ internal fun EqualizerDialog(
 ) {
     val equalizer by viewModel.equalizer.collectAsStateWithLifecycle()
     val misc by viewModel.misc.collectAsStateWithLifecycle()
+    val abCompareBypass by viewModel.abCompareBypass.collectAsStateWithLifecycle()
     EqualizerSheet(
         eq = equalizer,
         onDismiss = onDismiss,
@@ -259,6 +270,10 @@ internal fun EqualizerDialog(
         onRenamePreset = viewModel::renameEqPreset,
         onDeletePreset = viewModel::deleteEqPreset,
         isBitPerfectEnabled = misc.isBitPerfectEnabled,
+        abCompareBypass = abCompareBypass,
+        onToggleAbCompare = viewModel::toggleAbCompareBypass,
+        onClearAbCompare = { viewModel.setAbCompareBypass(false) },
+        readTelemetry = viewModel::readAudioTelemetry,
     )
 }
 
@@ -276,7 +291,26 @@ internal fun EqualizerSheet(
     onRenamePreset: (String, String) -> Unit = { _, _ -> },
     onDeletePreset: (String) -> Unit = {},
     isBitPerfectEnabled: Boolean = false,
+    abCompareBypass: Boolean = false,
+    onToggleAbCompare: () -> Unit = {},
+    onClearAbCompare: () -> Unit = {},
+    readTelemetry: (FloatArray) -> Boolean = { false },
 ) {
+    DisposableEffect(Unit) {
+        onDispose { onClearAbCompare() }
+    }
+    var livePeak by remember { mutableFloatStateOf(0f) }
+    var liveReductionDb by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val buf = FloatArray(NativeAudioEngine.TELEMETRY_FLOAT_COUNT)
+        while (isActive) {
+            if (readTelemetry(buf)) {
+                livePeak = maxOf(buf[2], buf[3]).coerceIn(0f, 1.5f)
+                liveReductionDb = buf[4].coerceIn(0f, 24f)
+            }
+            delay(42L)
+        }
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var nameDialogFor by remember { mutableStateOf<String?>(null) }
     var deleteConfirmFor by remember { mutableStateOf<String?>(null) }
@@ -304,9 +338,22 @@ internal fun EqualizerSheet(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text("Equalizer", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("Shape your sound", style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        if (abCompareBypass) "A/B Bypass Active (Loudness-Matched)" else "Shape your sound",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (abCompareBypass) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
+                FilterChip(
+                    selected = abCompareBypass,
+                    onClick = onToggleAbCompare,
+                    label = { Text(if (abCompareBypass) "A: Dry" else "A/B") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ),
+                    modifier = Modifier.padding(end = 8.dp),
+                )
                 Switch(checked = eq.enabled, onCheckedChange = onSetEnabled)
             }
             if (isBitPerfectEnabled) {
@@ -322,7 +369,27 @@ internal fun EqualizerSheet(
                 selectedIndex = 0,
                 onSelect = { if (it == 1) onOpenAutoEq() },
             )
-            EqualizerCurveGraph(gains = gains, enabled = eq.enabled)
+            EqualizerCurveGraph(gains = gains, enabled = eq.enabled && !abCompareBypass)
+            if (livePeak > 0.002f || liveReductionDb > 0.05f) {
+                val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                val barColor = if (liveReductionDb > 0.25f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (liveReductionDb > 0.1f) String.format(java.util.Locale.US, "Lim -%.1fdB", liveReductionDb) else "True Peak",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (liveReductionDb > 0.25f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Canvas(modifier = Modifier.weight(1f).height(6.dp)) {
+                        drawRoundRect(trackColor, cornerRadius = CornerRadius(6f, 6f))
+                        val frac = livePeak.coerceIn(0f, 1f)
+                        drawRoundRect(barColor, size = Size(size.width * frac, size.height), cornerRadius = CornerRadius(6f, 6f))
+                    }
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Find your sound", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 ConnectedButtonGroup(

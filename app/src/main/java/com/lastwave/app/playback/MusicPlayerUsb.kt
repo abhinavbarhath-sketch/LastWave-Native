@@ -738,6 +738,7 @@ internal fun MusicPlayer.updateSignalPath() {
                 exclusiveFailureReason = exclusiveUsbOutput.lastFailureReason.takeIf { !exclusive },
                 clockFallbackResampled = clockFallback,
                 wireBits = exclusiveUsbOutput.activeWireBits(),
+                bluetoothCodec = BluetoothCodecHelper.readActiveCodec(appContext),
             ),
         )
     }

@@ -363,6 +363,38 @@ internal fun AudioControlsSheet(
     val autoEqEnabled by autoEqViewModel.enabled.collectAsStateWithLifecycle()
     val equalizerEnabled by remember(player) { player.isEqualizerEnabled }
         .collectAsStateWithLifecycle(initialValue = false)
+    val misc by remember(player) { player.settingsPreferences.settings }
+        .collectAsStateWithLifecycle(initialValue = com.lastwave.app.data.local.MiscSettings())
+    val eqSettings by remember(player) { player.equalizerPreferences.settings }
+        .collectAsStateWithLifecycle(initialValue = com.lastwave.app.data.local.EqualizerSettings())
+    val currentDevice by remember(player) { player.audioDeviceProfileManager.get().currentDevice }
+        .collectAsStateWithLifecycle()
+    val sheetScope = rememberCoroutineScope()
+    var abBypass by remember { mutableStateOf(false) }
+    var spectrumBands by remember { mutableStateOf(FloatArray(8)) }
+    var vuLeft by remember { mutableFloatStateOf(0f) }
+    var vuRight by remember { mutableFloatStateOf(0f) }
+    var peakHold by remember { mutableFloatStateOf(0f) }
+    var limiterReductionDb by remember { mutableFloatStateOf(0f) }
+
+    DisposableEffect(player) {
+        onDispose {
+            runCatching { player.nativeAudioEngine.get().setAbCompareBypass(false, 0f) }
+        }
+    }
+    LaunchedEffect(player) {
+        val buf = FloatArray(com.lastwave.app.playback.NativeAudioEngine.TELEMETRY_FLOAT_COUNT)
+        while (isActive) {
+            if (runCatching { player.nativeAudioEngine.get().getAudioTelemetry(buf) }.getOrDefault(false)) {
+                vuLeft = buf[0].coerceIn(0f, 1.5f)
+                vuRight = buf[1].coerceIn(0f, 1.5f)
+                peakHold = maxOf(buf[2], buf[3]).coerceIn(0f, 1.5f)
+                limiterReductionDb = buf[4].coerceIn(0f, 24f)
+                spectrumBands = FloatArray(8) { idx -> buf[5 + idx].coerceIn(0f, 1.5f) }
+            }
+            delay(33L)
+        }
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = LocalHapticFeedback.current
     var isLocked by remember { mutableStateOf(true) }
@@ -704,6 +736,284 @@ internal fun AudioControlsSheet(
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
+
+            // Peak Audio Experience: Live Spectrum / True-Peak Limiter Telemetry, Spatial & Mastering DSP
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp)
+                        .animateContentSize(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "Spatial, Balance & Mastering",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val devText = currentDevice?.label?.takeIf { it.isNotBlank() }
+                            if (devText != null) {
+                                Text(
+                                    text = if (misc.autoPerDeviceAudioProfiles) "$devText • Auto Profile" else devText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterChip(
+                                selected = abBypass,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    val next = !abBypass
+                                    abBypass = next
+                                    val comp = if (next) {
+                                        com.lastwave.app.playback.DspAbCompare.estimateProcessedGainDb(eqSettings, misc)
+                                    } else {
+                                        0f
+                                    }
+                                    runCatching { player.nativeAudioEngine.get().setAbCompareBypass(next, comp) }
+                                },
+                                label = {
+                                    Text(
+                                        text = if (abBypass) "A: Dry" else "A/B",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                ),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                        sheetScope.launch {
+                                            player.nativeAudioEngine.get().apply {
+                                                setCrossfeed(false, 0.5f)
+                                                setStereoWidth(1.0f)
+                                                setChannelBalance(0f)
+                                                setNightMode(false)
+                                            }
+                                            player.settingsPreferences.setCrossfeed(false, 0.5f)
+                                            player.settingsPreferences.setStereoWidth(1.0f)
+                                            player.settingsPreferences.setChannelBalanceDb(0f)
+                                            player.settingsPreferences.setNightModeEnabled(false)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RestartAlt,
+                                    contentDescription = "Reset Spatial DSP",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // Live 8-Band Spectrum & True-Peak Limiter Telemetry
+                    val barPrimary = MaterialTheme.colorScheme.primary
+                    val barTrack = MaterialTheme.colorScheme.surfaceContainerHighest
+                    val limitWarn = MaterialTheme.colorScheme.error
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                        ) {
+                            val count = spectrumBands.size.coerceAtLeast(1)
+                            val gap = 6.dp.toPx()
+                            val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
+                            for (idx in 0 until count) {
+                                val x = idx * (barW + gap)
+                                drawRoundRect(
+                                    color = barTrack,
+                                    topLeft = Offset(x, 0f),
+                                    size = Size(barW, size.height),
+                                    cornerRadius = CornerRadius(6f, 6f),
+                                )
+                                val mag = spectrumBands[idx].coerceIn(0f, 1f)
+                                val h = (size.height * mag).coerceAtLeast(3f)
+                                drawRoundRect(
+                                    color = barPrimary.copy(alpha = 0.55f + 0.45f * mag),
+                                    topLeft = Offset(x, size.height - h),
+                                    size = Size(barW, h),
+                                    cornerRadius = CornerRadius(6f, 6f),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = String.format(
+                                    java.util.Locale.US,
+                                    "L %.0f%%  R %.0f%%  Peak %.0f%%",
+                                    (vuLeft * 100f).coerceIn(0f, 100f),
+                                    (vuRight * 100f).coerceIn(0f, 100f),
+                                    (peakHold * 100f).coerceIn(0f, 100f),
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = if (limiterReductionDb > 0.1f) {
+                                    String.format(java.util.Locale.US, "True-Peak Lim: -%.1f dB", limiterReductionDb)
+                                } else {
+                                    "4x True-Peak: Headroom OK"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (limiterReductionDb > 0.25f) limitWarn else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    // Binaural Crossfeed Toggle + Intensity
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Binaural Crossfeed", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Natural speaker-like headphone imaging",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = misc.crossfeedEnabled,
+                            onCheckedChange = { enabled ->
+                                sheetScope.launch {
+                                    player.nativeAudioEngine.get().setCrossfeed(enabled, misc.crossfeedIntensity)
+                                    player.settingsPreferences.setCrossfeed(enabled, misc.crossfeedIntensity)
+                                }
+                            },
+                        )
+                    }
+                    AnimatedVisibility(visible = misc.crossfeedEnabled) {
+                        var cfIntensity by remember(misc.crossfeedIntensity) { mutableFloatStateOf(misc.crossfeedIntensity) }
+                        Column {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Crossfeed Feed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${(cfIntensity * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = cfIntensity,
+                                onValueChange = { v ->
+                                    cfIntensity = v
+                                    player.nativeAudioEngine.get().setCrossfeed(true, v)
+                                },
+                                onValueChangeFinished = {
+                                    sheetScope.launch { player.settingsPreferences.setCrossfeed(true, cfIntensity) }
+                                },
+                                valueRange = 0.15f..1.0f,
+                            )
+                        }
+                    }
+
+                    // Soundstage Width (Mid/Side)
+                    var localWidth by remember(misc.stereoWidth) { mutableFloatStateOf(misc.stereoWidth) }
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Soundstage Width", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                String.format(java.util.Locale.US, "%.2fx", localWidth),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Slider(
+                            value = localWidth,
+                            onValueChange = { v ->
+                                val snapped = if (abs(v - 1.0f) < 0.03f) 1.0f else ((v * 20).roundToInt() / 20f)
+                                localWidth = snapped
+                                player.nativeAudioEngine.get().setStereoWidth(snapped)
+                            },
+                            onValueChangeFinished = {
+                                sheetScope.launch { player.settingsPreferences.setStereoWidth(localWidth) }
+                            },
+                            valueRange = 0.50f..1.50f,
+                        )
+                    }
+
+                    // L/R Channel Balance
+                    var localBalance by remember(misc.channelBalanceDb) { mutableFloatStateOf(misc.channelBalanceDb) }
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Channel Balance (L/R)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            val balLabel = when {
+                                abs(localBalance) < 0.05f -> "Center"
+                                localBalance < 0f -> String.format(java.util.Locale.US, "L %.1f dB", abs(localBalance))
+                                else -> String.format(java.util.Locale.US, "R %.1f dB", localBalance)
+                            }
+                            Text(balLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = localBalance,
+                            onValueChange = { v ->
+                                val snapped = if (abs(v) < 0.2f) 0f else ((v * 10).roundToInt() / 10f)
+                                localBalance = snapped
+                                player.nativeAudioEngine.get().setChannelBalance(snapped)
+                            },
+                            onValueChangeFinished = {
+                                sheetScope.launch { player.settingsPreferences.setChannelBalanceDb(localBalance) }
+                            },
+                            valueRange = -6f..6f,
+                        )
+                    }
+
+                    // Night Mode Dynamic Range Control
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Night Mode DRC", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Softens loud peaks & lifts quiet detail for low-volume listening",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = misc.nightModeEnabled,
+                            onCheckedChange = { enabled ->
+                                sheetScope.launch {
+                                    player.nativeAudioEngine.get().setNightMode(enabled)
+                                    player.settingsPreferences.setNightModeEnabled(enabled)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
 
             val hapticsConfig by player.hapticsController.config.collectAsStateWithLifecycle()
             val isUsbActive = player.isUsbExclusiveActive

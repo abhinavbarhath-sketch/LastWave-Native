@@ -1283,17 +1283,75 @@ fun SettingsScreen(
                                     -1 -> "YouTube Music (AAC / Opus)"
                                     else -> stringResource(R.string.settings_auto_save_liked_quality_match)
                                 }
-                                SettingsActionCard(
-                                    icon = Icons.Rounded.CloudDownload,
-                                    iconContainer = MaterialTheme.colorScheme.secondaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    title = stringResource(R.string.settings_auto_save_liked_quality),
-                                    subtitle = autoSaveQualitySubtitle,
-                                    onClick = { showAutoSaveQualityDialog = true },
-                                    position = position,
-                                    isHighlighted = (highlightedSettingId == "audio.auto_save_liked_quality"),
-                                )
+                                    SettingsActionCard(
+                                        icon = Icons.Rounded.CloudDownload,
+                                        iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        title = stringResource(R.string.settings_auto_save_liked_quality),
+                                        subtitle = autoSaveQualitySubtitle,
+                                        onClick = { showAutoSaveQualityDialog = true },
+                                        position = position,
+                                        isHighlighted = (highlightedSettingId == "audio.auto_save_liked_quality"),
+                                    )
                             }
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Devices,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "Auto Per-Device Audio Profiles",
+                                subtitle = "Remember EQ, crossfeed, width & night mode per headphones, DAC, or speaker",
+                                checked = misc.autoPerDeviceAudioProfiles,
+                                onCheckedChange = viewModel::setAutoPerDeviceAudioProfiles,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Binaural Crossfeed",
+                                subtitle = if (misc.crossfeedEnabled) {
+                                    "Natural speaker-like headphone imaging (${(misc.crossfeedIntensity * 100f).toInt()}%)"
+                                } else {
+                                    "Reduce extreme stereo headphone fatigue"
+                                },
+                                checked = misc.crossfeedEnabled,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setCrossfeed(enabled, misc.crossfeedIntensity)
+                                },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Contrast,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "Night Mode DRC",
+                                subtitle = if (misc.nightModeEnabled) {
+                                    "Gentle 2.5:1 compression & low-level lift active"
+                                } else {
+                                    "Tame dynamic peaks for comfortable late-night listening"
+                                },
+                                checked = misc.nightModeEnabled,
+                                onCheckedChange = viewModel::setNightModeEnabled,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.CloudSync,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Auto-Repair Broken Downloads",
+                                subtitle = "Automatically replace blank, corrupt, or fake-lossless offline files",
+                                checked = misc.autoRepairCorruptDownloads,
+                                onCheckedChange = viewModel::setAutoRepairCorruptDownloads,
+                                position = position,
+                            )
                         }
                         if (!isIgnored) {
                             add { position ->

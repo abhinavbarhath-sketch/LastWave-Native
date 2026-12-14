@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Close
@@ -265,6 +266,16 @@ fun DownloadsScreen(
             if (msg != null) {
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.repairScanEvents.collect { queuedCount ->
+            val msg = if (queuedCount > 0) {
+                "Queued $queuedCount corrupt/fake-lossless file(s) for repair"
+            } else {
+                "All downloaded audio files verified healthy"
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
     val cleanupCandidates by viewModel.cleanupCandidates.collectAsStateWithLifecycle()
@@ -563,6 +574,14 @@ fun DownloadsScreen(
                                 },
                             )
                             if (tracks.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Scan & repair corrupt files") },
+                                    leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        viewModel.scanAndRepairCorruptDownloads()
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.dl_upgrade_quality)) },
                                     leadingIcon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },

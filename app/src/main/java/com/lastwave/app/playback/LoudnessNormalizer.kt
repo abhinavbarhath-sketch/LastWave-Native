@@ -28,6 +28,8 @@ private const val KEY_TRACK_GAIN = "REPLAYGAIN_TRACK_GAIN"
 private const val KEY_ALBUM_GAIN = "REPLAYGAIN_ALBUM_GAIN"
 private const val KEY_TRACK_PEAK = "REPLAYGAIN_TRACK_PEAK"
 private const val KEY_ALBUM_PEAK = "REPLAYGAIN_ALBUM_PEAK"
+private const val KEY_R128_TRACK_GAIN = "R128_TRACK_GAIN"
+private const val KEY_R128_ALBUM_GAIN = "R128_ALBUM_GAIN"
 
 /** Target level, in LUFS, normalization aims for. */
 const val LOUDNESS_TARGET_LUFS = -14f
@@ -103,21 +105,40 @@ object LoudnessNormalizer {
     }
 
     /**
+     * Parses an RFC 7845 Opus Q7.8 fixed-point integer gain string (referenced
+     * to -23 LUFS) and aligns it to ReplayGain's -18 LUFS reference (+5 dB).
+     */
+    fun parseR128Q78Db(value: String?): Float? {
+        if (value.isNullOrBlank()) return null
+        val q78 = value.trim().toIntOrNull() ?: return null
+        val db = (q78 / 256f) + 5f
+        if (!db.isFinite() || db < -51f || db > 51f) return null
+        return db
+    }
+
+    /**
      * Parses ReplayGain tags from a plain key/value map (file tags, cached
-     * metadata). Keys match case-insensitively; unknown keys are ignored.
+     * metadata). Keys match case-insensitively (including iTunes freeform keys
+     * such as `----:com.apple.iTunes:replaygain_track_gain`); unknown keys are
+     * ignored. Also parses RFC 7845 `R128_TRACK_GAIN` / `R128_ALBUM_GAIN`.
      */
     fun parseFromMap(tags: Map<String, String>): ReplayGainTags {
         if (tags.isEmpty()) return ReplayGainTags()
         val normalized = HashMap<String, String>(tags.size)
         for ((key, value) in tags) {
             val clean = key.trim().uppercase()
-            if (clean.isNotEmpty() && !normalized.containsKey(clean)) {
-                normalized[clean] = value
+            if (clean.isEmpty()) continue
+            val shortKey = clean.substringAfterLast(':')
+            if (!normalized.containsKey(clean)) normalized[clean] = value
+            if (shortKey != clean && !normalized.containsKey(shortKey)) {
+                normalized[shortKey] = value
             }
         }
         return ReplayGainTags(
-            trackGainDb = parseDbString(normalized[KEY_TRACK_GAIN]),
-            albumGainDb = parseDbString(normalized[KEY_ALBUM_GAIN]),
+            trackGainDb = parseDbString(normalized[KEY_TRACK_GAIN])
+                ?: parseR128Q78Db(normalized[KEY_R128_TRACK_GAIN]),
+            albumGainDb = parseDbString(normalized[KEY_ALBUM_GAIN])
+                ?: parseR128Q78Db(normalized[KEY_R128_ALBUM_GAIN]),
             trackPeak = parsePeakString(normalized[KEY_TRACK_PEAK]),
             albumPeak = parsePeakString(normalized[KEY_ALBUM_PEAK]),
         )

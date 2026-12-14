@@ -255,6 +255,20 @@ data class MiscSettings(
     val clarityPreset: Int = 0,
     /** When true, the clarity chain bypasses on multichannel/spatial sources. */
     val clarityAtmosBypass: Boolean = false,
+    /** Opt-in BS2B binaural headphone crossfeed. Off by default for speakers/OEM spatializers. */
+    val crossfeedEnabled: Boolean = false,
+    /** Crossfeed strength 0.0 (mild) .. 1.0 (warm). */
+    val crossfeedIntensity: Float = 0.5f,
+    /** Mid/Side stereo soundstage width 0.50 .. 1.50 (1.0 = untouched). */
+    val stereoWidth: Float = 1.0f,
+    /** Fine L/R channel balance in dB (-6.0 .. +6.0). Positive attenuates Left; negative attenuates Right. */
+    val channelBalanceDb: Float = 0.0f,
+    /** Gentle dynamic range compression + +3 dB makeup for late-night listening. */
+    val nightModeEnabled: Boolean = false,
+    /** Automatically save and switch EQ/DSP presets per connected audio output device. */
+    val autoPerDeviceAudioProfiles: Boolean = true,
+    /** Automatically scan & repair blank, fake-lossless, truncated, or corrupt downloads. */
+    val autoRepairCorruptDownloads: Boolean = true,
     /** When true, completely bypasses DSP, EQ, tone effects, and software volume ducking for bit-exact audio. */
     val isBitPerfectEnabled: Boolean = false,
     /** Output mode for 1-bit DSD files (DSF / DFF): Native (DoP) or Convert to PCM. */
@@ -656,6 +670,13 @@ class SettingsPreferences @Inject constructor(
         val MUSIC_HAPTICS_BATTERY_SAVER = booleanPreferencesKey("lw_music_haptics_battery_saver")
         val USE_LEGACY_TRACK_MENU = booleanPreferencesKey("lw_use_legacy_track_menu")
         val USE_MENU_BLUR = booleanPreferencesKey("lw_use_menu_blur")
+        val CROSSFEED_ENABLED = booleanPreferencesKey("lw_crossfeed_enabled")
+        val CROSSFEED_INTENSITY = floatPreferencesKey("lw_crossfeed_intensity")
+        val STEREO_WIDTH = floatPreferencesKey("lw_stereo_width")
+        val CHANNEL_BALANCE_DB = floatPreferencesKey("lw_channel_balance_db")
+        val NIGHT_MODE_ENABLED = booleanPreferencesKey("lw_night_mode_enabled")
+        val AUTO_PER_DEVICE_PROFILES = booleanPreferencesKey("lw_auto_per_device_audio_profiles")
+        val AUTO_REPAIR_CORRUPT_DOWNLOADS = booleanPreferencesKey("lw_auto_repair_corrupt_downloads")
     }
 
     val settings: Flow<MiscSettings> = dataStore.data
@@ -800,6 +821,13 @@ class SettingsPreferences @Inject constructor(
                 musicHapticsPauseOnBatterySaver = p.readSafely(Keys.MUSIC_HAPTICS_BATTERY_SAVER) ?: true,
                 useLegacyTrackMenu = p.readSafely(Keys.USE_LEGACY_TRACK_MENU) ?: false,
                 useMenuBlur = p.readSafely(Keys.USE_MENU_BLUR) ?: true,
+                crossfeedEnabled = p.readSafely(Keys.CROSSFEED_ENABLED) ?: false,
+                crossfeedIntensity = (p.readSafely(Keys.CROSSFEED_INTENSITY) ?: 0.5f).coerceIn(0f, 1f),
+                stereoWidth = (p.readSafely(Keys.STEREO_WIDTH) ?: 1.0f).coerceIn(0.5f, 1.5f),
+                channelBalanceDb = (p.readSafely(Keys.CHANNEL_BALANCE_DB) ?: 0f).coerceIn(-6f, 6f),
+                nightModeEnabled = p.readSafely(Keys.NIGHT_MODE_ENABLED) ?: false,
+                autoPerDeviceAudioProfiles = p.readSafely(Keys.AUTO_PER_DEVICE_PROFILES) ?: true,
+                autoRepairCorruptDownloads = p.readSafely(Keys.AUTO_REPAIR_CORRUPT_DOWNLOADS) ?: true,
             )
         }
         // Cold, every one of ~60 collectors (mostly on Main) re-ran this mapping and
@@ -1188,6 +1216,36 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setDsdOutputMode(mode: DsdOutputMode) {
         dataStore.edit { it[Keys.DSD_OUTPUT_MODE] = mode.id }
+    }
+
+    suspend fun setCrossfeed(enabled: Boolean, intensity: Float) {
+        val safe = if (intensity.isFinite()) intensity.coerceIn(0f, 1f) else 0.5f
+        dataStore.edit {
+            it[Keys.CROSSFEED_ENABLED] = enabled
+            it[Keys.CROSSFEED_INTENSITY] = safe
+        }
+    }
+
+    suspend fun setStereoWidth(width: Float) {
+        val safe = if (width.isFinite()) width.coerceIn(0.5f, 1.5f) else 1.0f
+        dataStore.edit { it[Keys.STEREO_WIDTH] = safe }
+    }
+
+    suspend fun setChannelBalanceDb(balanceDb: Float) {
+        val safe = if (balanceDb.isFinite()) balanceDb.coerceIn(-6f, 6f) else 0f
+        dataStore.edit { it[Keys.CHANNEL_BALANCE_DB] = safe }
+    }
+
+    suspend fun setNightModeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.NIGHT_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoPerDeviceAudioProfiles(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_PER_DEVICE_PROFILES] = enabled }
+    }
+
+    suspend fun setAutoRepairCorruptDownloads(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_REPAIR_CORRUPT_DOWNLOADS] = enabled }
     }
 
     suspend fun setWordByWordLyrics(enabled: Boolean) {

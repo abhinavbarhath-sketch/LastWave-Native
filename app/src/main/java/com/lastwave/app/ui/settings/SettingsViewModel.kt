@@ -137,6 +137,7 @@ class SettingsViewModel @Inject constructor(
     private val spotifyPreferences: com.lastwave.app.data.spotify.SpotifyPreferences,
     private val autoMixPreferences: com.lastwave.app.playback.automix.api.AutoMixPreferences,
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
+    private val audioDeviceProfileManager: dagger.Lazy<com.lastwave.app.playback.AudioDeviceProfileManager>? = null,
 ) : ViewModel() {
 
     private val appContext: android.content.Context get() = context
@@ -900,6 +901,62 @@ class SettingsViewModel @Inject constructor(
     fun setClarityAtmosBypass(enabled: Boolean) = launchSettingsAction("update clarity spatial bypass") {
         applyNativeAudio { it.setClarityAtmosBypass(enabled) }
         settingsPreferences.setClarityAtmosBypass(enabled)
+    }
+
+    // ── Mastering, Spatial & Auto-Profile Audio Enhancements ──
+
+    val currentAudioDevice: StateFlow<com.lastwave.app.playback.OutputDevice?> by lazy {
+        runCatching { audioDeviceProfileManager?.get()?.currentDevice }.getOrNull()
+            ?: MutableStateFlow<com.lastwave.app.playback.OutputDevice?>(null).asStateFlow()
+    }
+
+    private val _abCompareBypass = MutableStateFlow(false)
+    val abCompareBypass: StateFlow<Boolean> = _abCompareBypass.asStateFlow()
+
+    fun setAbCompareBypass(bypass: Boolean) {
+        _abCompareBypass.value = bypass
+        val compDb = if (bypass) {
+            com.lastwave.app.playback.DspAbCompare.estimateProcessedGainDb(equalizer.value, misc.value)
+        } else {
+            0f
+        }
+        applyNativeAudio { it.setAbCompareBypass(bypass, compDb) }
+    }
+
+    fun toggleAbCompareBypass() = setAbCompareBypass(!_abCompareBypass.value)
+
+    fun readAudioTelemetry(out: FloatArray): Boolean =
+        runCatching { audioEngine.get().getAudioTelemetry(out) }.getOrDefault(false)
+
+    fun setCrossfeed(enabled: Boolean, intensity: Float) = launchSettingsAction("update crossfeed") {
+        val safe = intensity.coerceIn(0f, 1f)
+        applyNativeAudio { it.setCrossfeed(enabled, safe) }
+        settingsPreferences.setCrossfeed(enabled, safe)
+    }
+
+    fun setStereoWidth(width: Float) = launchSettingsAction("update soundstage width") {
+        val safe = width.coerceIn(0.50f, 1.50f)
+        applyNativeAudio { it.setStereoWidth(safe) }
+        settingsPreferences.setStereoWidth(safe)
+    }
+
+    fun setChannelBalanceDb(balanceDb: Float) = launchSettingsAction("update channel balance") {
+        val safe = balanceDb.coerceIn(-6f, 6f)
+        applyNativeAudio { it.setChannelBalance(safe) }
+        settingsPreferences.setChannelBalanceDb(safe)
+    }
+
+    fun setNightModeEnabled(enabled: Boolean) = launchSettingsAction("update night mode") {
+        applyNativeAudio { it.setNightMode(enabled) }
+        settingsPreferences.setNightModeEnabled(enabled)
+    }
+
+    fun setAutoPerDeviceAudioProfiles(enabled: Boolean) = launchSettingsAction("update per-device profiles") {
+        settingsPreferences.setAutoPerDeviceAudioProfiles(enabled)
+    }
+
+    fun setAutoRepairCorruptDownloads(enabled: Boolean) = launchSettingsAction("update auto repair downloads") {
+        settingsPreferences.setAutoRepairCorruptDownloads(enabled)
     }
 
     // ── Loudness normalization (ReplayGain, default OFF) ──

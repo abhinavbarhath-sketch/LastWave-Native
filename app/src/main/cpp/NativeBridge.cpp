@@ -191,6 +191,76 @@ Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetClarityAtmosBypass(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetCrossfeed(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jboolean enabled,
+    jfloat intensity) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastCrossfeed(enabled == JNI_TRUE, intensity);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetStereoWidth(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jfloat width) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastStereoWidth(width);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetChannelBalance(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jfloat balanceDb) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastChannelBalance(balanceDb);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetNightMode(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jboolean enabled) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastNightMode(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetAbCompareBypass(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jboolean bypass,
+    jfloat compensationDb) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastAbCompare(bypass == JNI_TRUE, compensationDb);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeGetAudioTelemetry(
+    JNIEnv* env,
+    jobject,
+    jlong handle,
+    jfloatArray outTelemetry) {
+    if (fromHandle(handle) == nullptr || outTelemetry == nullptr ||
+        env->GetArrayLength(outTelemetry) <
+            static_cast<jsize>(lastwave::audio::DspProcessor::kTelemetryCount)) {
+        return JNI_FALSE;
+    }
+    std::array<float, lastwave::audio::DspProcessor::kTelemetryCount> buf{};
+    const bool ok = lastwave::audio::DspProcessor::broadcastReadTelemetry(buf.data(), buf.size());
+    env->SetFloatArrayRegion(outTelemetry, 0, static_cast<jsize>(buf.size()), buf.data());
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetBitPerfect(
     JNIEnv*,
     jobject,
