@@ -66,10 +66,10 @@ class AudioEnhancementMathTest {
         val wired = DeviceProfileMatcher.classify(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, null)
         val spk = DeviceProfileMatcher.classify(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Speaker")
 
-        assertThat(usb?.id).isEqualTo("usb:fiio ka13")
-        assertThat(bt?.id).isEqualTo("bt:sony wh-1000xm5")
-        assertThat(wired?.id).isEqualTo("wired:wired headphones")
-        assertThat(spk?.id).isEqualTo("speaker")
+        assertThat(usb?.key).isEqualTo("usb:fiio ka13")
+        assertThat(bt?.key).isEqualTo("bt:sony wh-1000xm5")
+        assertThat(wired?.key).isEqualTo("wired:wired headphones")
+        assertThat(spk?.key).isEqualTo("speaker")
         assertThat(DeviceProfileMatcher.priorityForType(AudioDeviceInfo.TYPE_USB_DEVICE))
             .isGreaterThan(DeviceProfileMatcher.priorityForType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
     }
@@ -172,9 +172,23 @@ class AudioEnhancementMathTest {
             SignalPathInput(
                 sourceLabel = "FLAC 44.1 kHz",
                 sourceRateHz = 44_100,
+                sourceBitDepth = 16,
+                isLossless = true,
                 appOutputRateHz = 44_100,
                 platformMixerRateHz = 48_000,
-                isLossless = true,
+                dspBypassEnabled = false,
+                crossfadeMixing = false,
+                speed = 1.0f,
+                appVolume = 1.0f,
+                systemVolume = 10,
+                systemVolumeMax = 15,
+                systemVolumeFixed = false,
+                dac = null,
+                routedToDac = false,
+                routeVerified = false,
+                driftPpm = null,
+                glitchCount = 0L,
+                isPlaying = true,
                 bluetoothCodec = bt,
             ),
         )
@@ -185,14 +199,26 @@ class AudioEnhancementMathTest {
             SignalPathInput(
                 sourceLabel = "FLAC 96 kHz",
                 sourceRateHz = 96_000,
+                sourceBitDepth = 24,
+                isLossless = true,
                 appOutputRateHz = 96_000,
+                platformMixerRateHz = 48_000,
+                dspBypassEnabled = true,
+                crossfadeMixing = false,
+                speed = 1.0f,
+                appVolume = 1.0f,
+                systemVolume = 15,
+                systemVolumeMax = 15,
+                systemVolumeFixed = true,
+                dac = UsbDacInfo(name = "USB DAC", sampleRatesHz = listOf(96_000)),
+                routedToDac = true,
+                routeVerified = true,
+                driftPpm = null,
+                glitchCount = 0L,
+                isPlaying = true,
                 usbExclusiveActive = true,
                 exclusiveClockMatched = true,
                 bypassRequested = true,
-                dspBypassEnabled = true,
-                routedToDac = true,
-                routeVerified = true,
-                isLossless = true,
             ),
         )
         assertThat(usbReport.resamplingMismatch).isFalse()
