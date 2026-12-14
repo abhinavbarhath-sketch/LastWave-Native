@@ -140,7 +140,7 @@ class LoudnessStage(
 }
 
 /** BS.1770-4 integrated loudness with EBU R128 absolute and relative gates. */
-private class LoudnessMeter {
+internal class LoudnessMeter {
     private val filters = arrayOf(KWeightingFilter(), KWeightingFilter())
     private var sampleRate = 0
     private var subBlockFrames = 0

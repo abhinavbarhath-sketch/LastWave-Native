@@ -118,7 +118,7 @@ object OfflineLoudnessScanner {
     private fun measureFile(context: Context, targetUrl: String): Pair<Float, Float>? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
-        return runCatching {
+        return try {
             if (targetUrl.startsWith("content://")) {
                 extractor.setDataSource(context, Uri.parse(targetUrl), null)
             } else {
@@ -141,11 +141,11 @@ object OfflineLoudnessScanner {
             val sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44_100
             val channels = (if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2).coerceIn(1, 2)
             extractor.selectTrack(audioTrack)
-            codec = MediaCodec.createDecoderByType(mime).apply {
+            val dec = MediaCodec.createDecoderByType(mime).apply {
                 configure(format, null, null, 0)
                 start()
             }
-            val dec = codec ?: return null
+            codec = dec
             val meter = LoudnessMeter()
             val info = MediaCodec.BufferInfo()
             val floatScratch = FloatArray(16_384)
@@ -189,7 +189,8 @@ object OfflineLoudnessScanner {
                             }
                             val frames = count / channels
                             if (frames > 0) {
-                                meter.feed(floatScratch, count, channels, sampleRate)
+                                val fb = java.nio.FloatBuffer.wrap(floatScratch, 0, frames * channels)
+                                meter.measure(fb, channels, sampleRate)
                                 totalFrames += frames
                             }
                         }
@@ -198,9 +199,11 @@ object OfflineLoudnessScanner {
                     if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
                 }
             }
-            val lufs = meter.measuredLufs() ?: return null
+            val lufs = meter.integratedLufs ?: return null
             lufs to peak.coerceIn(0.001f, 2.0f)
-        }.getOrNull().also {
+        } catch (_: Exception) {
+            null
+        } finally {
             runCatching { codec?.stop(); codec?.release() }
             runCatching { extractor.release() }
         }
