@@ -282,6 +282,15 @@ fun PlaylistDetailScreen(
         playbackState.sourceLabel == playlist.title
 
     var coverEditorOpen by remember { mutableStateOf(false) }
+    var eraWorldImmersiveOpen by remember { mutableStateOf(false) }
+    val eraSpec = remember(playlist.id, playlist.title, playlist.subtitle, playlist.mode, playlist.createdAtMillis) {
+        com.lastwave.app.data.living.EraWorldEngine.classify(
+            title = playlist.title,
+            subtitle = playlist.subtitle,
+            mode = playlist.mode,
+            createdAtMillis = playlist.createdAtMillis,
+        )
+    }
     var qualityPolicyOpen by remember { mutableStateOf(false) }
     val qualityStore = remember(context) {
         com.lastwave.app.data.quality.QualityStore(context.applicationContext)
@@ -470,6 +479,12 @@ fun PlaylistDetailScreen(
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = 0.dp,
             )
+            // #6 Era Worlds: living procedural mood/era backdrop layered softly over cover
+            com.lastwave.app.ui.living.EraWorldCanvas(
+                spec = eraSpec,
+                isPlaying = isThisPlaylistPlaying,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.44f },
+            )
             // Multi-stop cinematic dark gradient overlay
             Box(
                 modifier = Modifier
@@ -523,16 +538,36 @@ fun PlaylistDetailScreen(
                     Spacer(Modifier.height(8.dp))
 
                     // Metadata line (tracks count & date)
-                    Text(
-                        text = if (playlist.isYouTubeOnly) {
-                            playlist.remoteTrackCount?.let { stringResource(R.string.pd_yt_subtitle, "$it") } ?: stringResource(R.string.pd_yt_only)
-                        } else {
-                            stringResource(R.string.pd_subtitle_local, playlist.tracks.size, formatDate(playlist.createdAtMillis))
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (playlist.isYouTubeOnly) {
+                                playlist.remoteTrackCount?.let { stringResource(R.string.pd_yt_subtitle, "$it") } ?: stringResource(R.string.pd_yt_only)
+                            } else {
+                                stringResource(R.string.pd_subtitle_local, playlist.tracks.size, formatDate(playlist.createdAtMillis))
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            onClick = { eraWorldImmersiveOpen = true },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                        ) {
+                            Text(
+                                text = eraSpec.kind.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
 
                     Spacer(Modifier.height(18.dp))
 
@@ -1703,6 +1738,33 @@ fun PlaylistDetailScreen(
         TrackMiniTraySheet(
             data = trayData,
             onDismiss = { miniTrayTarget = null },
+        )
+    }
+
+    if (eraWorldImmersiveOpen) {
+        AlertDialog(
+            onDismissRequest = { eraWorldImmersiveOpen = false },
+            title = { Text("${playlist.title} — ${eraSpec.kind.label}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(eraSpec.kind.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(20.dp)),
+                    ) {
+                        com.lastwave.app.ui.living.EraWorldCanvas(
+                            spec = eraSpec,
+                            isPlaying = true,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { eraWorldImmersiveOpen = false }) { Text("Close") }
+            },
         )
     }
 }

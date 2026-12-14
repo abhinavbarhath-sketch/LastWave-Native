@@ -202,6 +202,10 @@ fun DownloadsScreen(
     var showFolderDialog by remember { mutableStateOf(false) }
     var showOrganizationDialog by remember { mutableStateOf(false) }
     var showLocationDialog by remember { mutableStateOf(false) }
+    var showAquariumView by remember { mutableStateOf(false) }
+    var showJanitorSweep by remember { mutableStateOf(false) }
+    val livingVm: com.lastwave.app.ui.living.LivingStudioViewModel = hiltViewModel()
+    val janitorReport by livingVm.janitorReport.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -461,14 +465,28 @@ fun DownloadsScreen(
                         Spacer(Modifier.width(6.dp))
                     }
                     Box {
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                showOptionsMenu = true
-                            },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.dl_options_cd))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (currentSubView is DownloadSubView.Root && tracks.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { showAquariumView = !showAquariumView },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Album,
+                                        contentDescription = if (showAquariumView) "List view" else "Download Aquarium",
+                                        tint = if (showAquariumView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    showOptionsMenu = true
+                                },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.dl_options_cd))
+                            }
                         }
                         DropdownMenu(
                             expanded = showOptionsMenu,
@@ -598,6 +616,15 @@ fun DownloadsScreen(
                                 },
                             )
                             if (tracks.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("The Janitor's Sweep (animated cleanup)") },
+                                    leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        livingVm.refreshAll()
+                                        showJanitorSweep = true
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Library integrity & LUFS") },
                                     leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
@@ -735,6 +762,11 @@ fun DownloadsScreen(
                 is DownloadSubView.Root -> {
                     if (tracks.isEmpty() && activeDownloads.isEmpty()) {
                         EmptyDownloadsState()
+                    } else if (showAquariumView) {
+                        com.lastwave.app.ui.living.DownloadAquariumView(
+                            viewModel = livingVm,
+                            modifier = Modifier.weight(1f),
+                        )
                     } else {
                         // Segmented tabs: Songs | Artists | Albums
                         DownloadTabBar(
@@ -1166,6 +1198,14 @@ fun DownloadsScreen(
                 },
             )
         }
+    }
+
+    if (showJanitorSweep) {
+        com.lastwave.app.ui.living.JanitorSweepSheet(
+            report = janitorReport,
+            onSweep = { livingVm.runJanitorSweep { viewModel.syncStorageDownloads(notifyResult = false) } },
+            onDismiss = { showJanitorSweep = false },
+        )
     }
 }
 }

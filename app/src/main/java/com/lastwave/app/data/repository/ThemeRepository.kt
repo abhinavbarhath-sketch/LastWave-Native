@@ -69,6 +69,14 @@ data class ThemeUiState(
     val isLastWaveTheme: Boolean = false,
     val useLegacyColors: Boolean = true,
     val appIcon: AppIcon = AppIcon.DEFAULT,
+    val isSleepCandleActive: Boolean = false,
+    val livingWeatherLabel: String? = null,
+)
+
+data class LivingWeatherTint(
+    val enabled: Boolean = false,
+    val hourOfDay: Int = 12,
+    val sleepDescentActive: Boolean = false,
 )
 
 @Singleton
@@ -102,6 +110,12 @@ class ThemeRepository @Inject constructor(
      *  no artwork could be resolved from any provider, or extraction
      *  failed — see the init block below. */
     private val nowPlayingAccent = MutableStateFlow<ArtworkAccent?>(null)
+
+    /** Live preview seed pushed by Track-to-Theme Alchemy Lab (#8). */
+    private val alchemyPreviewHex = MutableStateFlow<String?>(null)
+
+    /** Time-of-day + sleep-descent weather tint pushed by LivingController (#7). */
+    private val livingWeather = MutableStateFlow(LivingWeatherTint())
 
     private val deferredArtwork = DeferredArtworkLookup(
         scope = applicationScope,
@@ -246,48 +260,62 @@ class ThemeRepository @Inject constructor(
         settingsPreferences.settings.distinctUntilChangedBy {
             Triple(it.dynamicNowPlayingEnabled, it.useCustomFont, it.useBoldFont)
         },
-    ) { prefs: ThemePrefs, dynamic: String?, nowPlaying: ArtworkAccent?, misc: MiscSettings ->
+        combine(alchemyPreviewHex, livingWeather) { a, w -> a to w },
+    ) { prefs: ThemePrefs, dynamic: String?, nowPlaying: ArtworkAccent?, misc: MiscSettings, livingPair: Pair<String?, LivingWeatherTint> ->
+        val (previewHex, weather) = livingPair
         val isAmoled = prefs.amoled
         val isGlass = prefs.liquidGlass
         val isLastWave = prefs.lastWaveTheme
         val useLegacy = true
-        val nowPlayingActive = misc.dynamicNowPlayingEnabled && nowPlaying != null && !isLastWave
+        val nowPlayingActive = misc.dynamicNowPlayingEnabled && nowPlaying != null && !isLastWave && previewHex == null
         // Real wallpaper Monet on S+. Built here (not only in LastWaveTheme)
         // so widgets and the media notification use the same colors as the UI.
-        val systemDynamic = if (prefs.accentMode == AccentMode.DYNAMIC && !isLastWave) systemDynamicSchemes(isAmoled, useLegacy) else null
+        val systemDynamic = if (prefs.accentMode == AccentMode.DYNAMIC && !isLastWave && previewHex == null && !weather.enabled) {
+            systemDynamicSchemes(isAmoled, useLegacy)
+        } else null
+        val baseSeed = when {
+            previewHex != null -> previewHex
+            isLastWave -> "#C9FB00"
+            prefs.accentMode == AccentMode.DYNAMIC -> dynamic ?: getSystemWallpaperColorHex() ?: prefs.accentColor
+            else -> prefs.accentColor
+        }
+        val weatherPhase = if (weather.enabled || weather.sleepDescentActive) {
+            com.lastwave.app.data.living.LivingThemeEngine.phaseFor(weather.hourOfDay, weather.sleepDescentActive)
+        } else null
+        val effectiveSeed = if (previewHex == null && weatherPhase != null && prefs.accentMode != AccentMode.MONOCHROME) {
+            com.lastwave.app.data.living.LivingThemeEngine.blendSeedHex(baseSeed, weather.hourOfDay, weather.sleepDescentActive)
+        } else {
+            baseSeed
+        }
         val (baseDark, baseLight) = when {
-            isLastWave -> {
+            previewHex != null -> {
+                Md3SchemeBuilder.buildDarkScheme(previewHex, isAmoled, isGlass, useLegacy) to
+                    Md3SchemeBuilder.buildLightScheme(previewHex, isGlass)
+            }
+            isLastWave && weatherPhase == null -> {
                 val dark = Md3SchemeBuilder.buildLastWaveDarkScheme(isAmoled, isGlass, useLegacy)
                 val light = Md3SchemeBuilder.buildLastWaveLightScheme(isGlass)
                 dark to light
             }
             systemDynamic != null -> systemDynamic
-            prefs.accentMode == AccentMode.MONOCHROME -> {
+            prefs.accentMode == AccentMode.MONOCHROME && weatherPhase == null -> {
                 val dark = Md3SchemeBuilder.buildMonochromeDarkScheme(isAmoled, isGlass, useLegacy)
                 val light = Md3SchemeBuilder.buildMonochromeLightScheme(isGlass)
                 dark to light
             }
-            prefs.accentMode == AccentMode.DYNAMIC -> {
-                // Wallpaper seed for the data layer. On S+ the real Monet
-                // dynamic scheme is applied in LastWaveTheme (composable);
-                // here we only need a wallpaper-derived fallback so pre-S
-                // and cold-start frames already show the wallpaper accent
-                // instead of the default red or monochrome.
-                val seed = dynamic ?: getSystemWallpaperColorHex() ?: prefs.accentColor
-                val dark = Md3SchemeBuilder.buildDarkScheme(seed, isAmoled, isGlass, useLegacy)
-                val light = Md3SchemeBuilder.buildLightScheme(seed, isGlass)
-                dark to light
-            }
             else -> {
-                val dark = Md3SchemeBuilder.buildDarkScheme(prefs.accentColor, isAmoled, isGlass, useLegacy)
-                val light = Md3SchemeBuilder.buildLightScheme(prefs.accentColor, isGlass)
+                val dark = Md3SchemeBuilder.buildDarkScheme(effectiveSeed, isAmoled, isGlass, useLegacy)
+                val light = Md3SchemeBuilder.buildLightScheme(effectiveSeed, isGlass)
                 dark to light
             }
         }
         // The cover owns the palette while there is one: blended 40% into the
         // wallpaper theme and muted, every song ended up the same generic tint.
         val (darkScheme, lightScheme) = if (nowPlayingActive) {
-            Md3SchemeBuilder.buildArtworkSchemes(nowPlaying!!.seed, amoled = isAmoled, useLegacyColors = useLegacy)
+            val npSeed = if (weatherPhase != null) {
+                com.lastwave.app.data.living.LivingThemeEngine.blendSeedHex(nowPlaying!!.seed, weather.hourOfDay, weather.sleepDescentActive)
+            } else nowPlaying!!.seed
+            Md3SchemeBuilder.buildArtworkSchemes(npSeed, amoled = isAmoled, useLegacyColors = useLegacy)
         } else {
             baseDark to baseLight
         }
@@ -298,7 +326,7 @@ class ThemeRepository @Inject constructor(
             colorScheme = darkScheme,
             amoled = isAmoled,
             mode = prefs.accentMode,
-            accentColorHex = if (isLastWave) "#C9FB00" else prefs.accentColor,
+            accentColorHex = previewHex ?: if (isLastWave) "#C9FB00" else prefs.accentColor,
             useCustomFont = misc.useCustomFont,
             useBoldFont = misc.useBoldFont,
             liquidGlass = isGlass,
@@ -309,6 +337,8 @@ class ThemeRepository @Inject constructor(
             isLastWaveTheme = isLastWave,
             useLegacyColors = useLegacy,
             appIcon = prefs.appIcon,
+            isSleepCandleActive = weather.sleepDescentActive,
+            livingWeatherLabel = weatherPhase?.label,
         )
     }.stateIn(
         applicationScope,
@@ -435,6 +465,14 @@ class ThemeRepository @Inject constructor(
         nowPlayingArtworkUrl.value = direct
         nowPlayingTrackKey.value = key
         if (direct == null) deferredArtwork.request(trackName, artistName) else deferredArtwork.cancel()
+    }
+
+    fun setAlchemyPreviewHex(hex: String?) {
+        alchemyPreviewHex.value = hex
+    }
+
+    fun setLivingWeather(tint: LivingWeatherTint) {
+        livingWeather.value = tint
     }
 
     private fun Color.toHex(): String = "#%02X%02X%02X".format(

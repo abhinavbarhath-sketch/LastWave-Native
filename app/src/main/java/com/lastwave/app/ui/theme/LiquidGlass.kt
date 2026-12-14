@@ -525,6 +525,7 @@ fun Modifier.drawInteractiveGlass(
     chromaticAberration: Boolean = false,
     backdropAlpha: Float = 1f,
     shadow: Shadow? = Shadow.Default,
+    livingStateProvider: (() -> com.lastwave.app.ui.living.LivingVisualSnapshot)? = null,
 ): Modifier =
     this
         .drawBackdrop(
@@ -533,6 +534,14 @@ fun Modifier.drawInteractiveGlass(
             highlight = { highlight },
             shadow = shadow?.let { { it } },
             effects = {
+                val living = livingStateProvider?.invoke()
+                val breathBlur = if (living?.breathingEnabled == true) {
+                    com.lastwave.app.data.living.BreathingMath.blurScale(living.breathingPulse)
+                } else 1f
+                val acoustic = living?.acousticParams
+                val acousticBlur = if (living?.acousticGlassEnabled == true && acoustic != null) acoustic.blurScale else 1f
+                val lensMult = if (living?.acousticGlassEnabled == true && acoustic != null) acoustic.refractionMultiplier else 1f
+                val useAberration = chromaticAberration || (living?.acousticGlassEnabled == true && acoustic?.chromaticAberration == true)
                 val l = (luminanceAnimation * 2f - 1f).let { sign(it) * it * it }
                 val press = interaction?.pressProgress ?: 0f
                 colorControls(
@@ -555,14 +564,14 @@ fun Modifier.drawInteractiveGlass(
                                 -l,
                             )
                         }
-                    ) * blurScale + GlassRecipe.PRESS_BLUR_DP.dp.toPx() * press,
+                    ) * blurScale * breathBlur * acousticBlur + GlassRecipe.PRESS_BLUR_DP.dp.toPx() * press,
                 )
                 lens(
-                    size.minDimension / GlassRecipe.LENS_DIVISOR +
+                    (size.minDimension / GlassRecipe.LENS_DIVISOR) * lensMult +
                         GlassRecipe.PRESS_BLUR_DP.dp.toPx() * press,
-                    size.minDimension / 2f,
+                    (size.minDimension / 2f) * (if (lensMult > 1f) (1f + (lensMult - 1f) * 0.25f) else 1f),
                     depthEffect = false,
-                    chromaticAberration = chromaticAberration,
+                    chromaticAberration = useAberration,
                 )
             },
             onDrawBackdrop = { drawBackdrop ->
@@ -578,7 +587,15 @@ fun Modifier.drawInteractiveGlass(
                 }
             },
             onDrawSurface = {
-                val darken = lerp(minScrim, maxScrim, ((luminanceAnimation - 0.3f) / 0.5f).coerceIn(0f, 1f))
+                val living = livingStateProvider?.invoke()
+                val breathOpacity = if (living?.breathingEnabled == true) {
+                    com.lastwave.app.data.living.BreathingMath.glassOpacityDelta(living.breathingPulse)
+                } else 0f
+                val acousticDelta = if (living?.acousticGlassEnabled == true) {
+                    living.acousticParams.scrimDelta
+                } else 0f
+                val darken = (lerp(minScrim, maxScrim, ((luminanceAnimation - 0.3f) / 0.5f).coerceIn(0f, 1f)) +
+                    breathOpacity + acousticDelta).coerceIn(0.02f, 0.85f)
                 drawRect((if (isDark) Color.Black else Color.White).copy(alpha = darken))
                 val press = interaction?.pressProgress ?: 0f
                 if (press > 0f) {
@@ -633,19 +650,24 @@ fun Modifier.headerLiquidGlass(
 ): Modifier {
     if (!LocalLiquidGlass.current || !isLiquidGlassBackdropSupported()) return this
     val isDark = LocalIsDarkTheme.current
+    val livingState = androidx.compose.runtime.rememberUpdatedState(com.lastwave.app.ui.living.LocalLivingVisualState.current)
     return this.drawBackdrop(
         backdrop = backdrop,
         shape = { lensSafeGlassShape(shape) },
         highlight = { HeaderGlassRecipe.RIM },
         effects = {
+            val living = livingState.value
+            val breathBlur = if (living.breathingEnabled) com.lastwave.app.data.living.BreathingMath.blurScale(living.breathingPulse) else 1f
+            val acousticBlur = if (living.acousticGlassEnabled) living.acousticParams.blurScale else 1f
+            val lensMult = if (living.acousticGlassEnabled) living.acousticParams.refractionMultiplier else 1f
             colorControls(
                 brightness = if (isDark) HeaderGlassRecipe.BRIGHTNESS_DARK else HeaderGlassRecipe.BRIGHTNESS_LIGHT,
                 contrast = 1f,
                 saturation = HeaderGlassRecipe.SATURATION,
             )
-            blur(HeaderGlassRecipe.BLUR_DP.dp.toPx())
+            blur(HeaderGlassRecipe.BLUR_DP.dp.toPx() * breathBlur * acousticBlur)
             lens(
-                HeaderGlassRecipe.LENS_HEIGHT_DP.dp.toPx().coerceAtMost(size.minDimension / 3f),
+                (HeaderGlassRecipe.LENS_HEIGHT_DP.dp.toPx() * lensMult).coerceAtMost(size.minDimension / 3f),
                 HeaderGlassRecipe.LENS_AMOUNT_DP.dp.toPx().coerceAtMost(size.minDimension / 2f),
                 false,
             )
@@ -749,6 +771,7 @@ fun Modifier.liquidGlass(
     }
     val isDark = forceDark || LocalIsDarkTheme.current
     val interaction = rememberGlassInteraction()
+    val livingState = androidx.compose.runtime.rememberUpdatedState(com.lastwave.app.ui.living.LocalLivingVisualState.current)
     return this.drawInteractiveGlass(
         isDark = isDark,
         backdrop = backdrop,
@@ -764,6 +787,7 @@ fun Modifier.liquidGlass(
         backdropAlpha = if (mediaBackdrop) 0.18f else 1f,
         // The backdrop library adds its own black shadow even when Material elevation is zero.
         shadow = if (clear) null else Shadow.Default,
+        livingStateProvider = { livingState.value },
     )
 }
 
@@ -786,6 +810,7 @@ fun Modifier.liquidGlass(
     }
     val isDark = forceDark || LocalIsDarkTheme.current
     val interaction = rememberGlassInteraction()
+    val livingState = androidx.compose.runtime.rememberUpdatedState(com.lastwave.app.ui.living.LocalLivingVisualState.current)
     return this.drawInteractiveGlass(
         isDark = isDark,
         backdrop = backdrop,
@@ -796,6 +821,7 @@ fun Modifier.liquidGlass(
         blurScale = blurScale,
         minScrim = minScrim,
         maxScrim = maxScrim,
+        livingStateProvider = { livingState.value },
     )
 }
 

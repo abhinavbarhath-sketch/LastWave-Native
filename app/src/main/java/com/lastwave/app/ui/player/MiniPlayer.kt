@@ -23,6 +23,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.lastwave.app.ui.common.PredictiveBackScreen
+import com.lastwave.app.ui.living.LocalLivingVisualState
+import com.lastwave.app.ui.living.glitchCutArtwork
 import com.lastwave.app.playback.haptics.MusicHapticsConfig
 import com.lastwave.app.playback.haptics.MusicHapticsEngineMode
 import com.lastwave.app.playback.haptics.MusicHapticsIntensity
@@ -500,6 +502,7 @@ internal fun MiniPlayer(
             .widthIn(max = 680.dp)
             .fillMaxWidth()
     }
+    val livingVisual = LocalLivingVisualState.current
     Box(
         modifier = positionedModifier
             .then(
@@ -590,8 +593,13 @@ internal fun MiniPlayer(
                 }
             }
             .graphicsLayer {
+                val breathScale = if (livingVisual.breathingEnabled) {
+                    com.lastwave.app.data.living.BreathingMath.spacingScale(livingVisual.breathingPulse)
+                } else 1f
                 translationX = dragX.value
                 translationY = dragY.value.coerceAtLeast(0f)
+                scaleX = breathScale
+                scaleY = breathScale
                 val xProgress = abs(dragX.value) / (swipeThresholds.actionDistancePx * 4f)
                 val yProgress = dragY.value.coerceAtLeast(0f) / (swipeThresholds.dismissDistancePx * 4f)
                 alpha = (1f - xProgress - yProgress).coerceIn(0.55f, 1f)
@@ -626,12 +634,19 @@ internal fun MiniPlayer(
                             .collapseVerticalPadding(6.dp, 2.5.dp, compactProgress),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.collapseSquare(56.dp, 40.dp, compactProgress)) {
+    Box(Modifier.collapseSquare(56.dp, 40.dp, compactProgress)) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 tonalElevation = 2.dp,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .glitchCutArtwork(
+                                        trackKey = track.videoId ?: "${track.title}|${track.artist}",
+                                        positionMs = 0L,
+                                        isAutomixBlending = state.deckBlendTelemetry.isBlendingActive,
+                                        blendProgress = state.deckBlendTelemetry.blendProgress,
+                                    ),
                             ) {
                                 PlayerArtwork(
                                     track = track,
@@ -670,7 +685,7 @@ internal fun MiniPlayer(
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(46.dp).collapseScale(0.85f, compactProgress),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+    Box(contentAlignment = Alignment.Center) {
                                 if (state.isBuffering) {
                                     ExpressiveInlineLoadingIndicator(
                                         size = 24.dp,
@@ -740,7 +755,7 @@ internal fun MiniPlayer(
                 ) {
                     // Keep the classic non-glass pill compact; the larger 80dp
                     // variant made the restored Material You tray feel oversized.
-                    Box(
+    Box(
                         modifier = Modifier
                             .collapseSquare(54.dp, 40.dp, compactProgress)
                             .graphicsLayer {
@@ -788,7 +803,7 @@ internal fun MiniPlayer(
                     }
 
                     // Solid vibrant play/pause button matching the theme primary color
-                    Box(
+    Box(
                         modifier = Modifier.size(42.dp).collapseScale(0.9f, compactProgress),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -799,7 +814,7 @@ internal fun MiniPlayer(
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+    Box(contentAlignment = Alignment.Center) {
                                 if (state.isBuffering) {
                                     ExpressiveInlineLoadingIndicator(
                                         size = 20.dp,
@@ -876,7 +891,7 @@ internal fun MiniPlayerProgress(progressState: StateFlow<PlaybackProgressState>)
     ) {
         // Scale an already measured layer instead of changing its width and
         // forcing the mini-player through measure/layout on every ticker tick.
-        Box(
+    Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -976,7 +991,7 @@ fun PlayingWaveBars(
     }
 
     if (containerColor == Color.Transparent) {
-        Box(
+    Box(
             modifier = modifier.defaultMinSize(minWidth = 24.dp, minHeight = 18.dp),
             contentAlignment = Alignment.Center,
         ) {

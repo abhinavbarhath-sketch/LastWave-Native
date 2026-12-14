@@ -552,6 +552,17 @@ internal fun QueuePanel(
             }
 
         }
+        val livingVm: com.lastwave.app.ui.living.LivingStudioViewModel = hiltViewModel()
+        val tasteSnap by livingVm.taste.collectAsStateWithLifecycle()
+        if (state.queue.size >= 3) {
+            com.lastwave.app.ui.living.EnergyRibbonQueueCard(
+                queue = state.queue,
+                currentIndex = state.currentIndex,
+                features = tasteSnap?.features.orEmpty(),
+                onMoveItem = { fromIdx, toIdx -> player.moveQueueItem(fromIdx, toIdx) },
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+            )
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier

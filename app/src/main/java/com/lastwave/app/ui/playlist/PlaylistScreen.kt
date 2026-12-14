@@ -198,6 +198,12 @@ fun PlaylistScreen(
     viewModel: PlaylistViewModel = hiltViewModel(),
 ) {
     val textContext = LocalContext.current
+    val livingVm: com.lastwave.app.ui.living.LivingStudioViewModel = hiltViewModel()
+    val tasteSnap by livingVm.taste.collectAsStateWithLifecycle()
+    val janitorReport by livingVm.janitorReport.collectAsStateWithLifecycle()
+    var showCrystals by rememberSaveable { mutableStateOf(false) }
+    var showJanitorSheet by remember { mutableStateOf(false) }
+    var polishTarget by remember { mutableStateOf<SavedPlaylist?>(null) }
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -265,6 +271,25 @@ fun PlaylistScreen(
                             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.pl_clear_selection_cd))
                         }
                     } else {
+                        IconButton(
+                            onClick = { showCrystals = !showCrystals },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = if (showCrystals) "List view" else "Crystal Collections",
+                                tint = if (showCrystals) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        IconButton(
+                            onClick = { showJanitorSheet = true },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "The Janitor's Sweep",
+                            )
+                        }
                         IconButton(
                             onClick = viewModel::openCreateDialog,
                             modifier = Modifier.size(40.dp),
@@ -509,6 +534,15 @@ fun PlaylistScreen(
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             ) {
                 when {
+                    showCrystals && filteredPlaylists.isNotEmpty() -> {
+                        com.lastwave.app.ui.living.CrystalCollectionsShelf(
+                            playlists = filteredPlaylists,
+                            features = tasteSnap?.features.orEmpty(),
+                            onOpenPlaylist = onOpenPlaylist,
+                            onPolishPlaylist = { polishTarget = it },
+                            modifier = Modifier.fillMaxSize().padding(bottom = FloatingNavDefaults.contentBottomPadding()),
+                        )
+                    }
                     state.isLoading && state.playlists.isEmpty() && !state.isGenerating -> LoadingState()
                     !hasHeroRow && filteredPlaylists.isEmpty() && !state.isGenerating &&
                         effectiveSpotify.isEmpty() -> EmptyState()
@@ -732,6 +766,44 @@ fun PlaylistScreen(
             text = { Text(stringResource(R.string.pl_delete_undone)) },
             confirmButton = { TextButton(onClick = viewModel::confirmDelete) { Text(stringResource(R.string.common_delete)) } },
             dismissButton = { TextButton(onClick = viewModel::dismissDeleteConfirm) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
+
+    if (showJanitorSheet) {
+        com.lastwave.app.ui.living.JanitorSweepSheet(
+            report = janitorReport,
+            onSweep = { livingVm.runJanitorSweep { viewModel.load() } },
+            onDismiss = { showJanitorSheet = false },
+        )
+    }
+
+    polishTarget?.let { target ->
+        var polishTitle by remember(target.id) { mutableStateOf(target.title) }
+        AlertDialog(
+            onDismissRequest = { polishTarget = null },
+            title = { Text("Polish Crystal") },
+            text = {
+                OutlinedTextField(
+                    value = polishTitle,
+                    onValueChange = { polishTitle = it },
+                    label = { Text("Collection name") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    livingVm.polishCrystal(target.id, polishTitle, togglePin = false)
+                    viewModel.load()
+                    polishTarget = null
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    livingVm.polishCrystal(target.id, polishTitle, togglePin = true)
+                    viewModel.load()
+                    polishTarget = null
+                }) { Text(if (target.isPinned) "Unpin" else "Pin") }
+            },
         )
     }
 

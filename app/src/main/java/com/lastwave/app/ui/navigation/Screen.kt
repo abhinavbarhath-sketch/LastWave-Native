@@ -28,6 +28,18 @@ sealed class Screen(val route: String) {
     data object Otherworldly : Screen("otherworldly")
     data object OtherworldlyTaste : Screen("otherworldly_taste")
     data object OtherworldlySenses : Screen("otherworldly_senses")
+    data object LivingStudio : Screen("living_studio")
+    data object ThemeAlchemyLab : Screen("theme_alchemy_lab?title={title}&artist={artist}&artwork={artwork}") {
+        fun createRoute(title: String = "", artist: String = "", artwork: String = ""): String =
+            "theme_alchemy_lab?title=${encodeArg(title)}&artist=${encodeArg(artist)}&artwork=${encodeArg(artwork)}"
+    }
+    data object CoverWall : Screen("cover_wall")
+    data object ConstellationHome : Screen("constellation_home")
+    data object GravityPlaylistBuilder : Screen("gravity_playlist_builder")
+    data object PlaylistGraph : Screen("playlist_graph")
+    data object TimeRiver : Screen("time_river")
+    data object VaultDoorCapsules : Screen("vault_door_capsules")
+    data object FermentationCellar : Screen("fermentation_cellar")
     data object SoundQuality : Screen("sound_quality")
     data object DesktopRemote : Screen("desktop_companion")
     data object Storage : Screen("storage")

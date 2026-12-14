@@ -597,7 +597,17 @@ fun MainShell(
                     ) {
                         val collapse = LocalChromeCollapse.current
                         val collapseProgress = collapse?.progress ?: { 0f }
-                        val barModifier = Modifier.align(Alignment.BottomCenter).collapsingNavBar(collapseProgress)
+                        val livingState = com.lastwave.app.ui.living.LocalLivingVisualState.current
+                        val barModifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .collapsingNavBar(collapseProgress)
+                            .graphicsLayer {
+                                if (livingState.breathingEnabled) {
+                                    val s = com.lastwave.app.data.living.BreathingMath.spacingScale(livingState.breathingPulse)
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                            }
                         val pillModifier = Modifier.align(Alignment.BottomStart).collapsedNavPill(collapseProgress)
                         val expand = { collapse?.expand(); Unit }
                         if (navigationLiquidState != null) {

@@ -179,7 +179,7 @@ class OtherworldlyController @Inject constructor(
 
     private fun applyFeatureStates(p: OtherworldlyPrefs) {
         loadHearingFromPrefs(p)
-        deafBandController.setEnabled(p.deafFirst || p.infrasound || p.breathFocus)
+        deafBandController.setSourceEnabled("otherworldly", p.deafFirst || p.infrasound || p.breathFocus)
         mic.ringEnabled = p.roomReplayBuffer
         val needsMic = p.transparency || p.cabinConcert || p.roomReplayBuffer
         if (needsMic && hasMicPermission()) mic.start() else if (!needsMic) mic.stop()

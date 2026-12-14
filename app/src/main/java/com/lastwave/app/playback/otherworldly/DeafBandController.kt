@@ -23,6 +23,8 @@ class DeafBandController @Inject constructor() : BandListener {
 
     @Volatile private var activeTaps: List<BandAnalyzer> = emptyList()
 
+    private val activeSources = Collections.synchronizedSet(HashSet<String>())
+
     /** Read by the sink on every buffer to gate the live tap. */
     @Volatile var isEnabled: Boolean = false
         private set
@@ -51,10 +53,16 @@ class DeafBandController @Inject constructor() : BandListener {
         applyEnabled()
     }
 
-    fun setEnabled(on: Boolean) {
-        isEnabled = on
+    /** Multi-owner source gate so Otherworldly and Living UI never overwrite each other. */
+    fun setSourceEnabled(source: String, on: Boolean) {
+        synchronized(activeSources) {
+            if (on) activeSources.add(source) else activeSources.remove(source)
+            isEnabled = activeSources.isNotEmpty()
+        }
         applyEnabled()
     }
+
+    fun setEnabled(on: Boolean) = setSourceEnabled("default", on)
 
     private fun applyEnabled() {
         val live = activeTaps

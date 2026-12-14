@@ -271,6 +271,12 @@ class DownloadMenuViewModel @Inject constructor(
         )
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
+
+    fun openAlchemyLab(title: String, artist: String, artworkUrl: String) {
+        routeNavigator.navigateTo(
+            com.lastwave.app.ui.navigation.Screen.ThemeAlchemyLab.createRoute(title, artist, artworkUrl)
+        )
+    }
 }
 
 /** Short label for the configured download tier — must stay in sync with the
@@ -684,6 +690,7 @@ fun TrackContextMenuSheet(
     }
     var showTimerDialog by remember { mutableStateOf(false) }
     var showQualityPickerDialog by remember { mutableStateOf(false) }
+    var showRadialArchivist by remember { mutableStateOf(false) }
     var resolvedGenre by remember(target) { mutableStateOf<String?>(null) }
     var resolvingGenre by remember(target) { mutableStateOf(false) }
     val activeDownloads by downloadViewModel.activeDownloads.collectAsStateWithLifecycle()
@@ -899,6 +906,8 @@ fun TrackContextMenuSheet(
                 openSyncedVideo = openSyncedVideo,
                 openTimer = { showTimerDialog = true },
                 openQualityPicker = { showQualityPickerDialog = true },
+                openRadialArchivist = { showRadialArchivist = true },
+                openAlchemyLab = downloadViewModel::openAlchemyLab,
             )
         } else {
             RedesignedTrackMenuContent(
@@ -931,6 +940,8 @@ fun TrackContextMenuSheet(
                 openSyncedVideo = openSyncedVideo,
                 openTimer = { showTimerDialog = true },
                 openQualityPicker = { showQualityPickerDialog = true },
+                openRadialArchivist = { showRadialArchivist = true },
+                openAlchemyLab = downloadViewModel::openAlchemyLab,
             )
         }
     }
@@ -976,6 +987,25 @@ fun TrackContextMenuSheet(
             },
         )
     }
+
+    if (showRadialArchivist && target is TrackMenuTarget.Track) {
+        val livingVm: com.lastwave.app.ui.living.LivingStudioViewModel = hiltViewModel()
+        val dialogPlayable = playableTrack ?: PlayableTrack(
+            title = target.name,
+            artist = target.artist,
+            playbackUrl = target.url,
+        )
+        com.lastwave.app.ui.living.RadialArchivistDialog(
+            track = dialogPlayable,
+            onFile = { dest, detail ->
+                livingVm.fileViaArchivist(dest, dialogPlayable, detail)
+                Toast.makeText(context, "Filed via Radial Archivist -> ${dest.label}", Toast.LENGTH_SHORT).show()
+                showRadialArchivist = false
+                dismissMenu()
+            },
+            onDismiss = { showRadialArchivist = false },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1010,6 +1040,8 @@ private fun ColumnScope.RedesignedTrackMenuContent(
     openSyncedVideo: () -> Unit,
     openTimer: () -> Unit,
     openQualityPicker: () -> Unit,
+    openRadialArchivist: () -> Unit,
+    openAlchemyLab: (String, String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -1234,6 +1266,17 @@ private fun ColumnScope.RedesignedTrackMenuContent(
                             openDetails()
                         }
                     }
+                    add {
+                        MenuActionRow(Icons.Rounded.PlaylistAdd, "Radial Archivist (Person / Place / Mood / Vault)", quiet = true, enabled = !dismissing) {
+                            openRadialArchivist()
+                        }
+                    }
+                    add {
+                        MenuActionRow(Icons.Rounded.Sell, "Extract Theme in Alchemy Lab", quiet = true, enabled = !dismissing) {
+                            openAlchemyLab(t.name, t.artist, playable.artworkUrl.orEmpty())
+                            dismissMenu()
+                        }
+                    }
                     if (capabilities.showRecommendationExclusion && !isLocalFile && isSong) add {
                         MenuActionRow(Icons.Rounded.ThumbDown, stringResource(R.string.menu_dont_recommend), quiet = true, enabled = !dismissing) {
                             exclusionViewModel.exclude(playable)
@@ -1327,6 +1370,8 @@ private fun ColumnScope.ClassicTrackMenuContent(
     openSyncedVideo: () -> Unit,
     openTimer: () -> Unit,
     openQualityPicker: () -> Unit,
+    openRadialArchivist: () -> Unit,
+    openAlchemyLab: (String, String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -1544,6 +1589,17 @@ private fun ColumnScope.ClassicTrackMenuContent(
                 add { pos ->
                     ClassicMenuActionRow(Icons.Rounded.Info, stringResource(R.string.menu_details_specs), position = pos, enabled = !dismissing) {
                         openDetails()
+                    }
+                }
+                add { pos ->
+                    ClassicMenuActionRow(Icons.Rounded.PlaylistAdd, "Radial Archivist", position = pos, enabled = !dismissing) {
+                        openRadialArchivist()
+                    }
+                }
+                add { pos ->
+                    ClassicMenuActionRow(Icons.Rounded.Sell, "Extract Theme in Alchemy Lab", position = pos, enabled = !dismissing) {
+                        openAlchemyLab(t.name, t.artist, playable.artworkUrl.orEmpty())
+                        dismissMenu()
                     }
                 }
                 if (capabilities.showRecommendationExclusion && !isLocalFile && isSong) {

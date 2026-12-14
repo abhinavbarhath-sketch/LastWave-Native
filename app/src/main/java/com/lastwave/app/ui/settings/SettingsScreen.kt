@@ -500,6 +500,7 @@ fun SettingsScreen(
     onOpenJam: () -> Unit = {},
     onOpenCompanion: () -> Unit = {},
     onOpenOtherworldly: () -> Unit = {},
+    onOpenLivingStudio: () -> Unit = {},
     onOpenSoundQuality: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
@@ -827,7 +828,7 @@ fun SettingsScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SectionLabel(textContext.getString(R.string.set_collaboration_and_social))
-                                SettingsGroup(rowCount = 3) { index, position ->
+                                SettingsGroup(rowCount = 4) { index, position ->
                                     when (index) {
                                         0 -> SettingsActionCard(
                                             icon = Icons.Rounded.Group,
@@ -851,13 +852,22 @@ fun SettingsScreen(
                                             onClick = onOpenCompanion,
                                             position = position,
                                         )
-                                        else -> SettingsActionCard(
+                                        2 -> SettingsActionCard(
                                             icon = Icons.Rounded.AutoAwesome,
                                             iconContainer = MaterialTheme.colorScheme.primaryContainer,
                                             iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                                             title = stringResource(R.string.settings_otherworldly_title),
                                             subtitle = stringResource(R.string.settings_otherworldly_sub),
                                             onClick = onOpenOtherworldly,
+                                            position = position,
+                                        )
+                                        else -> SettingsActionCard(
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            title = "Living Studio (Worlds A–E)",
+                                            subtitle = "Breathing shell, acoustic glass, Alchemy Lab, Aquarium, Vaults & Cellar",
+                                            onClick = onOpenLivingStudio,
                                             position = position,
                                         )
                                     }

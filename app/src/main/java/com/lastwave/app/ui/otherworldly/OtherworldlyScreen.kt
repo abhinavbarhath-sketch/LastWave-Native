@@ -72,6 +72,7 @@ internal fun OtherworldlyScreen(
     onOpenTaste: () -> Unit,
     onOpenSenses: () -> Unit,
     onOpenJam: () -> Unit,
+    onOpenLivingStudio: () -> Unit = {},
     viewModel: OtherworldlyViewModel = hiltViewModel(),
 ) {
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
@@ -357,6 +358,11 @@ internal fun OtherworldlyScreen(
 
             item {
                 OwSection("Explore")
+                OwActionRow(
+                    title = "Living Studio (Worlds A–E)",
+                    subtitle = "Breathing Shell, Acoustic Glass, Alchemy Lab, Cover-Wall, Constellation Sky, Aquarium, Vaults & Cellar.",
+                    icon = Icons.Rounded.GraphicEq,
+                ) { onOpenLivingStudio() }
                 OwActionRow(
                     title = "Mixes made for you",
                     subtitle = "Forever Mix, Time Machine, fusion with a friend, weather, your music story.",

@@ -363,8 +363,8 @@ fun FluidArtworkBackground(
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     // Analyse PCM only while a supported beat renderer is present, and stop when it leaves.
     DisposableEffect(beatSyncActive) {
-        com.lastwave.app.playback.rhythm.FluidRhythmEngine.isEnabled = beatSyncActive
-        onDispose { com.lastwave.app.playback.rhythm.FluidRhythmEngine.isEnabled = false }
+        com.lastwave.app.playback.rhythm.FluidRhythmEngine.setSourceEnabled("fluid_bg", beatSyncActive)
+        onDispose { com.lastwave.app.playback.rhythm.FluidRhythmEngine.setSourceEnabled("fluid_bg", false) }
     }
     if (!isEnabled || !fluidSupported) {
         Box(modifier) {

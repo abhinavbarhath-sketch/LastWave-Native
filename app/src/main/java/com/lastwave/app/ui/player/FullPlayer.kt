@@ -30,6 +30,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.lastwave.app.ui.common.PredictiveBackScreen
+import com.lastwave.app.ui.living.glitchCutArtwork
 import com.lastwave.app.playback.haptics.MusicHapticsConfig
 import com.lastwave.app.playback.haptics.MusicHapticsEngineMode
 import com.lastwave.app.playback.haptics.MusicHapticsIntensity
@@ -423,14 +424,20 @@ internal fun FullPlayer(
     )
     val haptics = LocalHapticFeedback.current
     val windowActive = rememberPlayerWindowActive()
+    val livingVisual = com.lastwave.app.ui.living.LocalLivingVisualState.current
+    val triggerBurst = com.lastwave.app.ui.living.LocalParticleBurstTrigger.current
     var likeAnimationTrigger by remember(lyricsTrackKey(track)) { mutableIntStateOf(0) }
     val likeMotion = remember { PlayerLikeMotion() }
     val onArtworkLike = hapticClick(HapticFeedbackType.Confirm) {
         likeAnimationTrigger++
+        triggerBurst(com.lastwave.app.data.living.ParticleKind.HEART_BURST, 0.5f, 0.42f)
         onDoubleTapLike()
     }
     val onHeartClick = {
-        if (!isLiked) likeAnimationTrigger++
+        if (!isLiked) {
+            likeAnimationTrigger++
+            triggerBurst(com.lastwave.app.data.living.ParticleKind.HEART_BURST, 0.82f, 0.68f)
+        }
         onToggleLiked()
     }
     var showLyricsOffsetDialog by remember { mutableStateOf(false) }
@@ -1942,30 +1949,85 @@ internal fun FullPlayer(
                                                 label = "artworkPlayingScale",
                                             )
 
-                                            Surface(
-                                                shape = RoundedCornerShape(22.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f * sleeveAlpha),
-                                                tonalElevation = 6.dp * sleeveAlpha,
-                                                shadowElevation = if (state.isPlaying) 28.dp * sleeveAlpha else 12.dp * sleeveAlpha,
-                                                modifier = Modifier
-                                                    .size(artworkSize)
-                                                    .graphicsLayer {
-                                                        scaleX = artworkPlayingScale
-                                                        scaleY = artworkPlayingScale
-                                                        translationX = shownArtworkX
-                                                        rotationZ = shownArtworkX / 80f
-                                                        alpha = sleeveAlpha
-                                                    },
-                                            ) {
-                                                PlayerArtwork(
-                                                    track = track,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    corner = 22.dp,
-                                                    canvas = if (showSleeveCanvas) canvas else null,
-                                                    isPlaying = state.isPlaying,
-                                                    pausedForTransition = shownDismissY > 1f || currentTab != FullPlayerTab.NOW_PLAYING,
-                                                    onAspectRatioChanged = { canvasAspect = it },
+                                            val hardwareSkin = remember(livingVisual.hardwareSkinPref, state.sourceLabel, track.title, track.album) {
+                                                com.lastwave.app.data.living.PlayerHardwareEngine.resolve(
+                                                    preferenceId = livingVisual.hardwareSkinPref,
+                                                    sourceLabel = state.sourceLabel,
+                                                    trackTitle = track.title,
+                                                    album = track.album,
                                                 )
+                                            }
+                                            val useVinylRitual = livingVisual.vinylRitualAlways ||
+                                                (livingVisual.vinylRitualForLocal && track.isImportedLocalFile())
+                                            val glitchMod = Modifier.glitchCutArtwork(
+                                                trackKey = track.videoId ?: "${track.title}|${track.artist}",
+                                                positionMs = progressState.value.positionMs,
+                                                isAutomixBlending = state.deckBlendTelemetry.isBlendingActive,
+                                                blendProgress = state.deckBlendTelemetry.blendProgress,
+                                            )
+                                            if (useVinylRitual) {
+                                                val prog = progressState.collectAsStateWithLifecycle().value
+                                                val dur = (prog.durationMs.takeIf { it > 0L } ?: track.durationMs ?: 1L).toFloat()
+                                                val frac = (prog.positionMs / dur).coerceIn(0f, 1f)
+                                                val specLabel = com.lastwave.app.data.living.VinylRitualEngine.formatSpecLabel(
+                                                    codec = state.audioCodec,
+                                                    bitDepth = state.bitDepth,
+                                                    sampleRateKHz = state.samplingRateKHz,
+                                                    bitrateKbps = state.bitrateKbps,
+                                                )
+                                                com.lastwave.app.ui.living.VinylRitualArtwork(
+                                                    track = track,
+                                                    isPlaying = state.isPlaying,
+                                                    progressFraction = frac,
+                                                    specLabel = specLabel,
+                                                    bassEnergy = livingVisual.bassEnergy,
+                                                    onTogglePlay = player::togglePlayPause,
+                                                    modifier = Modifier
+                                                        .size(artworkSize)
+                                                        .graphicsLayer {
+                                                            scaleX = artworkPlayingScale
+                                                            scaleY = artworkPlayingScale
+                                                            translationX = shownArtworkX
+                                                            rotationZ = shownArtworkX / 80f
+                                                            alpha = sleeveAlpha
+                                                        },
+                                                )
+                                            } else {
+                                                com.lastwave.app.ui.living.PlayerHardwareChassis(
+                                                    skin = hardwareSkin,
+                                                    track = track,
+                                                    isPlaying = state.isPlaying,
+                                                    bassEnergy = livingVisual.bassEnergy,
+                                                    vocalEnergy = livingVisual.vocalEnergy,
+                                                    highEnergy = livingVisual.highEnergy,
+                                                    modifier = Modifier
+                                                        .size(artworkSize)
+                                                        .graphicsLayer {
+                                                            scaleX = artworkPlayingScale
+                                                            scaleY = artworkPlayingScale
+                                                            translationX = shownArtworkX
+                                                            rotationZ = shownArtworkX / 80f
+                                                            alpha = sleeveAlpha
+                                                        },
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(22.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f * sleeveAlpha),
+                                                        tonalElevation = 6.dp * sleeveAlpha,
+                                                        shadowElevation = if (state.isPlaying) 28.dp * sleeveAlpha else 12.dp * sleeveAlpha,
+                                                        modifier = Modifier.fillMaxSize().then(glitchMod),
+                                                    ) {
+                                                        PlayerArtwork(
+                                                            track = track,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            corner = 22.dp,
+                                                            canvas = if (showSleeveCanvas) canvas else null,
+                                                            isPlaying = state.isPlaying,
+                                                            pausedForTransition = shownDismissY > 1f || currentTab != FullPlayerTab.NOW_PLAYING,
+                                                            onAspectRatioChanged = { canvasAspect = it },
+                                                        )
+                                                    }
+                                                }
                                             }
                                             }
                                         }
@@ -2133,8 +2195,8 @@ internal fun FullPlayer(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Column(Modifier.weight(1f)) {
-                                            Text(
-                                                track.title,
+                                            com.lastwave.app.ui.living.SingingHeadline(
+                                                text = track.title,
                                                 style = MaterialTheme.typography.headlineSmall.copy(
                                                     letterSpacing = (-0.35).sp,
                                                     fontWeight = FontWeight.ExtraBold,
