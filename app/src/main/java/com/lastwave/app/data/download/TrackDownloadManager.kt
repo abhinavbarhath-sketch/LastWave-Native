@@ -21,7 +21,6 @@ import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.lastwave.app.MainActivity
-import com.lastwave.app.playback.AudioHeaderInspector
 import com.lastwave.app.playback.AudioIntegrityIssue
 import com.lastwave.app.R
 import com.lastwave.app.data.local.db.DownloadedTrackDao

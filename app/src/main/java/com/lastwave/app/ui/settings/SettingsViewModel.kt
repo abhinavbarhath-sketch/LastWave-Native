@@ -905,9 +905,9 @@ class SettingsViewModel @Inject constructor(
 
     // ── Mastering, Spatial & Auto-Profile Audio Enhancements ──
 
-    val currentAudioDevice: StateFlow<com.lastwave.app.playback.OutputDevice?> by lazy {
+    val currentAudioDevice: StateFlow<com.lastwave.app.data.autoeq.OutputDevice?> by lazy {
         runCatching { audioDeviceProfileManager?.get()?.currentDevice }.getOrNull()
-            ?: MutableStateFlow<com.lastwave.app.playback.OutputDevice?>(null).asStateFlow()
+            ?: MutableStateFlow<com.lastwave.app.data.autoeq.OutputDevice?>(null).asStateFlow()
     }
 
     private val _abCompareBypass = MutableStateFlow(false)
@@ -920,7 +920,9 @@ class SettingsViewModel @Inject constructor(
         } else {
             0f
         }
-        applyNativeAudio { it.setAbCompareBypass(bypass, compDb) }
+        launchSettingsAction("toggle A/B compare bypass") {
+            applyNativeAudio { it.setAbCompareBypass(bypass, compDb) }
+        }
     }
 
     fun toggleAbCompareBypass() = setAbCompareBypass(!_abCompareBypass.value)
