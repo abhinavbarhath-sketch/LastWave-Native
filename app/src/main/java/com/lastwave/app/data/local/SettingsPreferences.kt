@@ -294,6 +294,14 @@ data class MiscSettings(
     val resamplerPhase: Int = 0,
     /** Auto-protect lossy Bluetooth codecs against inter-sample encoding clipping. */
     val lossyBluetoothProtection: Boolean = true,
+    /** Block remote streaming when enabled; play only locally saved/downloaded files. */
+    val offlineModeEnabled: Boolean = false,
+    /** Automatically pause playback when wired headphones disconnect or Bluetooth drops. */
+    val pauseOnHeadphoneDisconnect: Boolean = true,
+    /** Automatically resume playback when a Bluetooth audio device reconnects. */
+    val resumeOnBluetoothReconnect: Boolean = false,
+    /** Android audio-focus handling: 0 = Standard (Pause on interruption), 1 = Allow Mix (Ignore transient focus loss). */
+    val audioFocusPolicy: Int = 0,
     /** When true, completely bypasses DSP, EQ, tone effects, and software volume ducking for bit-exact audio. */
     val isBitPerfectEnabled: Boolean = false,
     /** Output mode for 1-bit DSD files (DSF / DFF): Native (DoP) or Convert to PCM. */
@@ -715,6 +723,10 @@ class SettingsPreferences @Inject constructor(
         val RESAMPLER_QUALITY = intPreferencesKey("lw_resampler_quality")
         val RESAMPLER_PHASE = intPreferencesKey("lw_resampler_phase")
         val LOSSY_BT_PROTECTION = booleanPreferencesKey("lw_lossy_bt_protection")
+        val OFFLINE_MODE = booleanPreferencesKey("lw_offline_mode_enabled")
+        val PAUSE_ON_DISCONNECT = booleanPreferencesKey("lw_pause_on_disconnect")
+        val RESUME_ON_BT_RECONNECT = booleanPreferencesKey("lw_resume_on_bt_reconnect")
+        val AUDIO_FOCUS_POLICY = intPreferencesKey("lw_audio_focus_policy")
     }
 
     val settings: Flow<MiscSettings> = dataStore.data
@@ -879,6 +891,10 @@ class SettingsPreferences @Inject constructor(
                 resamplerQuality = (p.readSafely(Keys.RESAMPLER_QUALITY) ?: 0).coerceIn(0, 1),
                 resamplerPhase = (p.readSafely(Keys.RESAMPLER_PHASE) ?: 0).coerceIn(0, 2),
                 lossyBluetoothProtection = p.readSafely(Keys.LOSSY_BT_PROTECTION) ?: true,
+                offlineModeEnabled = p.readSafely(Keys.OFFLINE_MODE) ?: false,
+                pauseOnHeadphoneDisconnect = p.readSafely(Keys.PAUSE_ON_DISCONNECT) ?: true,
+                resumeOnBluetoothReconnect = p.readSafely(Keys.RESUME_ON_BT_RECONNECT) ?: false,
+                audioFocusPolicy = (p.readSafely(Keys.AUDIO_FOCUS_POLICY) ?: 0).coerceIn(0, 1),
             )
         }
         // Cold, every one of ~60 collectors (mostly on Main) re-ran this mapping and
@@ -1351,6 +1367,22 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setLossyBluetoothProtection(enabled: Boolean) {
         dataStore.edit { it[Keys.LOSSY_BT_PROTECTION] = enabled }
+    }
+
+    suspend fun setOfflineModeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.OFFLINE_MODE] = enabled }
+    }
+
+    suspend fun setPauseOnHeadphoneDisconnect(enabled: Boolean) {
+        dataStore.edit { it[Keys.PAUSE_ON_DISCONNECT] = enabled }
+    }
+
+    suspend fun setResumeOnBluetoothReconnect(enabled: Boolean) {
+        dataStore.edit { it[Keys.RESUME_ON_BT_RECONNECT] = enabled }
+    }
+
+    suspend fun setAudioFocusPolicy(policy: Int) {
+        dataStore.edit { it[Keys.AUDIO_FOCUS_POLICY] = policy.coerceIn(0, 1) }
     }
 
     suspend fun setWordByWordLyrics(enabled: Boolean) {

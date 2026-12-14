@@ -104,6 +104,7 @@ jobs:
           --tests 'com.lastwave.app.ui.settings.FuzzyMatcherTest'
           --tests 'com.lastwave.app.playback.AudioEnhancementMathTest'
           --tests 'com.lastwave.app.playback.AudioAdvancedMathTest'
+          --tests 'com.lastwave.app.playback.TrustAndDailyDriverTest'
           :core:testDebugUnitTest --tests 'com.lastwave.core.*'
           -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g"
           -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC"

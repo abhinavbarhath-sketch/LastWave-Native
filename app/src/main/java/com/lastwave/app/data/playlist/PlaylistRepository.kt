@@ -737,11 +737,20 @@ class PlaylistRepository @Inject constructor(
         expectedTracks: List<GeneratedTrack>? = null,
     ): SavedPlaylist? {
         val entity = dao.getById(id) ?: return null
-        if (expectedTracks != null && entity.toDomain().tracks != expectedTracks) return null
+        val beforeDomain = runCatching { entity.toDomain() }.getOrNull()
+        if (expectedTracks != null && beforeDomain?.tracks != expectedTracks) return null
         val updated = entity.withTracks(tracks)
         if (dao.updateTracksIfUnchanged(id, entity.tracksJson, updated.tracksJson) == 0) return null
+        if (beforeDomain != null && expectedTracks != null) {
+            PlaylistSyncUndoStore.recordIfRemoved(id, beforeDomain.tracks, tracks)
+        }
         notifyChanged()
         return updated.toDomain()
+    }
+
+    suspend fun undoLastSyncRemoval(id: Long): SavedPlaylist? {
+        val snapshot = PlaylistSyncUndoStore.consume(id) ?: return null
+        return replaceTracksForSync(id, snapshot.previousTracks)
     }
 
     /**

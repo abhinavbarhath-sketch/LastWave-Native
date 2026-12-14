@@ -163,6 +163,13 @@ fun SignalPathDialog(
                     isLast = false,
                 ) {
                     Text(report.sourceLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    if (report.streamSource?.contains("Local", ignoreCase = true) == true) {
+                        Text(
+                            "Playing saved local copy",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF4CAF50),
+                        )
+                    }
                     report.streamSource?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

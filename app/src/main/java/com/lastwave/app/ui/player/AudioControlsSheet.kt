@@ -375,6 +375,7 @@ internal fun AudioControlsSheet(
     var abBypass by remember { mutableStateOf(false) }
     var showAbxDialog by remember { mutableStateOf(false) }
     var showProfilesDialog by remember { mutableStateOf(false) }
+    var testToneMode by remember { mutableIntStateOf(0) }
     var dspPanelTab by remember { mutableStateOf(0) }
     var spectrumBands by remember { mutableStateOf(FloatArray(com.lastwave.app.playback.NativeAudioEngine.SPECTRUM_BAND_COUNT)) }
     var vuLeft by remember { mutableFloatStateOf(0f) }
@@ -386,6 +387,7 @@ internal fun AudioControlsSheet(
     DisposableEffect(player) {
         onDispose {
             runCatching { player.nativeAudioEngine.get().setAbCompareBypass(false, 0f) }
+            runCatching { player.nativeAudioEngine.get().setTestToneMode(0) }
         }
     }
     LaunchedEffect(player) {
@@ -770,6 +772,20 @@ internal fun AudioControlsSheet(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
+                            if (state.isPlayingLocalCopy) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFF4CAF50).copy(alpha = 0.16f),
+                                    modifier = Modifier.padding(top = 2.dp),
+                                ) {
+                                    Text(
+                                        text = "Saved Copy Playing",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF4CAF50),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                             val devText = currentDevice?.label?.takeIf { it.isNotBlank() }
                             if (devText != null) {
                                 Text(
@@ -1084,6 +1100,30 @@ internal fun AudioControlsSheet(
                                 }
                             },
                         )
+                    }
+                    Text("Hardware Check Test Tones (-18 dBFS)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf(
+                            0 to "Off",
+                            1 to "L 440Hz",
+                            2 to "R 440Hz",
+                            3 to "In-Phase",
+                            4 to "Out-of-Phase",
+                            5 to "Sweep",
+                            6 to "-60dBFS",
+                        ).forEach { (id, lbl) ->
+                            FilterChip(
+                                selected = testToneMode == id,
+                                onClick = {
+                                    testToneMode = id
+                                    runCatching { player.nativeAudioEngine.get().setTestToneMode(id) }
+                                },
+                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
                     }
                     } else {
                     // Tone & Mastering Controls

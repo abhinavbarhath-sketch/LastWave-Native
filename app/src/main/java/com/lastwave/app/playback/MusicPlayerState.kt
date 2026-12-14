@@ -225,6 +225,8 @@ data class MusicPlayerState(
     val qualitySwitch: QualitySwitch? = null,
     val appVolume: Float = 1f,
     val isCasting: Boolean = false,
+    /** True when actively playing a local device file or downloaded copy without remote streaming. */
+    val isPlayingLocalCopy: Boolean = false,
 )
 
 

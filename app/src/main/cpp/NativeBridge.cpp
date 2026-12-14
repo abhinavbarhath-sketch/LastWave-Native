@@ -274,6 +274,16 @@ Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetPolarityInvert(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetTestToneMode(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jint mode) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastTestToneMode(mode);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetResamplerConfig(
     JNIEnv*,
     jobject,

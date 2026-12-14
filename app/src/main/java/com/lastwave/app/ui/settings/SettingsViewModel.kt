@@ -87,6 +87,7 @@ data class SettingsScreenState(
     val showRestoreConfirm: Boolean = false,
     val pendingRestoreContent: String? = null,
     val pendingRestorePlaylistCount: Int? = null,
+    val pendingRestoreDryRunSummary: String? = null,
     val pendingRestoreKind: PendingRestoreKind? = null,
     val pendingRestoreUri: android.net.Uri? = null,
     val showSessionKeyDialog: Boolean = false,
@@ -1020,6 +1021,48 @@ class SettingsViewModel @Inject constructor(
         settingsPreferences.setLossyBluetoothProtection(enabled)
     }
 
+    fun setOfflineModeEnabled(enabled: Boolean) = launchSettingsAction("update offline mode") {
+        settingsPreferences.setOfflineModeEnabled(enabled)
+    }
+
+    fun setPauseOnHeadphoneDisconnect(enabled: Boolean) = launchSettingsAction("update disconnect policy") {
+        settingsPreferences.setPauseOnHeadphoneDisconnect(enabled)
+    }
+
+    fun setResumeOnBluetoothReconnect(enabled: Boolean) = launchSettingsAction("update Bluetooth reconnect policy") {
+        settingsPreferences.setResumeOnBluetoothReconnect(enabled)
+    }
+
+    fun setAudioFocusPolicy(policy: Int) = launchSettingsAction("update audio focus policy") {
+        settingsPreferences.setAudioFocusPolicy(policy)
+    }
+
+    val scrobbleLogEntries: StateFlow<List<com.lastwave.app.data.scrobbler.ScrobbleLogStore.Entry>> =
+        com.lastwave.app.data.scrobbler.ScrobbleLogStore.entriesFlow
+
+    fun evaluateConnectionHealth(
+        youtubeSignedIn: Boolean,
+        youtubeLabel: String?,
+        lastFmUsername: String?,
+        listenBrainzConnected: Boolean,
+        libreFmUsername: String?,
+        spotifyLinked: Boolean,
+        offlineModeEnabled: Boolean,
+    ): List<com.lastwave.app.data.repository.AccountConnectionHealth.ServiceStatus> =
+        com.lastwave.app.data.repository.AccountConnectionHealth.evaluate(
+            com.lastwave.app.data.repository.AccountConnectionHealth.SnapshotInput(
+                youtubeSignedIn = youtubeSignedIn,
+                youtubeAccountLabel = youtubeLabel,
+                lastFmUsername = lastFmUsername,
+                listenBrainzConnected = listenBrainzConnected,
+                libreFmUsername = libreFmUsername,
+                spotifyLinked = spotifyLinked,
+                pendingScrobbleCount = com.lastwave.app.data.scrobbler.ScrobbleLogStore.snapshot()
+                    .count { it.outcome == com.lastwave.app.data.scrobbler.ScrobbleLogStore.Outcome.QUEUED_RETRY },
+                offlineModeEnabled = offlineModeEnabled,
+            ),
+        )
+
     val usbKeepAliveSilence: StateFlow<Boolean> by lazy {
         UsbExclusivePrefs.keepAliveSilenceFlow(appContext)
             .withSettingsFallback("usb keep alive", false)
@@ -1388,11 +1431,22 @@ class SettingsViewModel @Inject constructor(
                 _uiState.update { it.copy(toastMessage = appContext.getString(com.lastwave.app.R.string.toast_not_json)) }
                 return@launchSettingsAction
             }
+            val dryRun = if (backup != null) backupRepository.dryRunRestore(content) else null
+            val dryRunSummary = dryRun?.let {
+                buildString {
+                    append("Verified: ${it.playlistCount} playlists, ${it.totalTracksCount} tracks, ")
+                    append("${it.excludedArtistsCount} excluded artists, ${it.extraStoresCount} setting stores")
+                    if (it.warnings.isNotEmpty()) {
+                        append("\nWarnings: ${it.warnings.joinToString("; ")}")
+                    }
+                }
+            }
             _uiState.update {
                 it.copy(
                     showRestoreConfirm = true,
                     pendingRestoreContent = content,
                     pendingRestorePlaylistCount = backup?.playlists?.size ?: mirrorCount,
+                    pendingRestoreDryRunSummary = dryRunSummary,
                     pendingRestoreKind = if (backup != null) PendingRestoreKind.FULL_BACKUP else PendingRestoreKind.PLAYLIST_MIRROR,
                     pendingRestoreUri = uri,
                 )
@@ -1405,6 +1459,7 @@ class SettingsViewModel @Inject constructor(
             showRestoreConfirm = false,
             pendingRestoreContent = null,
             pendingRestorePlaylistCount = null,
+            pendingRestoreDryRunSummary = null,
             pendingRestoreKind = null,
             pendingRestoreUri = null,
         )

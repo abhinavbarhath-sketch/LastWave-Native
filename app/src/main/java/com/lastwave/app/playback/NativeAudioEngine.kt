@@ -350,6 +350,11 @@ class NativeAudioEngine @Inject constructor(
         withHandle(Unit) { nativeSetPolarityInvert(it, invert) }
     }
 
+    /** Hardware check test-tone synthesizer: 0=Off, 1=L, 2=R, 3=In-Phase, 4=Out-of-Phase, 5=Log Sweep, 6=-60dBFS Floor. */
+    fun setTestToneMode(mode: Int) {
+        withHandle(Unit) { nativeSetTestToneMode(it, mode.coerceIn(0, 6)) }
+    }
+
     /** Direct 16-bit PCM dither mode (0 = None, 1 = TPDF, 2 = Noise-Shaped). */
     fun setDitherMode(mode: Int) {
         com.lastwave.app.playback.eq.ParametricEqNative.setDitherMode(mode.coerceIn(0, 2))
@@ -586,6 +591,7 @@ class NativeAudioEngine @Inject constructor(
     private external fun nativeSetTubeWarmth(handle: Long, amount: Float)
     private external fun nativeSetChannelMode(handle: Long, mode: Int)
     private external fun nativeSetPolarityInvert(handle: Long, invert: Boolean)
+    private external fun nativeSetTestToneMode(handle: Long, mode: Int)
     private external fun nativeSetResamplerConfig(handle: Long, quality: Int, phase: Int)
     private external fun nativeSetAbCompareBypass(handle: Long, bypass: Boolean, compensationDb: Float)
     private external fun nativeGetAudioTelemetry(handle: Long, outTelemetry: FloatArray): Boolean

@@ -84,6 +84,7 @@ public:
     void setChannelMode(int mode) noexcept;
     void setPolarityInvert(bool invert) noexcept;
     void setAbCompareBypass(bool bypass, float compensationDb) noexcept;
+    void setTestToneMode(int mode) noexcept;
     bool readTelemetry(float* out, std::size_t count) noexcept;
 
     // Process-wide broadcast helpers for the JNI layer, which owns the
@@ -106,6 +107,7 @@ public:
     static void broadcastChannelMode(int mode);
     static void broadcastPolarityInvert(bool invert);
     static void broadcastAbCompare(bool bypass, float compensationDb);
+    static void broadcastTestToneMode(int mode);
     static bool broadcastReadTelemetry(float* out, std::size_t count);
     void process(
         float* interleaved,
@@ -343,6 +345,15 @@ private:
 
     std::atomic<int> targetChannelMode_{0};
     std::atomic<bool> targetPolarityInvert_{false};
+    std::atomic<int> testToneMode_{0};
+    double testTonePhase_{0.0};
+    double testSweepPosSec_{0.0};
+
+    void renderTestTone(
+        float* samples,
+        std::int32_t frameCount,
+        std::int32_t channelCount,
+        int mode) noexcept;
 
     std::atomic<bool> abCompareBypass_{false};
     std::atomic<float> abCompareCompDb_{0.0F};

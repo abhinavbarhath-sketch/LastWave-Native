@@ -223,7 +223,9 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -547,6 +549,7 @@ fun SettingsScreen(
     val hasApiKey by viewModel.hasApiKey.collectAsStateWithLifecycle()
     val lastFmAuthUrl by viewModel.lastFmAuthUrl.collectAsStateWithLifecycle()
     val lastFmConnecting by viewModel.lastFmConnecting.collectAsStateWithLifecycle()
+    val scrobbleLogEntries by viewModel.scrobbleLogEntries.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // Last.fm web auth (Settings → Integrations): open the auth URL in Custom
@@ -607,6 +610,8 @@ fun SettingsScreen(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showJamSheet by remember { mutableStateOf(false) }
     var activeSettingDetail by remember { mutableStateOf<SettingDetailInfo?>(null) }
+    var showConnectionHealthDialog by remember { mutableStateOf(false) }
+    var showScrobbleLogDialog by remember { mutableStateOf(false) }
     val currentLanguage = remember(misc.appLanguageTag) { AppLanguage.fromTag(misc.appLanguageTag) }
 
     // Sends the user to Android's own Notification Listener access screen
@@ -1367,6 +1372,47 @@ fun SettingsScreen(
                                 subtitle = "Protect SBC / AAC / aptX codecs against inter-sample encoding clipping",
                                 checked = misc.lossyBluetoothProtection,
                                 onCheckedChange = viewModel::setLossyBluetoothProtection,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.CloudDownload,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "Offline Mode",
+                                subtitle = "Play only saved local & downloaded tracks; block all remote streaming",
+                                checked = misc.offlineModeEnabled,
+                                onCheckedChange = viewModel::setOfflineModeEnabled,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Headphones,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "Pause on Headphone Unplug",
+                                subtitle = "Pause immediately if wired headphones unplug or Bluetooth drops",
+                                checked = misc.pauseOnHeadphoneDisconnect,
+                                onCheckedChange = viewModel::setPauseOnHeadphoneDisconnect,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.VolumeUp,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Audio Focus Policy",
+                                subtitle = if (misc.audioFocusPolicy == 0) {
+                                    "Standard — pause cleanly for other apps' audio"
+                                } else {
+                                    "Allow Mix — keep playing alongside transient sounds"
+                                },
+                                onClick = {
+                                    viewModel.setAudioFocusPolicy(if (misc.audioFocusPolicy == 0) 1 else 0)
+                                },
                                 position = position,
                             )
                         }
@@ -2793,6 +2839,34 @@ fun SettingsScreen(
                         }
 
                         item {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SectionLabel("Trust & Connections")
+                                SettingsGroup(rowCount = 2) { index, position ->
+                                    when (index) {
+                                        0 -> SettingsActionCard(
+                                            icon = Icons.Rounded.VerifiedUser,
+                                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            title = "Account Connection Health",
+                                            subtitle = "Inspect YouTube, Last.fm, ListenBrainz, Libre.fm & Spotify status",
+                                            onClick = { showConnectionHealthDialog = true },
+                                            position = position,
+                                        )
+                                        1 -> SettingsActionCard(
+                                            icon = Icons.Rounded.History,
+                                            iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            title = "Scrobble Delivery Log",
+                                            subtitle = "${scrobbleLogEntries.size} recent event(s) in session log",
+                                            onClick = { showScrobbleLogDialog = true },
+                                            position = position,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SectionLabel(stringResource(R.string.settings_section_backup))
                     SettingsGroup(rowCount = 2) { index, position ->
@@ -3206,12 +3280,84 @@ fun SettingsScreen(
                     if (isPlaylistMirror) {
                         textContext.getString(R.string.pl_merge_confirm, (state.pendingRestorePlaylistCount ?: 0).toString())
                     } else {
-                        textContext.getString(R.string.set_backup_replace_confirmation, (state.pendingRestorePlaylistCount ?: 0).toString())
+                        buildString {
+                            append(textContext.getString(R.string.set_backup_replace_confirmation, (state.pendingRestorePlaylistCount ?: 0).toString()))
+                            state.pendingRestoreDryRunSummary?.takeIf { it.isNotBlank() }?.let {
+                                append("\n\nDry-Run Preview:\n")
+                                append(it)
+                            }
+                        }
                     },
                 )
             },
             confirmButton = { TextButton(onClick = { viewModel.confirmRestore(onBack) }) { Text(if (isPlaylistMirror) stringResource(R.string.common_sync) else stringResource(R.string.common_restore)) } },
             dismissButton = { TextButton(onClick = viewModel::dismissRestoreConfirm) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
+
+    if (showConnectionHealthDialog) {
+        val healthEntries = remember(
+            authState,
+            session.username,
+            listenBrainzAccount.connected,
+            libreFmAccount,
+            spotifyConnected,
+            misc.offlineModeEnabled,
+            scrobbleLogEntries.size,
+        ) {
+            viewModel.evaluateConnectionHealth(
+                youtubeSignedIn = authState.isAuthenticated,
+                youtubeLabel = authState.accountName ?: authState.accountEmail,
+                lastFmUsername = session.username.takeIf { !it.equals("Guest User", ignoreCase = true) },
+                listenBrainzConnected = listenBrainzAccount.connected,
+                libreFmUsername = libreFmAccount.user.takeIf { libreFmAccount.connected },
+                spotifyLinked = spotifyConnected,
+                offlineModeEnabled = misc.offlineModeEnabled,
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showConnectionHealthDialog = false },
+            title = { Text("Account Connection Health") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    healthEntries.forEach { entry ->
+                        Column {
+                            Text(entry.service, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(entry.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showConnectionHealthDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showScrobbleLogDialog) {
+        AlertDialog(
+            onDismissRequest = { showScrobbleLogDialog = false },
+            title = { Text("Scrobble Delivery Log") },
+            text = {
+                if (scrobbleLogEntries.isEmpty()) {
+                    Text("No scrobbles recorded in this session yet.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Column(
+                        modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        scrobbleLogEntries.take(25).forEach { entry ->
+                            Column {
+                                Text("${entry.track} — ${entry.artist}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text("${entry.service} • ${entry.outcome.name}: ${entry.detail}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showScrobbleLogDialog = false }) { Text("Close") }
+            },
         )
     }
 

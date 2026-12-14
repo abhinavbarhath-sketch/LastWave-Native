@@ -1663,7 +1663,12 @@ class MusicPlayer @Inject constructor(
                             )
                             return@withContext
                         }
-                        _state.update { it.copy(error = error.message ?: "Playback error (${error.errorCodeName})", isBuffering = false) }
+                        _state.update {
+                    it.copy(
+                        error = ErrorTaxonomy.explain(error.message ?: error.errorCodeName).plainCause,
+                        isBuffering = false,
+                    )
+                }
                         scheduleUnavailableMediaSkip(
                             failedIndex = failedIndex,
                             failedMediaId = failedMediaId,
@@ -1700,7 +1705,12 @@ class MusicPlayer @Inject constructor(
                 )
                 return
             }
-            _state.update { it.copy(error = error.message ?: "Playback error (${error.errorCodeName})", isBuffering = false) }
+            _state.update {
+                it.copy(
+                    error = ErrorTaxonomy.explain(error.message ?: error.errorCodeName).plainCause,
+                    isBuffering = false,
+                )
+            }
             val retriesExhausted = errorRetryCount >= MAX_PLAYBACK_RETRIES
             scheduleUnavailableMediaSkip(
                 failedIndex,
@@ -2228,9 +2238,9 @@ class MusicPlayer @Inject constructor(
                         .setAllowedCapturePolicy(C.ALLOW_CAPTURE_BY_ALL)
                         .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
                         .build(),
-                    /* handleAudioFocus = */ handleAudioFocus,
+                    /* handleAudioFocus = */ handleAudioFocus && (latestPlaybackSettings.audioFocusPolicy == 0),
                 )
-                setHandleAudioBecomingNoisy(true)
+                setHandleAudioBecomingNoisy(latestPlaybackSettings.pauseOnHeadphoneDisconnect)
                 setWakeMode(C.WAKE_MODE_NETWORK)
                 addListener(object : Player.Listener {
                     override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -2795,6 +2805,8 @@ class MusicPlayer @Inject constructor(
                 }
                 if (playerDelegate.isInitialized()) {
                     onMain {
+                        player.setHandleAudioBecomingNoisy(settings.pauseOnHeadphoneDisconnect)
+                        runCatching { player.setAudioAttributes(player.audioAttributes, settings.audioFocusPolicy == 0) }
                         // Any settings write (even the volume) lands here: an AutoMix arm/blend has its own gates.
                         val autoMixActive = autoMixCoordinator.get().isEnabled
                         if (bitPerfectEnabled || (!crossfadeEnabled && (!autoMixActive || _state.value.isCrossfading))) {
@@ -3352,11 +3364,11 @@ class MusicPlayer @Inject constructor(
                                 preserveExistingQueueOrder = true,
                             )
                         } else {
-                            val isOffline = isNetworkException(error)
+                            val isOffline = isNetworkException(error) || latestPlaybackSettings.offlineModeEnabled
                             val userMessage = if (isOffline) {
-                                "Track not available offline"
+                                ErrorTaxonomy.explain(error.message, isOfflineMode = true).plainCause
                             } else {
-                                error.message ?: "Unable to resolve audio"
+                                ErrorTaxonomy.explain(error.message ?: "Unable to resolve audio").plainCause
                             }
                             if (playerDelegate.isInitialized()) player.pause()
                             _state.update {
@@ -4651,6 +4663,30 @@ class MusicPlayer @Inject constructor(
         }
     }
     fun clearError() = _state.update { it.copy(error = null) }
+
+    suspend fun saveQueueAsPlaylist(title: String): com.lastwave.app.data.playlist.SavedPlaylist? {
+        val snapshot = _state.value.queue
+        if (snapshot.isEmpty()) return null
+        val cleanTitle = title.trim().ifBlank { "Saved Queue" }
+        val converted = snapshot.map { t ->
+            com.lastwave.app.data.generate.GeneratedTrack(
+                name = t.title,
+                artist = t.artist,
+                artworkUrl = t.artworkUrl,
+                url = t.videoId?.let { "https://music.youtube.com/watch?v=$it" }
+                    ?: t.playbackUrl.orEmpty(),
+                album = t.album,
+                trackNumber = t.trackNumber,
+                durationMs = t.durationMs,
+            )
+        }
+        return playlistRepository.save(
+            title = cleanTitle,
+            subtitle = "Saved queue (${converted.size} tracks)",
+            mode = "custom",
+            tracks = converted,
+        )
+    }
     fun retry() = onMain {
         val snapshot = _state.value
         val currentTrack = snapshot.current ?: return@onMain
@@ -7154,6 +7190,12 @@ class MusicPlayer @Inject constructor(
     ): ResolvedStream = coroutineScope {
         if (allowLocalDownloads) {
             resolveLocalDownloadedAudioStream(track, deepScan = false)?.let { return@coroutineScope it }
+        }
+        if (miscSnapshot.offlineModeEnabled) {
+            if (allowLocalDownloads) {
+                resolveLocalDownloadedAudioStream(track, deepScan = true)?.let { return@coroutineScope it }
+            }
+            throw java.io.IOException("Offline Mode active — track is not downloaded")
         }
         val wantProvider = allowLossless && (miscSnapshot.preferLosslessStreaming || miscSnapshot.jioSaavnEnabled) &&
             requestedQuality != LosslessMusicApi.QUALITY_YOUTUBE &&
@@ -10011,6 +10053,9 @@ class MusicPlayer @Inject constructor(
                 ?: current?.let { findPreparedStreamFor(it, it.videoId, it.mediaIdKey() in losslessBypassMediaIds) }
         } else null
 
+        val isPlayingLocalCopyNow = (player.currentMediaItem?.localConfiguration?.uri?.scheme in setOf("file", "content")) ||
+            current?.isLocalTrack() == true ||
+            streamForCurrent?.isLocal == true
         val next = MusicPlayerState(
             current = current,
             queue = queue,
@@ -10036,6 +10081,7 @@ class MusicPlayer @Inject constructor(
             } ?: streamForCurrent?.let(::streamQualityTier) ?: previous.playingQualityTier.takeIf { sameTrack },
             sleepTimerRemainingMs = sleepTimerDeadlineMs?.minus(SystemClock.elapsedRealtime())?.coerceAtLeast(0),
             error = if (isPlayingState) null else previous.error,
+            isPlayingLocalCopy = isPlayingLocalCopyNow,
         )
         // automix telemetry is written from another thread, take it from the
         // current value instead of `previous` so we don't write back a stale one

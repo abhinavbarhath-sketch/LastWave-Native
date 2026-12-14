@@ -132,12 +132,62 @@ class BackupRepository @Inject constructor(
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
 
+    data class BackupDryRunResult(
+        val valid: Boolean,
+        val reason: String,
+        val schemaVersion: Int = 0,
+        val playlistCount: Int = 0,
+        val totalTracksCount: Int = 0,
+        val excludedArtistsCount: Int = 0,
+        val extraStoresCount: Int = 0,
+        val warnings: List<String> = emptyList(),
+    )
+
     fun checkBackup(content: String): BackupCheck {
         val backup = runCatching { json.decodeFromString<BackupFile>(content) }.getOrNull()
             ?: return BackupCheck.Invalid
         if (backup.type != BACKUP_TYPE) return BackupCheck.Invalid
         if (backup.schemaVersion > SCHEMA_VERSION) return BackupCheck.UnsupportedSchema
         return BackupCheck.Valid(backup.playlists.size)
+    }
+
+    /**
+     * Validates a backup file cleanly without modifying local preferences or playlists,
+     * reporting exact playlist/track/settings counts and any schema warnings before restore.
+     */
+    fun dryRunRestore(content: String): BackupDryRunResult {
+        val backup = runCatching { json.decodeFromString<BackupFile>(content) }.getOrNull()
+            ?: return BackupDryRunResult(valid = false, reason = "Invalid or corrupted backup JSON")
+        if (backup.type != BACKUP_TYPE) {
+            return BackupDryRunResult(valid = false, reason = "Not a LastWave backup file")
+        }
+        if (backup.schemaVersion > SCHEMA_VERSION) {
+            return BackupDryRunResult(
+                valid = false,
+                reason = "Backup schema v${backup.schemaVersion} requires a newer LastWave version",
+                schemaVersion = backup.schemaVersion,
+            )
+        }
+        val warnings = mutableListOf<String>()
+        val emptyPlaylists = backup.playlists.count { it.tracks.isEmpty() }
+        if (emptyPlaylists > 0) {
+            warnings += "$emptyPlaylists empty playlist(s) present"
+        }
+        val expectedExtra = extraStores().keys
+        val unknownStores = backup.extraStores.keys.filter { it !in expectedExtra }
+        if (unknownStores.isNotEmpty()) {
+            warnings += "${unknownStores.size} unrecognized extra setting store(s) ignored"
+        }
+        return BackupDryRunResult(
+            valid = true,
+            reason = "Ready to restore safely",
+            schemaVersion = backup.schemaVersion,
+            playlistCount = backup.playlists.size,
+            totalTracksCount = backup.playlists.sumOf { it.tracks.size },
+            excludedArtistsCount = backup.excludedArtists.size,
+            extraStoresCount = backup.extraStores.keys.count { it in expectedExtra },
+            warnings = warnings,
+        )
     }
 
     suspend fun buildBackup(appVersionName: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

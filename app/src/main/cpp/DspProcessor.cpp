@@ -473,6 +473,15 @@ void DspProcessor::setAbCompareBypass(bool bypass, float compensationDb) noexcep
     abCompareCompDb_.store(safeComp, std::memory_order_release);
 }
 
+void DspProcessor::setTestToneMode(int mode) noexcept {
+    const int clamped = std::clamp(mode, 0, 6);
+    const int prev = testToneMode_.exchange(clamped, std::memory_order_acq_rel);
+    if (clamped == 0 || prev != clamped) {
+        testTonePhase_ = 0.0;
+        testSweepPosSec_ = 0.0;
+    }
+}
+
 void DspProcessor::broadcastCrossfeed(bool enabled, float intensity) {
     forEachDsp([=](DspProcessor* d) { d->setCrossfeed(enabled, intensity); });
 }
@@ -519,6 +528,10 @@ void DspProcessor::broadcastPolarityInvert(bool invert) {
 
 void DspProcessor::broadcastAbCompare(bool bypass, float compensationDb) {
     forEachDsp([=](DspProcessor* d) { d->setAbCompareBypass(bypass, compensationDb); });
+}
+
+void DspProcessor::broadcastTestToneMode(int mode) {
+    forEachDsp([=](DspProcessor* d) { d->setTestToneMode(mode); });
 }
 
 bool DspProcessor::readTelemetry(float* out, std::size_t count) noexcept {
@@ -648,12 +661,64 @@ void DspProcessor::applyClarityTrim(std::size_t stage, float trimDb) noexcept {
     }
 }
 
+void DspProcessor::renderTestTone(
+    float* samples,
+    std::int32_t frameCount,
+    std::int32_t channelCount,
+    int mode) noexcept {
+    const double sr = sampleRate_ > 8000.0 ? sampleRate_ : 48000.0;
+    constexpr double kTwoPi = 2.0 * kPi;
+    constexpr double kSweepSec = 6.0;
+    constexpr double kMinHz = 20.0;
+    const double maxHz = std::min(20000.0, sr * 0.45);
+    const double ratio = maxHz / kMinHz;
+
+    for (std::int32_t frame = 0; frame < frameCount; ++frame) {
+        double freqHz = 440.0;
+        float amp = 0.125F; // -18 dBFS reference level
+        if (mode == 5) {
+            const double t = std::fmod(testSweepPosSec_, kSweepSec) / kSweepSec;
+            freqHz = kMinHz * std::pow(ratio, t);
+            testSweepPosSec_ += 1.0 / sr;
+            if (testSweepPosSec_ >= kSweepSec) testSweepPosSec_ -= kSweepSec;
+        } else if (mode == 6) {
+            freqHz = 1000.0;
+            amp = 0.001F; // -60 dBFS quiet floor
+        }
+        testTonePhase_ += (kTwoPi * freqHz) / sr;
+        if (testTonePhase_ >= kTwoPi) testTonePhase_ -= kTwoPi;
+        const float s = static_cast<float>(std::sin(testTonePhase_)) * amp;
+        const std::size_t idx = static_cast<std::size_t>(frame) * static_cast<std::size_t>(channelCount);
+        if (channelCount == 1) {
+            samples[idx] = (mode == 2) ? 0.0F : s;
+        } else {
+            float l = s;
+            float r = s;
+            if (mode == 1) {
+                r = 0.0F;
+            } else if (mode == 2) {
+                l = 0.0F;
+            } else if (mode == 4) {
+                r = -s;
+            }
+            samples[idx] = l;
+            samples[idx + 1U] = r;
+        }
+    }
+}
+
 void DspProcessor::process(
     float* samples,
     std::int32_t frameCount,
     std::int32_t channelCount) noexcept {
     if (samples == nullptr || frameCount <= 0 || (channelCount != 1 && channelCount != 2)) return;
     const bool telemetryRequested = telemetryActiveCounter_.load(std::memory_order_relaxed) > 0;
+    const int toneMode = testToneMode_.load(std::memory_order_acquire);
+    if (toneMode != 0) {
+        renderTestTone(samples, frameCount, channelCount, toneMode);
+        if (telemetryRequested) updateTelemetry(samples, frameCount, channelCount, 0.0F);
+        return;
+    }
     const bool abBypassTargeted = abCompareBypass_.load(std::memory_order_acquire);
     const bool parametricApplied = !abBypassTargeted && parametricEq_.process(samples, frameCount, channelCount);
     const auto clampParametricOutput = [&]() noexcept {
