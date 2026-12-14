@@ -7,7 +7,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -91,9 +94,10 @@ object QualityRuntime {
     var current: QualityPrefs = QualityPrefs()
         private set
 
-    fun start(scope: kotlinx.coroutines.CoroutineScope, store: QualityStore) {
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+    fun start(scope: CoroutineScope, store: QualityStore) {
+        scope.launch(Dispatchers.IO) {
             store.prefs.collect { current = it }
         }
     }
+
 }

@@ -8012,7 +8012,7 @@ class MusicPlayer @Inject constructor(
     ) {
         if (!QualityRuntime.current.spectralTruthStreaming || !isLosslessContainer) return
         val key = track.mediaIdKey()
-        if (key in spectralVerdicts) return
+        if (spectralVerdicts.containsKey(key)) return
         if (url.isBlank() || url.startsWith("data:") ||
             url.contains(".mpd", ignoreCase = true) ||
             mimeType == MimeTypes.APPLICATION_MPD ||
