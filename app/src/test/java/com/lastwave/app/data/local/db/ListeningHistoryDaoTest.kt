@@ -74,9 +74,24 @@ class ListeningHistoryDaoTest {
                 )
             """.trimIndent())
             it.execSQL("INSERT INTO saved_playlists VALUES (1, 'Saved mix', '', 'custom', '[]', 10, NULL, NULL, 0)")
-            // v18 added two downloaded_tracks columns; restore the v15 shape too.
-            it.execSQL("ALTER TABLE downloaded_tracks DROP COLUMN spectralCutoffHz")
-            it.execSQL("ALTER TABLE downloaded_tracks DROP COLUMN pcmFingerprint")
+            // v18 added two downloaded_tracks columns; restore the v15 shape too
+            // (DROP COLUMN needs a newer SQLite than Robolectric's API 29 one).
+            it.execSQL("DROP TABLE downloaded_tracks")
+            it.execSQL("""
+                CREATE TABLE downloaded_tracks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, trackKey TEXT NOT NULL,
+                    title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL,
+                    artworkUrl TEXT, filePath TEXT NOT NULL, mediaStoreUri TEXT,
+                    fileSizeBytes INTEGER NOT NULL, formatBadge TEXT NOT NULL,
+                    durationMs INTEGER NOT NULL, bitrateKbps INTEGER, isLossless INTEGER NOT NULL,
+                    hasLyrics INTEGER NOT NULL, syncedLyrics TEXT, plainLyrics TEXT,
+                    lrcFilePath TEXT, downloadedAtMillis INTEGER NOT NULL
+                )
+            """.trimIndent())
+            it.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_downloaded_tracks_trackKey " +
+                    "ON downloaded_tracks (trackKey)",
+            )
             it.version = 15
         }
         val after = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
