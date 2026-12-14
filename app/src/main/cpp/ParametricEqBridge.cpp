@@ -87,6 +87,14 @@ Java_com_lastwave_app_playback_eq_ParametricEqNative_nativeIsEngaged(JNIEnv*, jo
     return ParametricEq::isEngaged() ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_eq_ParametricEqNative_nativeSetDitherMode(
+    JNIEnv*,
+    jobject,
+    jint mode) {
+    ParametricEq::setDitherMode(mode);
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_lastwave_app_playback_eq_ParametricEqNative_nativeCreate(JNIEnv*, jobject) {
     return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(new (std::nothrow) ParametricEq()));

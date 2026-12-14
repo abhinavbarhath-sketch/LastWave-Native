@@ -269,6 +269,31 @@ data class MiscSettings(
     val autoPerDeviceAudioProfiles: Boolean = true,
     /** Automatically scan & repair blank, fake-lossless, truncated, or corrupt downloads. */
     val autoRepairCorruptDownloads: Boolean = true,
+    /** Fine pre-amp software attenuation/boost trim (-12..+6 dB) to smooth coarse volume steps. */
+    val preampTrimDb: Float = 0.0f,
+    /** One-knob spectral tilt (-4..+4 dB around 700 Hz). */
+    val toneTiltDb: Float = 0.0f,
+    /** Dedicated sub-bass shelf below 60 Hz (-6..+6 dB). */
+    val toneSubBassDb: Float = 0.0f,
+    /** ISO-226 Fletcher-Munson equal-loudness contour for low-volume listening. */
+    val equalLoudnessEnabled: Boolean = false,
+    val equalLoudnessAmount: Float = 0.5f,
+    /** Gentle even-order harmonic tube warmth (0.0..1.0). */
+    val tubeWarmth: Float = 0.0f,
+    /** Crossfeed topology: 0 = BS2B Chu Moy, 1 = Jan Meier, 2 = Speaker ITD 300 us. */
+    val crossfeedTopology: Int = 0,
+    /** Channel routing: 0 = Stereo, 1 = Mono, 2 = Left Only, 3 = Right Only, 4 = L/R Swap. */
+    val channelMode: Int = 0,
+    /** Absolute polarity phase inversion (180 degrees). */
+    val polarityInvert: Boolean = false,
+    /** 16-bit Direct PCM dither mode: 0 = None, 1 = TPDF, 2 = Noise-Shaped. */
+    val ditherMode: Int = 1,
+    /** libsoxr resampler quality: 0 = HQ, 1 = VHQ. */
+    val resamplerQuality: Int = 0,
+    /** libsoxr resampler phase: 0 = Linear, 1 = Intermediate, 2 = Minimum Phase. */
+    val resamplerPhase: Int = 0,
+    /** Auto-protect lossy Bluetooth codecs against inter-sample encoding clipping. */
+    val lossyBluetoothProtection: Boolean = true,
     /** When true, completely bypasses DSP, EQ, tone effects, and software volume ducking for bit-exact audio. */
     val isBitPerfectEnabled: Boolean = false,
     /** Output mode for 1-bit DSD files (DSF / DFF): Native (DoP) or Convert to PCM. */
@@ -677,6 +702,19 @@ class SettingsPreferences @Inject constructor(
         val NIGHT_MODE_ENABLED = booleanPreferencesKey("lw_night_mode_enabled")
         val AUTO_PER_DEVICE_PROFILES = booleanPreferencesKey("lw_auto_per_device_audio_profiles")
         val AUTO_REPAIR_CORRUPT_DOWNLOADS = booleanPreferencesKey("lw_auto_repair_corrupt_downloads")
+        val PREAMP_TRIM_DB = floatPreferencesKey("lw_preamp_trim_db")
+        val TONE_TILT_DB = floatPreferencesKey("lw_tone_tilt_db")
+        val TONE_SUB_BASS_DB = floatPreferencesKey("lw_tone_sub_bass_db")
+        val EQUAL_LOUDNESS_ENABLED = booleanPreferencesKey("lw_equal_loudness_enabled")
+        val EQUAL_LOUDNESS_AMOUNT = floatPreferencesKey("lw_equal_loudness_amount")
+        val TUBE_WARMTH = floatPreferencesKey("lw_tube_warmth")
+        val CROSSFEED_TOPOLOGY = intPreferencesKey("lw_crossfeed_topology")
+        val CHANNEL_MODE = intPreferencesKey("lw_channel_mode")
+        val POLARITY_INVERT = booleanPreferencesKey("lw_polarity_invert")
+        val DITHER_MODE = intPreferencesKey("lw_dither_mode")
+        val RESAMPLER_QUALITY = intPreferencesKey("lw_resampler_quality")
+        val RESAMPLER_PHASE = intPreferencesKey("lw_resampler_phase")
+        val LOSSY_BT_PROTECTION = booleanPreferencesKey("lw_lossy_bt_protection")
     }
 
     val settings: Flow<MiscSettings> = dataStore.data
@@ -828,6 +866,19 @@ class SettingsPreferences @Inject constructor(
                 nightModeEnabled = p.readSafely(Keys.NIGHT_MODE_ENABLED) ?: false,
                 autoPerDeviceAudioProfiles = p.readSafely(Keys.AUTO_PER_DEVICE_PROFILES) ?: true,
                 autoRepairCorruptDownloads = p.readSafely(Keys.AUTO_REPAIR_CORRUPT_DOWNLOADS) ?: true,
+                preampTrimDb = (p.readSafely(Keys.PREAMP_TRIM_DB) ?: 0f).coerceIn(-12f, 6f),
+                toneTiltDb = (p.readSafely(Keys.TONE_TILT_DB) ?: 0f).coerceIn(-4f, 4f),
+                toneSubBassDb = (p.readSafely(Keys.TONE_SUB_BASS_DB) ?: 0f).coerceIn(-6f, 6f),
+                equalLoudnessEnabled = p.readSafely(Keys.EQUAL_LOUDNESS_ENABLED) ?: false,
+                equalLoudnessAmount = (p.readSafely(Keys.EQUAL_LOUDNESS_AMOUNT) ?: 0.5f).coerceIn(0f, 1f),
+                tubeWarmth = (p.readSafely(Keys.TUBE_WARMTH) ?: 0f).coerceIn(0f, 1f),
+                crossfeedTopology = (p.readSafely(Keys.CROSSFEED_TOPOLOGY) ?: 0).coerceIn(0, 2),
+                channelMode = (p.readSafely(Keys.CHANNEL_MODE) ?: 0).coerceIn(0, 4),
+                polarityInvert = p.readSafely(Keys.POLARITY_INVERT) ?: false,
+                ditherMode = (p.readSafely(Keys.DITHER_MODE) ?: 1).coerceIn(0, 2),
+                resamplerQuality = (p.readSafely(Keys.RESAMPLER_QUALITY) ?: 0).coerceIn(0, 1),
+                resamplerPhase = (p.readSafely(Keys.RESAMPLER_PHASE) ?: 0).coerceIn(0, 2),
+                lossyBluetoothProtection = p.readSafely(Keys.LOSSY_BT_PROTECTION) ?: true,
             )
         }
         // Cold, every one of ~60 collectors (mostly on Main) re-ran this mapping and
@@ -1246,6 +1297,60 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setAutoRepairCorruptDownloads(enabled: Boolean) {
         dataStore.edit { it[Keys.AUTO_REPAIR_CORRUPT_DOWNLOADS] = enabled }
+    }
+
+    suspend fun setPreampTrimDb(trimDb: Float) {
+        val safe = if (trimDb.isFinite()) trimDb.coerceIn(-12f, 6f) else 0f
+        dataStore.edit { it[Keys.PREAMP_TRIM_DB] = safe }
+    }
+
+    suspend fun setToneControls(tiltDb: Float, subBassDb: Float) {
+        val safeTilt = if (tiltDb.isFinite()) tiltDb.coerceIn(-4f, 4f) else 0f
+        val safeSub = if (subBassDb.isFinite()) subBassDb.coerceIn(-6f, 6f) else 0f
+        dataStore.edit {
+            it[Keys.TONE_TILT_DB] = safeTilt
+            it[Keys.TONE_SUB_BASS_DB] = safeSub
+        }
+    }
+
+    suspend fun setEqualLoudness(enabled: Boolean, amount: Float) {
+        val safe = if (amount.isFinite()) amount.coerceIn(0f, 1f) else 0.5f
+        dataStore.edit {
+            it[Keys.EQUAL_LOUDNESS_ENABLED] = enabled
+            it[Keys.EQUAL_LOUDNESS_AMOUNT] = safe
+        }
+    }
+
+    suspend fun setTubeWarmth(amount: Float) {
+        val safe = if (amount.isFinite()) amount.coerceIn(0f, 1f) else 0f
+        dataStore.edit { it[Keys.TUBE_WARMTH] = safe }
+    }
+
+    suspend fun setCrossfeedTopology(topology: Int) {
+        dataStore.edit { it[Keys.CROSSFEED_TOPOLOGY] = topology.coerceIn(0, 2) }
+    }
+
+    suspend fun setChannelMode(mode: Int) {
+        dataStore.edit { it[Keys.CHANNEL_MODE] = mode.coerceIn(0, 4) }
+    }
+
+    suspend fun setPolarityInvert(invert: Boolean) {
+        dataStore.edit { it[Keys.POLARITY_INVERT] = invert }
+    }
+
+    suspend fun setDitherMode(mode: Int) {
+        dataStore.edit { it[Keys.DITHER_MODE] = mode.coerceIn(0, 2) }
+    }
+
+    suspend fun setResamplerConfig(quality: Int, phase: Int) {
+        dataStore.edit {
+            it[Keys.RESAMPLER_QUALITY] = quality.coerceIn(0, 1)
+            it[Keys.RESAMPLER_PHASE] = phase.coerceIn(0, 2)
+        }
+    }
+
+    suspend fun setLossyBluetoothProtection(enabled: Boolean) {
+        dataStore.edit { it[Keys.LOSSY_BT_PROTECTION] = enabled }
     }
 
     suspend fun setWordByWordLyrics(enabled: Boolean) {

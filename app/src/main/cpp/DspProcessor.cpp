@@ -73,7 +73,8 @@ constexpr std::array<float, DspProcessor::kClarityTrimCount> kClarityPresetHeadp
 constexpr std::array<float, DspProcessor::kClarityTrimCount> kClarityPresetDacTrims{
     0.0F, 0.0F, 0.0F, 0.0F, 0.0F, -1.5F, 0.0F, -1.0F};
 constexpr std::array<double, DspProcessor::kSpectrumBandCount> kSpectrumBandFreqsHz{
-    60.0, 150.0, 400.0, 1000.0, 2500.0, 6000.0, 10000.0, 16000.0};
+    31.5, 50.0, 80.0, 125.0, 200.0, 315.0, 500.0, 800.0,
+    1250.0, 2000.0, 3150.0, 5000.0, 8000.0, 12500.0, 16000.0, 20000.0};
 
 double safeFrequency(double sampleRate, double frequency) noexcept {
     return std::clamp(frequency, 1.0, sampleRate * 0.45);
@@ -102,6 +103,14 @@ std::mutex& clarityRegistryMutex() {
 std::vector<DspProcessor*>& clarityRegistry() {
     static std::vector<DspProcessor*> instances;
     return instances;
+}
+
+template <typename Fn>
+void forEachDsp(Fn&& fn) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) fn(instance);
+    }
 }
 
 }  // namespace
@@ -166,12 +175,24 @@ void DspProcessor::configure(double sampleRate) noexcept {
     airExciterFilter_ = Biquad::highPass(sampleRate_, 6000.0, 0.7071067811865476);
     appliedCrossfeedIntensity_ = std::clamp(
         targetCrossfeedIntensity_.load(std::memory_order_acquire), 0.0F, 1.0F);
-    crossfeed_.configure(
-        sampleRate_,
-        650.0 + static_cast<double>(appliedCrossfeedIntensity_) * 200.0,
-        3.0 + static_cast<double>(appliedCrossfeedIntensity_) * 3.0);
+    appliedCrossfeedTopology_ = targetCrossfeedTopology_.load(std::memory_order_acquire);
+    reconfigureCrossfeed(appliedCrossfeedTopology_, appliedCrossfeedIntensity_);
+    appliedTiltDb_ = std::clamp(targetTiltDb_.load(std::memory_order_acquire), -4.0F, 4.0F);
+    appliedSubBassDb_ = std::clamp(targetSubBassDb_.load(std::memory_order_acquire), -6.0F, 6.0F);
+    currentTiltDb_ = appliedTiltDb_;
+    currentSubBassDb_ = appliedSubBassDb_;
+    toneSubShelf_ = Biquad::lowShelf(sampleRate_, 55.0, 0.707, static_cast<double>(appliedSubBassDb_));
+    toneTiltLow_ = Biquad::lowShelf(sampleRate_, 350.0, 0.65, -0.5 * static_cast<double>(appliedTiltDb_));
+    toneTiltHigh_ = Biquad::highShelf(sampleRate_, 1400.0, 0.65, 0.5 * static_cast<double>(appliedTiltDb_));
+    appliedIsoAmount_ = std::clamp(targetEqualLoudnessAmount_.load(std::memory_order_acquire), 0.0F, 1.0F);
+    currentIsoWet_ = targetEqualLoudnessEnabled_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
+    isoLowShelf_ = Biquad::lowShelf(sampleRate_, 85.0, 0.7, 6.5 * static_cast<double>(appliedIsoAmount_));
+    isoHighShelf_ = Biquad::highShelf(sampleRate_, 11500.0, 0.7, 3.0 * static_cast<double>(appliedIsoAmount_));
+    currentPreampTrimDb_ = std::clamp(targetPreampTrimDb_.load(std::memory_order_acquire), -12.0F, 6.0F);
+    preampTrimGain_ = std::pow(10.0F, currentPreampTrimDb_ / 20.0F);
+    currentTubeWarmth_ = std::clamp(targetTubeWarmth_.load(std::memory_order_acquire), 0.0F, 1.0F);
     for (std::size_t i = 0; i < kSpectrumBandCount; ++i) {
-        analyzerFilters_[i] = Biquad::bandPass(sampleRate_, kSpectrumBandFreqsHz[i], 1.414);
+        analyzerFilters_[i] = Biquad::bandPass(sampleRate_, safeFrequency(sampleRate_, kSpectrumBandFreqsHz[i]), 1.8);
     }
     rampPerFrame_ = static_cast<float>(1.0 / (sampleRate_ * 0.050));
     nightAttack_ = static_cast<float>(1.0 - std::exp(-1.0 / (sampleRate_ * 0.015)));
@@ -252,6 +273,15 @@ void DspProcessor::reset() noexcept {
     monoBassFilter_.clear();
     airExciterFilter_.clear();
     crossfeed_.clear();
+    cfDelayL_.fill(0.0F);
+    cfDelayR_.fill(0.0F);
+    cfDelayWrite_ = 0;
+    toneSubShelf_.clear();
+    toneTiltLow_.clear();
+    toneTiltHigh_.clear();
+    isoLowShelf_.clear();
+    isoHighShelf_.clear();
+    tubeDc_.fill(0.0F);
     for (auto& band : equalizerBands_) band.clear();
     for (auto& filter : analyzerFilters_) filter.clear();
     analyzerEnv_.fill(0.0F);
@@ -268,6 +298,7 @@ void DspProcessor::reset() noexcept {
     telemetryPeakL_.store(0.0F, std::memory_order_relaxed);
     telemetryPeakR_.store(0.0F, std::memory_order_relaxed);
     telemetryReductionDb_.store(0.0F, std::memory_order_relaxed);
+    telemetryCrestDb_.store(0.0F, std::memory_order_relaxed);
     for (auto& band : telemetryBands_) band.store(0.0F, std::memory_order_relaxed);
 }
 
@@ -367,10 +398,28 @@ void DspProcessor::broadcastClarityAtmosBypass(bool bypass) {
     }
 }
 
+void DspProcessor::reconfigureCrossfeed(int topology, float intensity) noexcept {
+    const float i = std::clamp(intensity, 0.0F, 1.0F);
+    double cutoff = 650.0 + static_cast<double>(i) * 200.0;
+    double levelDb = 3.0 + static_cast<double>(i) * 3.0;
+    if (topology == 1) {
+        cutoff = 600.0 + static_cast<double>(i) * 120.0;
+        levelDb = 4.5 + static_cast<double>(i) * 4.0;
+    } else if (topology == 2) {
+        cutoff = 700.0 + static_cast<double>(i) * 150.0;
+        levelDb = 3.5 + static_cast<double>(i) * 3.5;
+    }
+    crossfeed_.configure(sampleRate_, cutoff, levelDb);
+}
+
 void DspProcessor::setCrossfeed(bool enabled, float intensity) noexcept {
     targetCrossfeedEnabled_.store(enabled, std::memory_order_release);
     const float safeIntensity = std::isfinite(intensity) ? std::clamp(intensity, 0.0F, 1.0F) : 0.5F;
     targetCrossfeedIntensity_.store(safeIntensity, std::memory_order_release);
+}
+
+void DspProcessor::setCrossfeedTopology(int topology) noexcept {
+    targetCrossfeedTopology_.store(std::clamp(topology, 0, 2), std::memory_order_release);
 }
 
 void DspProcessor::setStereoWidth(float width) noexcept {
@@ -387,6 +436,37 @@ void DspProcessor::setNightMode(bool enabled) noexcept {
     targetNightMode_.store(enabled, std::memory_order_release);
 }
 
+void DspProcessor::setPreampTrimDb(float trimDb) noexcept {
+    const float safeTrim = std::isfinite(trimDb) ? std::clamp(trimDb, -12.0F, 6.0F) : 0.0F;
+    targetPreampTrimDb_.store(safeTrim, std::memory_order_release);
+}
+
+void DspProcessor::setToneControls(float tiltDb, float subBassDb) noexcept {
+    const float safeTilt = std::isfinite(tiltDb) ? std::clamp(tiltDb, -4.0F, 4.0F) : 0.0F;
+    const float safeSub = std::isfinite(subBassDb) ? std::clamp(subBassDb, -6.0F, 6.0F) : 0.0F;
+    targetTiltDb_.store(safeTilt, std::memory_order_release);
+    targetSubBassDb_.store(safeSub, std::memory_order_release);
+}
+
+void DspProcessor::setEqualLoudness(bool enabled, float amount) noexcept {
+    targetEqualLoudnessEnabled_.store(enabled, std::memory_order_release);
+    const float safeAmt = std::isfinite(amount) ? std::clamp(amount, 0.0F, 1.0F) : 0.5F;
+    targetEqualLoudnessAmount_.store(safeAmt, std::memory_order_release);
+}
+
+void DspProcessor::setTubeWarmth(float amount) noexcept {
+    const float safeAmt = std::isfinite(amount) ? std::clamp(amount, 0.0F, 1.0F) : 0.0F;
+    targetTubeWarmth_.store(safeAmt, std::memory_order_release);
+}
+
+void DspProcessor::setChannelMode(int mode) noexcept {
+    targetChannelMode_.store(std::clamp(mode, 0, 4), std::memory_order_release);
+}
+
+void DspProcessor::setPolarityInvert(bool invert) noexcept {
+    targetPolarityInvert_.store(invert, std::memory_order_release);
+}
+
 void DspProcessor::setAbCompareBypass(bool bypass, float compensationDb) noexcept {
     abCompareBypass_.store(bypass, std::memory_order_release);
     const float safeComp = std::isfinite(compensationDb) ? std::clamp(compensationDb, -12.0F, 12.0F) : 0.0F;
@@ -394,38 +474,51 @@ void DspProcessor::setAbCompareBypass(bool bypass, float compensationDb) noexcep
 }
 
 void DspProcessor::broadcastCrossfeed(bool enabled, float intensity) {
-    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
-    for (auto* instance : clarityRegistry()) {
-        if (instance != nullptr) instance->setCrossfeed(enabled, intensity);
-    }
+    forEachDsp([=](DspProcessor* d) { d->setCrossfeed(enabled, intensity); });
+}
+
+void DspProcessor::broadcastCrossfeedTopology(int topology) {
+    forEachDsp([=](DspProcessor* d) { d->setCrossfeedTopology(topology); });
 }
 
 void DspProcessor::broadcastStereoWidth(float width) {
-    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
-    for (auto* instance : clarityRegistry()) {
-        if (instance != nullptr) instance->setStereoWidth(width);
-    }
+    forEachDsp([=](DspProcessor* d) { d->setStereoWidth(width); });
 }
 
 void DspProcessor::broadcastChannelBalance(float balanceDb) {
-    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
-    for (auto* instance : clarityRegistry()) {
-        if (instance != nullptr) instance->setChannelBalance(balanceDb);
-    }
+    forEachDsp([=](DspProcessor* d) { d->setChannelBalance(balanceDb); });
 }
 
 void DspProcessor::broadcastNightMode(bool enabled) {
-    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
-    for (auto* instance : clarityRegistry()) {
-        if (instance != nullptr) instance->setNightMode(enabled);
-    }
+    forEachDsp([=](DspProcessor* d) { d->setNightMode(enabled); });
+}
+
+void DspProcessor::broadcastPreampTrimDb(float trimDb) {
+    forEachDsp([=](DspProcessor* d) { d->setPreampTrimDb(trimDb); });
+}
+
+void DspProcessor::broadcastToneControls(float tiltDb, float subBassDb) {
+    forEachDsp([=](DspProcessor* d) { d->setToneControls(tiltDb, subBassDb); });
+}
+
+void DspProcessor::broadcastEqualLoudness(bool enabled, float amount) {
+    forEachDsp([=](DspProcessor* d) { d->setEqualLoudness(enabled, amount); });
+}
+
+void DspProcessor::broadcastTubeWarmth(float amount) {
+    forEachDsp([=](DspProcessor* d) { d->setTubeWarmth(amount); });
+}
+
+void DspProcessor::broadcastChannelMode(int mode) {
+    forEachDsp([=](DspProcessor* d) { d->setChannelMode(mode); });
+}
+
+void DspProcessor::broadcastPolarityInvert(bool invert) {
+    forEachDsp([=](DspProcessor* d) { d->setPolarityInvert(invert); });
 }
 
 void DspProcessor::broadcastAbCompare(bool bypass, float compensationDb) {
-    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
-    for (auto* instance : clarityRegistry()) {
-        if (instance != nullptr) instance->setAbCompareBypass(bypass, compensationDb);
-    }
+    forEachDsp([=](DspProcessor* d) { d->setAbCompareBypass(bypass, compensationDb); });
 }
 
 bool DspProcessor::readTelemetry(float* out, std::size_t count) noexcept {
@@ -436,8 +529,9 @@ bool DspProcessor::readTelemetry(float* out, std::size_t count) noexcept {
     out[2] = telemetryPeakL_.load(std::memory_order_relaxed);
     out[3] = telemetryPeakR_.load(std::memory_order_relaxed);
     out[4] = telemetryReductionDb_.load(std::memory_order_relaxed);
+    out[5] = telemetryCrestDb_.load(std::memory_order_relaxed);
     for (std::size_t i = 0; i < kSpectrumBandCount; ++i) {
-        out[5 + i] = telemetryBands_[i].load(std::memory_order_relaxed);
+        out[6 + i] = telemetryBands_[i].load(std::memory_order_relaxed);
     }
     return telemetryEpoch_.load(std::memory_order_relaxed) > 0U;
 }
@@ -485,6 +579,7 @@ void DspProcessor::updateTelemetry(
             ++counted;
         }
         for (std::size_t b = 0; b < kSpectrumBandCount; ++b) {
+            if (kSpectrumBandFreqsHz[b] >= sampleRate_ * 0.45) continue;
             const float filtered = analyzerFilters_[b].tick(mono, 0);
             const float mag = std::abs(filtered);
             analyzerEnv_[b] = mag > analyzerEnv_[b]
@@ -493,14 +588,26 @@ void DspProcessor::updateTelemetry(
         }
     }
     const float invCount = counted > 0 ? (1.0F / static_cast<float>(counted)) : 1.0F;
-    telemetryRmsL_.store(static_cast<float>(std::sqrt(sumSqL * invCount)), std::memory_order_relaxed);
-    telemetryRmsR_.store(static_cast<float>(std::sqrt(sumSqR * invCount)), std::memory_order_relaxed);
+    const float rmsL = static_cast<float>(std::sqrt(sumSqL * invCount));
+    const float rmsR = static_cast<float>(std::sqrt(sumSqR * invCount));
+    const float maxRms = std::max(rmsL, rmsR);
+    const float maxPeak = std::max(peakL, peakR);
+    const float crestDb = (maxRms > 1.0e-5F && maxPeak > maxRms)
+        ? std::clamp(20.0F * std::log10(maxPeak / maxRms), 0.0F, 36.0F)
+        : 0.0F;
+    telemetryRmsL_.store(rmsL, std::memory_order_relaxed);
+    telemetryRmsR_.store(rmsR, std::memory_order_relaxed);
     telemetryPeakL_.store(peakL, std::memory_order_relaxed);
     telemetryPeakR_.store(peakR, std::memory_order_relaxed);
     telemetryReductionDb_.store(std::max(0.0F, reductionDb), std::memory_order_relaxed);
+    telemetryCrestDb_.store(crestDb, std::memory_order_relaxed);
     for (std::size_t b = 0; b < kSpectrumBandCount; ++b) {
-        analyzerFilters_[b].settle();
-        telemetryBands_[b].store(std::clamp(analyzerEnv_[b] * 2.2F, 0.0F, 1.0F), std::memory_order_relaxed);
+        if (kSpectrumBandFreqsHz[b] >= sampleRate_ * 0.45) {
+            telemetryBands_[b].store(0.0F, std::memory_order_relaxed);
+        } else {
+            analyzerFilters_[b].settle();
+            telemetryBands_[b].store(std::clamp(analyzerEnv_[b] * 2.4F, 0.0F, 1.0F), std::memory_order_relaxed);
+        }
     }
     telemetryEpoch_.fetch_add(1U, std::memory_order_relaxed);
     const std::int32_t prev = telemetryActiveCounter_.load(std::memory_order_relaxed);
@@ -571,9 +678,18 @@ void DspProcessor::process(
         ? 1.0F
         : 0.0F;
     const float crossfeedTarget = targetCrossfeedEnabled_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
+    const int desiredCfTopology = std::clamp(targetCrossfeedTopology_.load(std::memory_order_acquire), 0, 2);
     const float widthTarget = std::clamp(targetStereoWidth_.load(std::memory_order_acquire), 0.50F, 1.50F);
     const float balanceTarget = std::clamp(targetBalanceDb_.load(std::memory_order_acquire), -6.0F, 6.0F);
     const float nightTarget = targetNightMode_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
+    const float preampTrimTarget = std::clamp(targetPreampTrimDb_.load(std::memory_order_acquire), -12.0F, 6.0F);
+    const float tiltTarget = std::clamp(targetTiltDb_.load(std::memory_order_acquire), -4.0F, 4.0F);
+    const float subBassTarget = std::clamp(targetSubBassDb_.load(std::memory_order_acquire), -6.0F, 6.0F);
+    const float isoTarget = targetEqualLoudnessEnabled_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
+    const float isoAmtTarget = std::clamp(targetEqualLoudnessAmount_.load(std::memory_order_acquire), 0.0F, 1.0F);
+    const float tubeTarget = std::clamp(targetTubeWarmth_.load(std::memory_order_acquire), 0.0F, 1.0F);
+    const int channelMode = std::clamp(targetChannelMode_.load(std::memory_order_acquire), 0, 4);
+    const bool polarityInvert = targetPolarityInvert_.load(std::memory_order_acquire);
     const float abDryTarget = abBypassTargeted ? 1.0F : 0.0F;
     const float abCompGainTarget = abBypassTargeted
         ? std::pow(10.0F, std::clamp(abCompareCompDb_.load(std::memory_order_acquire), -12.0F, 12.0F) / 20.0F)
@@ -605,12 +721,24 @@ void DspProcessor::process(
         std::abs(widthTarget - 1.0F) >= 0.001F ||
         std::abs(balanceTarget) >= 0.005F ||
         nightTarget > 0.0F ||
+        std::abs(preampTrimTarget) >= 0.005F ||
+        std::abs(tiltTarget) >= 0.005F ||
+        std::abs(subBassTarget) >= 0.005F ||
+        isoTarget > 0.0F ||
+        tubeTarget > 0.001F ||
+        channelMode != 0 ||
+        polarityInvert ||
         abDryTarget > 0.0F;
     const bool enhancementStateActive = currentWet_ > 0.0F ||
         currentCrossfeedWet_ > 0.0F ||
         std::abs(currentStereoWidth_ - 1.0F) >= 0.001F ||
         std::abs(currentBalanceDb_) >= 0.005F ||
         currentNightWet_ > 0.0F ||
+        std::abs(currentPreampTrimDb_) >= 0.005F ||
+        std::abs(currentTiltDb_) >= 0.005F ||
+        std::abs(currentSubBassDb_) >= 0.005F ||
+        currentIsoWet_ > 0.0F ||
+        currentTubeWarmth_ > 0.001F ||
         currentAbDryWet_ > 0.0F ||
         activeEqualizerBands_ != 0U ||
         std::abs(currentPreampGain_ - 1.0F) >= 0.00001F ||
@@ -629,16 +757,18 @@ void DspProcessor::process(
         return;
     }
 
-    // Reconfigure BS2B crossfeed if user adjusted intensity slider.
+    // Reconfigure crossfeed if intensity or topology changed.
     const float desiredCfIntensity = std::clamp(
         targetCrossfeedIntensity_.load(std::memory_order_acquire), 0.0F, 1.0F);
-    if (std::abs(desiredCfIntensity - appliedCrossfeedIntensity_) > 0.01F) {
+    if (std::abs(desiredCfIntensity - appliedCrossfeedIntensity_) > 0.01F ||
+        desiredCfTopology != appliedCrossfeedTopology_) {
         appliedCrossfeedIntensity_ = desiredCfIntensity;
-        crossfeed_.configure(
-            sampleRate_,
-            650.0 + static_cast<double>(desiredCfIntensity) * 200.0,
-            3.0 + static_cast<double>(desiredCfIntensity) * 3.0);
+        appliedCrossfeedTopology_ = desiredCfTopology;
+        reconfigureCrossfeed(appliedCrossfeedTopology_, appliedCrossfeedIntensity_);
     }
+    const std::size_t cfItdFrames = (appliedCrossfeedTopology_ == 2)
+        ? static_cast<std::size_t>(std::clamp<long>(std::llround(sampleRate_ * 0.0003), 1L, 240L))
+        : 0U;
 
     // Once per block: an acquire load per frame is a barrier on ARM.
     const float targetClarityMix = targetClarityWet_.load(std::memory_order_acquire);
@@ -658,6 +788,20 @@ void DspProcessor::process(
             currentNightWet_ = std::min(nightTarget, currentNightWet_ + rampPerFrame_);
         } else if (currentNightWet_ > nightTarget) {
             currentNightWet_ = std::max(nightTarget, currentNightWet_ - rampPerFrame_);
+        }
+        if (currentIsoWet_ < isoTarget) {
+            currentIsoWet_ = std::min(isoTarget, currentIsoWet_ + rampPerFrame_);
+        } else if (currentIsoWet_ > isoTarget) {
+            currentIsoWet_ = std::max(isoTarget, currentIsoWet_ - rampPerFrame_);
+        }
+        if (std::abs(preampTrimTarget - currentPreampTrimDb_) > 0.002F) {
+            currentPreampTrimDb_ += (preampTrimTarget - currentPreampTrimDb_) * equalizerGainSmoothing_;
+            if (std::abs(preampTrimTarget - currentPreampTrimDb_) < 0.005F) currentPreampTrimDb_ = preampTrimTarget;
+            preampTrimGain_ = std::pow(10.0F, currentPreampTrimDb_ / 20.0F);
+        }
+        if (std::abs(tubeTarget - currentTubeWarmth_) > 0.0005F) {
+            currentTubeWarmth_ += (tubeTarget - currentTubeWarmth_) * equalizerGainSmoothing_;
+            if (std::abs(tubeTarget - currentTubeWarmth_) < 0.001F) currentTubeWarmth_ = tubeTarget;
         }
         if (currentAbDryWet_ < abDryTarget) {
             currentAbDryWet_ = std::min(abDryTarget, currentAbDryWet_ + abRampPerFrame);
@@ -783,6 +927,28 @@ void DspProcessor::process(
                     applyClarityTrim(stage, trimCurrent);
                 }
             }
+            if (std::abs(subBassTarget - currentSubBassDb_) > 0.002F) {
+                currentSubBassDb_ += (subBassTarget - currentSubBassDb_) * equalizerGainSmoothing_;
+                if (std::abs(subBassTarget - currentSubBassDb_) < 0.005F) currentSubBassDb_ = subBassTarget;
+                if (std::abs(currentSubBassDb_ - appliedSubBassDb_) > 0.01F) {
+                    appliedSubBassDb_ = currentSubBassDb_;
+                    toneSubShelf_.setLowShelf(sampleRate_, 55.0, 0.707, static_cast<double>(appliedSubBassDb_));
+                }
+            }
+            if (std::abs(tiltTarget - currentTiltDb_) > 0.002F) {
+                currentTiltDb_ += (tiltTarget - currentTiltDb_) * equalizerGainSmoothing_;
+                if (std::abs(tiltTarget - currentTiltDb_) < 0.005F) currentTiltDb_ = tiltTarget;
+                if (std::abs(currentTiltDb_ - appliedTiltDb_) > 0.01F) {
+                    appliedTiltDb_ = currentTiltDb_;
+                    toneTiltLow_.setLowShelf(sampleRate_, 350.0, 0.65, -0.5 * static_cast<double>(appliedTiltDb_));
+                    toneTiltHigh_.setHighShelf(sampleRate_, 1400.0, 0.65, 0.5 * static_cast<double>(appliedTiltDb_));
+                }
+            }
+            if (std::abs(isoAmtTarget - appliedIsoAmount_) > 0.01F) {
+                appliedIsoAmount_ = isoAmtTarget;
+                isoLowShelf_.setLowShelf(sampleRate_, 85.0, 0.7, 6.5 * static_cast<double>(appliedIsoAmount_));
+                isoHighShelf_.setHighShelf(sampleRate_, 11500.0, 0.7, 3.0 * static_cast<double>(appliedIsoAmount_));
+            }
             equalizerUpdateCountdown_ = kEqCoefficientIntervalFrames - 1;
         }
 
@@ -797,7 +963,7 @@ void DspProcessor::process(
         dcXPrev_[0] = dcInputLeft;
         dcYPrev_[0] = std::isfinite(dcOutputLeft) ? dcOutputLeft : 0.0;
         const float rawDryLeft = static_cast<float>(dcYPrev_[0]);
-        float equalizedLeft = rawDryLeft * currentPreampGain_;
+        float equalizedLeft = rawDryLeft * currentPreampGain_ * preampTrimGain_;
         float rawDryRight;
         float equalizedRight;
         if (channelCount == 2) {
@@ -808,10 +974,28 @@ void DspProcessor::process(
             dcXPrev_[1] = dcInputRight;
             dcYPrev_[1] = std::isfinite(dcOutputRight) ? dcOutputRight : 0.0;
             rawDryRight = static_cast<float>(dcYPrev_[1]);
-            equalizedRight = rawDryRight * currentPreampGain_;
+            equalizedRight = rawDryRight * currentPreampGain_ * preampTrimGain_;
         } else {
             rawDryRight = rawDryLeft;
             equalizedRight = equalizedLeft;
+        }
+        if (std::abs(currentSubBassDb_) >= 0.005F) {
+            equalizedLeft = toneSubShelf_.tick(equalizedLeft, 0);
+            if (channelCount == 2) equalizedRight = toneSubShelf_.tick(equalizedRight, 1);
+            else equalizedRight = equalizedLeft;
+        }
+        if (std::abs(currentTiltDb_) >= 0.005F) {
+            equalizedLeft = toneTiltHigh_.tick(toneTiltLow_.tick(equalizedLeft, 0), 0);
+            if (channelCount == 2) equalizedRight = toneTiltHigh_.tick(toneTiltLow_.tick(equalizedRight, 1), 1);
+            else equalizedRight = equalizedLeft;
+        }
+        if (currentIsoWet_ > 0.0F) {
+            const float isoL = isoHighShelf_.tick(isoLowShelf_.tick(equalizedLeft, 0), 0);
+            const float isoR = channelCount == 2
+                ? isoHighShelf_.tick(isoLowShelf_.tick(equalizedRight, 1), 1)
+                : isoL;
+            equalizedLeft += (isoL - equalizedLeft) * currentIsoWet_;
+            equalizedRight += (isoR - equalizedRight) * currentIsoWet_;
         }
         if (activeEqualizerBands_ != 0U) {
             for (std::size_t band = 0; band < kEqualizerBandCount; ++band) {
@@ -896,13 +1080,57 @@ void DspProcessor::process(
             outputRight = mid - side;
         }
 
-        // Opt-in Binaural Crossfeed (BS2B-style, safe when enabled for headphones)
+        // Opt-in Binaural Crossfeed (BS2B Chu Moy / Jan Meier / Speaker ITD 300 us)
         if (crossfeedChainActive_ && channelCount == 2) {
             float cfLeft = outputLeft;
             float cfRight = outputRight;
             crossfeed_.process(cfLeft, cfRight);
+            if (cfItdFrames > 0U) {
+                const std::size_t rIdx = (cfDelayWrite_ + 256U - cfItdFrames) % 256U;
+                const float delL = cfDelayL_[rIdx];
+                const float delR = cfDelayR_[rIdx];
+                cfDelayL_[cfDelayWrite_] = cfLeft - outputLeft;
+                cfDelayR_[cfDelayWrite_] = cfRight - outputRight;
+                cfDelayWrite_ = (cfDelayWrite_ + 1U) % 256U;
+                cfLeft = outputLeft + delL;
+                cfRight = outputRight + delR;
+            }
             outputLeft += (cfLeft - outputLeft) * currentCrossfeedWet_;
             outputRight += (cfRight - outputRight) * currentCrossfeedWet_;
+        }
+
+        // Harmonic Tube Warmth (even-order waveshaping with running DC removal)
+        if (currentTubeWarmth_ > 0.001F) {
+            const float drive = currentTubeWarmth_ * 0.22F;
+            auto warm = [&](float s, std::size_t ch) noexcept -> float {
+                const float shaped = s + drive * (s * s - 0.18F * s * s * s);
+                tubeDc_[ch] += (shaped - s - tubeDc_[ch]) * 0.0005F;
+                return (shaped - tubeDc_[ch]) * (1.0F / (1.0F + 0.04F * currentTubeWarmth_));
+            };
+            outputLeft = warm(outputLeft, 0);
+            if (channelCount == 2) outputRight = warm(outputRight, 1);
+            else outputRight = outputLeft;
+        }
+
+        // Channel Routing & Absolute Polarity (0=Stereo, 1=Mono, 2=Left, 3=Right, 4=Swap)
+        if (channelCount == 2 && channelMode != 0) {
+            const float l = outputLeft;
+            const float r = outputRight;
+            switch (channelMode) {
+                case 1: {
+                    const float m = 0.5F * (l + r);
+                    outputLeft = m; outputRight = m;
+                    break;
+                }
+                case 2: outputRight = l; break;
+                case 3: outputLeft = r; break;
+                case 4: outputLeft = r; outputRight = l; break;
+                default: break;
+            }
+        }
+        if (polarityInvert) {
+            outputLeft = -outputLeft;
+            outputRight = -outputRight;
         }
 
         // Night Mode: gentle 2.5:1 RMS/peak leveling above -18 dBFS + 3 dB makeup
@@ -1010,7 +1238,8 @@ void DspProcessor::process(
     crossfeed_.settle();
     for (auto& band : equalizerBands_) band.settle();
     for (Biquad* filter : {&subBassHighPass_, &bassFoundation_, &lowMidSeparation_, &boxinessControl_,
-             &presenceDetail_, &airDetail_, &monoBassFilter_, &airExciterFilter_}) {
+             &presenceDetail_, &airDetail_, &monoBassFilter_, &airExciterFilter_,
+             &toneSubShelf_, &toneTiltLow_, &toneTiltHigh_, &isoLowShelf_, &isoHighShelf_}) {
         filter->settle();
     }
 
@@ -1092,6 +1321,29 @@ DspProcessor::Biquad DspProcessor::Biquad::peaking(
     return filter;
 }
 
+DspProcessor::Biquad DspProcessor::Biquad::lowShelf(
+    double sampleRate,
+    double frequency,
+    double slope,
+    double gainDb) noexcept {
+    Biquad filter;
+    const double omega = 2.0 * kPi * safeFrequency(sampleRate, frequency) / sampleRate;
+    const double cosine = std::cos(omega);
+    const double sine = std::sin(omega);
+    const double amplitude = std::pow(10.0, gainDb / 40.0);
+    const double safeSlope = std::clamp(slope, 0.1, 1.0);
+    const double alpha = (sine * 0.5) * std::sqrt(
+        (amplitude + 1.0 / amplitude) * (1.0 / safeSlope - 1.0) + 2.0);
+    const double beta = 2.0 * std::sqrt(amplitude) * alpha;
+    const double a0 = (amplitude + 1.0) + (amplitude - 1.0) * cosine + beta;
+    filter.b0 = amplitude * ((amplitude + 1.0) - (amplitude - 1.0) * cosine + beta) / a0;
+    filter.b1 = 2.0 * amplitude * ((amplitude - 1.0) - (amplitude + 1.0) * cosine) / a0;
+    filter.b2 = amplitude * ((amplitude + 1.0) - (amplitude - 1.0) * cosine - beta) / a0;
+    filter.a1 = -2.0 * ((amplitude - 1.0) + (amplitude + 1.0) * cosine) / a0;
+    filter.a2 = ((amplitude + 1.0) + (amplitude - 1.0) * cosine - beta) / a0;
+    return filter;
+}
+
 DspProcessor::Biquad DspProcessor::Biquad::highShelf(
     double sampleRate,
     double frequency,
@@ -1127,6 +1379,19 @@ void DspProcessor::Biquad::setPeaking(
     double q,
     double gainDb) noexcept {
     const Biquad coefficients = peaking(sampleRate, frequency, q, gainDb);
+    b0 = coefficients.b0;
+    b1 = coefficients.b1;
+    b2 = coefficients.b2;
+    a1 = coefficients.a1;
+    a2 = coefficients.a2;
+}
+
+void DspProcessor::Biquad::setLowShelf(
+    double sampleRate,
+    double frequency,
+    double slope,
+    double gainDb) noexcept {
+    const Biquad coefficients = lowShelf(sampleRate, frequency, slope, gainDb);
     b0 = coefficients.b0;
     b1 = coefficients.b1;
     b2 = coefficients.b2;

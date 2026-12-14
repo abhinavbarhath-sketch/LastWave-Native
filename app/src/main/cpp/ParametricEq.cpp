@@ -36,6 +36,7 @@ constexpr double kPi = 3.1415926535897932384626433832795;
 struct SharedConfig final {
     std::atomic<std::uint32_t> revision{0};
     std::atomic<bool> enabled{false};
+    std::atomic<int> ditherMode{1};
     std::atomic<float> preampDb{0.0F};
     std::atomic<std::int32_t> count{0};
     std::array<std::atomic<std::int32_t>, ParametricEq::kMaxFilters> types{};
@@ -121,6 +122,10 @@ bool ParametricEq::isEngaged() noexcept {
     return false;
 }
 
+void ParametricEq::setDitherMode(int mode) noexcept {
+    shared().ditherMode.store(std::clamp(mode, 0, 2), std::memory_order_release);
+}
+
 void ParametricEq::configure(double sampleRate, std::int32_t channels) noexcept {
     sampleRate_ = std::max(sampleRate, 8000.0);
     channels_ = std::clamp<std::int32_t>(channels, 1, static_cast<std::int32_t>(kMaxChannels));
@@ -132,6 +137,7 @@ void ParametricEq::configure(double sampleRate, std::int32_t channels) noexcept 
 void ParametricEq::reset() noexcept {
     for (auto& state : z1_) state.fill(0.0);
     for (auto& state : z2_) state.fill(0.0);
+    ditherError_.fill(0.0F);
 }
 
 void ParametricEq::syncConfiguration() noexcept {
@@ -222,6 +228,7 @@ bool ParametricEq::processPcm(std::uint8_t* data, std::size_t byteCount, std::in
         case kPcmFloat: bytesPerSample = 4; break;
         default: return false;
     }
+    const int ditherMode = shared().ditherMode.load(std::memory_order_acquire);
     const std::size_t frameBytes = bytesPerSample * channels;
     const std::size_t frames = byteCount / frameBytes;
     for (std::size_t frame = 0; frame < frames; ++frame) {
@@ -234,14 +241,20 @@ bool ParametricEq::processPcm(std::uint8_t* data, std::size_t byteCount, std::in
                     std::memcpy(&raw, p, sizeof(raw));
                     const float in = static_cast<float>(raw) / 32768.0F;
                     float out = tick(in, ch);
-                    // TPDF dither (+-1 LSB) before requantizing to 16 bits.
-                    ditherState_ = ditherState_ * 1664525U + 1013904223U;
-                    const float r1 = static_cast<float>(ditherState_ >> 8) / 16777216.0F;
-                    ditherState_ = ditherState_ * 1664525U + 1013904223U;
-                    const float r2 = static_cast<float>(ditherState_ >> 8) / 16777216.0F;
-                    const float scaled = out * 32768.0F + (r1 - r2);
-                    const float rounded = std::isfinite(scaled) ? std::nearbyint(scaled) : 0.0F;
-                    const auto value = static_cast<std::int16_t>(std::clamp(rounded, -32768.0F, 32767.0F));
+                    float dither = 0.0F;
+                    if (ditherMode != 0) {
+                        ditherState_ = ditherState_ * 1664525U + 1013904223U;
+                        const float r1 = static_cast<float>(ditherState_ >> 8) / 16777216.0F;
+                        ditherState_ = ditherState_ * 1664525U + 1013904223U;
+                        const float r2 = static_cast<float>(ditherState_ >> 8) / 16777216.0F;
+                        dither = r1 - r2;
+                    }
+                    const float target = out * 32768.0F + (ditherMode == 2 ? ditherError_[ch] * 0.5F : 0.0F);
+                    const float quantized = std::isfinite(target + dither) ? std::nearbyint(target + dither) : 0.0F;
+                    ditherError_[ch] = (ditherMode == 2 && std::isfinite(target - quantized))
+                        ? std::clamp(target - quantized, -2.0F, 2.0F)
+                        : 0.0F;
+                    const auto value = static_cast<std::int16_t>(std::clamp(quantized, -32768.0F, 32767.0F));
                     std::memcpy(p, &value, sizeof(value));
                     break;
                 }

@@ -165,7 +165,7 @@ object PeqMath {
     fun roundTo(value: Double, step: Double): Double = floor(value / step + 0.5) * step
 }
 
-/** Reads and writes the AutoEQ / Equalizer APO "ParametricEQ.txt" format. */
+/** Reads and writes AutoEQ / Equalizer APO "ParametricEQ.txt" and Wavelet GraphicEq text. */
 object ParametricEqText {
     private val PREAMP = Regex("""^\s*Preamp:\s*([-+]?\d+(?:\.\d+)?)\s*dB""", RegexOption.IGNORE_CASE)
     private val FILTER = Regex(
@@ -173,12 +173,18 @@ object ParametricEqText {
             """(?:\s+Gain\s+([-+]?\d+(?:\.\d+)?)\s*dB)?(?:\s+Q\s+([-+]?\d+(?:\.\d+)?))?""",
         RegexOption.IGNORE_CASE,
     )
+    private val GRAPHIC_EQ = Regex("""^\s*GraphicEq:\s*(.+)$""", RegexOption.IGNORE_CASE)
 
     fun parse(text: String): PeqSettings? {
         var preamp = 0.0
         val filters = mutableListOf<PeqFilter>()
-        for (line in text.lineSequence()) {
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.substringBefore('#').trim()
+            if (line.isEmpty()) continue
             PREAMP.find(line)?.let { preamp = it.groupValues[1].toDouble() }
+            GRAPHIC_EQ.find(line)?.let { gMatch ->
+                return parseWaveletGraphicEq(gMatch.groupValues[1], preampOverride = preamp.takeIf { it != 0.0 })
+            }
             val match = FILTER.find(line) ?: continue
             val type = PeqFilterType.fromCode(match.groupValues[2]) ?: continue
             val fc = match.groupValues[3].toDoubleOrNull() ?: continue
@@ -195,6 +201,38 @@ object ParametricEqText {
         }
         if (filters.isEmpty()) return null
         return PeqSettings(preampDb = preamp, filters = filters)
+    }
+
+    private fun parseWaveletGraphicEq(body: String, preampOverride: Double?): PeqSettings? {
+        val points = body.split(';')
+            .mapNotNull { entry ->
+                val parts = entry.trim().split(Regex("""\s+"""))
+                if (parts.size < 2) return@mapNotNull null
+                val hz = parts[0].toDoubleOrNull()?.takeIf { it in 10.0..24000.0 } ?: return@mapNotNull null
+                val db = parts[1].toDoubleOrNull()?.coerceIn(-24.0, 24.0) ?: return@mapNotNull null
+                hz to db
+            }
+            .sortedBy { it.first }
+        if (points.size < 3) return null
+        val step = kotlin.math.max(1.0, points.size.toDouble() / PeqSettings.MAX_FILTERS.toDouble())
+        val sampled = mutableListOf<PeqFilter>()
+        var idx = 0.0
+        while (idx < points.size && sampled.size < PeqSettings.MAX_FILTERS) {
+            val (hz, db) = points[idx.toInt().coerceIn(0, points.lastIndex)]
+            if (kotlin.math.abs(db) >= 0.05) {
+                sampled += PeqFilter(
+                    type = PeqFilterType.PEAKING,
+                    frequencyHz = hz,
+                    gainDb = PeqMath.roundTo(db, 0.1),
+                    q = 1.41,
+                    enabled = true,
+                )
+            }
+            idx += step
+        }
+        if (sampled.isEmpty()) return null
+        val preamp = preampOverride ?: PeqMath.autoPreampDb(sampled)
+        return PeqSettings(preampDb = preamp, filters = sampled)
     }
 
     fun format(settings: PeqSettings): String = buildString {

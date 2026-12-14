@@ -73,6 +73,9 @@ public:
     /** True when a published, enabled configuration has at least one active filter or a preamp. */
     static bool isEngaged() noexcept;
 
+    /** Controls 16-bit requantization dither: 0 = none, 1 = TPDF, 2 = noise-shaped. */
+    static void setDitherMode(int mode) noexcept;
+
     void configure(double sampleRate, std::int32_t channels) noexcept;
     void reset() noexcept;
 
@@ -138,6 +141,7 @@ private:
     std::array<std::int32_t, kMaxFilters> slotSource_{
         -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     std::uint32_t ditherState_{0x12345678U};
+    std::array<float, kMaxChannels> ditherError_{};
 };
 
 }  // namespace lastwave::audio

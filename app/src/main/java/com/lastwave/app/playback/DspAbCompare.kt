@@ -20,8 +20,11 @@ object DspAbCompare {
         eq: EqualizerSettings,
         clarityEnabled: Boolean,
         nightModeEnabled: Boolean,
+        preampTrimDb: Float = 0f,
+        toneSubBassDb: Float = 0f,
+        equalLoudnessAmount: Float = 0f,
     ): Float {
-        var totalDb = 0f
+        var totalDb = preampTrimDb
         if (eq.enabled && eq.gainsDb.isNotEmpty()) {
             // Weight midrange & vocal presence bands slightly higher (BS.1770 curve proxy)
             // and account for static headroom reduction when positive peak exceeds ~1 dB.
@@ -51,13 +54,20 @@ object DspAbCompare {
         if (nightModeEnabled) {
             totalDb += 3.0f
         }
+        totalDb += toneSubBassDb * 0.25f
+        totalDb += equalLoudnessAmount.coerceIn(0f, 1f) * 2.2f
         return totalDb.coerceIn(-12f, 12f)
     }
 
-    fun estimateProcessedGainDb(eq: EqualizerSettings, misc: MiscSettings): Float =
-        estimateProcessedGainDb(
+    fun estimateProcessedGainDb(eq: EqualizerSettings, misc: MiscSettings): Float {
+        val active = !misc.isBitPerfectEnabled
+        return estimateProcessedGainDb(
             eq = eq,
-            clarityEnabled = misc.isStudioMasterClarityEnabled && !misc.isBitPerfectEnabled,
-            nightModeEnabled = misc.nightModeEnabled && !misc.isBitPerfectEnabled,
+            clarityEnabled = misc.isStudioMasterClarityEnabled && active,
+            nightModeEnabled = misc.nightModeEnabled && active,
+            preampTrimDb = if (active) misc.preampTrimDb else 0f,
+            toneSubBassDb = if (active) misc.toneSubBassDb else 0f,
+            equalLoudnessAmount = if (active && misc.equalLoudnessEnabled) misc.equalLoudnessAmount else 0f,
         )
+    }
 }

@@ -69,13 +69,20 @@ public:
     // independent of the on/off toggle. The toggle state itself is kept,
     // so clearing the flag restores the previous mix without clicks.
     void setClarityAtmosBypass(bool bypass) noexcept;
-    static constexpr std::size_t kSpectrumBandCount = 8;
-    static constexpr std::size_t kTelemetryCount = 5 + kSpectrumBandCount; // rmsL, rmsR, peakL, peakR, reductionDb, 8 bands
+    static constexpr std::size_t kSpectrumBandCount = 16;
+    static constexpr std::size_t kTelemetryCount = 6 + kSpectrumBandCount; // rmsL, rmsR, peakL, peakR, reductionDb, crestFactorDb, 16 bands
 
     void setCrossfeed(bool enabled, float intensity) noexcept;
+    void setCrossfeedTopology(int topology) noexcept;
     void setStereoWidth(float width) noexcept;
     void setChannelBalance(float balanceDb) noexcept;
     void setNightMode(bool enabled) noexcept;
+    void setPreampTrimDb(float trimDb) noexcept;
+    void setToneControls(float tiltDb, float subBassDb) noexcept;
+    void setEqualLoudness(bool enabled, float amount) noexcept;
+    void setTubeWarmth(float amount) noexcept;
+    void setChannelMode(int mode) noexcept;
+    void setPolarityInvert(bool invert) noexcept;
     void setAbCompareBypass(bool bypass, float compensationDb) noexcept;
     bool readTelemetry(float* out, std::size_t count) noexcept;
 
@@ -88,9 +95,16 @@ public:
     static void broadcastClarityPreset(int preset);
     static void broadcastClarityAtmosBypass(bool bypass);
     static void broadcastCrossfeed(bool enabled, float intensity);
+    static void broadcastCrossfeedTopology(int topology);
     static void broadcastStereoWidth(float width);
     static void broadcastChannelBalance(float balanceDb);
     static void broadcastNightMode(bool enabled);
+    static void broadcastPreampTrimDb(float trimDb);
+    static void broadcastToneControls(float tiltDb, float subBassDb);
+    static void broadcastEqualLoudness(bool enabled, float amount);
+    static void broadcastTubeWarmth(float amount);
+    static void broadcastChannelMode(int mode);
+    static void broadcastPolarityInvert(bool invert);
     static void broadcastAbCompare(bool bypass, float compensationDb);
     static bool broadcastReadTelemetry(float* out, std::size_t count);
     void process(
@@ -123,6 +137,11 @@ private:
             double frequency,
             double q,
             double gainDb) noexcept;
+        static Biquad lowShelf(
+            double sampleRate,
+            double frequency,
+            double slope,
+            double gainDb) noexcept;
         static Biquad highShelf(
             double sampleRate,
             double frequency,
@@ -132,6 +151,11 @@ private:
             double sampleRate,
             double frequency,
             double q,
+            double gainDb) noexcept;
+        void setLowShelf(
+            double sampleRate,
+            double frequency,
+            double slope,
             double gainDb) noexcept;
         void setHighShelf(
             double sampleRate,
@@ -268,9 +292,14 @@ private:
     Crossfeed crossfeed_{};
     std::atomic<bool> targetCrossfeedEnabled_{false};
     std::atomic<float> targetCrossfeedIntensity_{0.5F};
+    std::atomic<int> targetCrossfeedTopology_{0};
     float currentCrossfeedWet_{0.0F};
     float appliedCrossfeedIntensity_{0.5F};
+    int appliedCrossfeedTopology_{0};
     bool crossfeedChainActive_{false};
+    std::array<float, 256> cfDelayL_{};
+    std::array<float, 256> cfDelayR_{};
+    std::size_t cfDelayWrite_{0};
 
     std::atomic<float> targetStereoWidth_{1.0F};
     float currentStereoWidth_{1.0F};
@@ -287,6 +316,34 @@ private:
     float nightRelease_{0.0005F};
     bool nightChainActive_{false};
 
+    std::atomic<float> targetPreampTrimDb_{0.0F};
+    float currentPreampTrimDb_{0.0F};
+    float preampTrimGain_{1.0F};
+
+    std::atomic<float> targetTiltDb_{0.0F};
+    std::atomic<float> targetSubBassDb_{0.0F};
+    float currentTiltDb_{0.0F};
+    float currentSubBassDb_{0.0F};
+    float appliedTiltDb_{0.0F};
+    float appliedSubBassDb_{0.0F};
+    Biquad toneSubShelf_{};
+    Biquad toneTiltLow_{};
+    Biquad toneTiltHigh_{};
+
+    std::atomic<bool> targetEqualLoudnessEnabled_{false};
+    std::atomic<float> targetEqualLoudnessAmount_{0.5F};
+    float currentIsoWet_{0.0F};
+    float appliedIsoAmount_{0.5F};
+    Biquad isoLowShelf_{};
+    Biquad isoHighShelf_{};
+
+    std::atomic<float> targetTubeWarmth_{0.0F};
+    float currentTubeWarmth_{0.0F};
+    std::array<float, 2> tubeDc_{};
+
+    std::atomic<int> targetChannelMode_{0};
+    std::atomic<bool> targetPolarityInvert_{false};
+
     std::atomic<bool> abCompareBypass_{false};
     std::atomic<float> abCompareCompDb_{0.0F};
     float currentAbDryWet_{0.0F};
@@ -302,9 +359,12 @@ private:
     std::atomic<float> telemetryPeakL_{0.0F};
     std::atomic<float> telemetryPeakR_{0.0F};
     std::atomic<float> telemetryReductionDb_{0.0F};
+    std::atomic<float> telemetryCrestDb_{0.0F};
     std::array<std::atomic<float>, kSpectrumBandCount> telemetryBands_{};
     std::array<Biquad, kSpectrumBandCount> analyzerFilters_{};
     std::array<float, kSpectrumBandCount> analyzerEnv_{};
+
+    void reconfigureCrossfeed(int topology, float intensity) noexcept;
 
     void updateTelemetry(const float* samples, std::int32_t frameCount, std::int32_t channelCount, float reductionDb) noexcept;
 

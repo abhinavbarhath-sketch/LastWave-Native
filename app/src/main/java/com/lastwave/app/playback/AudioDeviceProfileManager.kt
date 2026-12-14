@@ -55,6 +55,15 @@ data class AudioDeviceProfile(
     val stereoWidth: Float = 1.0f,
     val channelBalanceDb: Float = 0.0f,
     val nightModeEnabled: Boolean = false,
+    val crossfeedTopology: Int = 0,
+    val preampTrimDb: Float = 0.0f,
+    val toneTiltDb: Float = 0.0f,
+    val toneSubBassDb: Float = 0.0f,
+    val equalLoudnessEnabled: Boolean = false,
+    val equalLoudnessAmount: Float = 0.5f,
+    val tubeWarmth: Float = 0.0f,
+    val channelMode: Int = 0,
+    val polarityInvert: Boolean = false,
 )
 
 /**
@@ -178,21 +187,61 @@ class AudioDeviceProfileManager @Inject constructor(
                 .collect { (misc, eq, dev) ->
                     if (!misc.autoPerDeviceAudioProfiles || applyingProfile || dev == null) return@collect
                     if (activeAppliedKey != dev.key) return@collect
-                    val snapshot = AudioDeviceProfile(
-                        label = dev.label,
-                        eqEnabled = eq.enabled,
-                        eqPresetName = eq.presetName,
-                        eqGainsDb = eq.gainsDb,
-                        clarityEnabled = misc.isStudioMasterClarityEnabled,
-                        clarityPreset = misc.clarityPreset,
-                        crossfeedEnabled = misc.crossfeedEnabled,
-                        crossfeedIntensity = misc.crossfeedIntensity,
-                        stereoWidth = misc.stereoWidth,
-                        channelBalanceDb = misc.channelBalanceDb,
-                        nightModeEnabled = misc.nightModeEnabled,
-                    )
-                    saveProfile(dev.key, snapshot)
+                    saveProfile(dev.key, buildSnapshot(dev.label, eq, misc))
                 }
+        }
+    }
+
+    private fun buildSnapshot(
+        label: String,
+        eq: com.lastwave.app.data.local.EqualizerSettings,
+        misc: com.lastwave.app.data.local.MiscSettings,
+    ) = AudioDeviceProfile(
+        label = label,
+        eqEnabled = eq.enabled,
+        eqPresetName = eq.presetName,
+        eqGainsDb = eq.gainsDb,
+        clarityEnabled = misc.isStudioMasterClarityEnabled,
+        clarityPreset = misc.clarityPreset,
+        crossfeedEnabled = misc.crossfeedEnabled,
+        crossfeedIntensity = misc.crossfeedIntensity,
+        stereoWidth = misc.stereoWidth,
+        channelBalanceDb = misc.channelBalanceDb,
+        nightModeEnabled = misc.nightModeEnabled,
+        crossfeedTopology = misc.crossfeedTopology,
+        preampTrimDb = misc.preampTrimDb,
+        toneTiltDb = misc.toneTiltDb,
+        toneSubBassDb = misc.toneSubBassDb,
+        equalLoudnessEnabled = misc.equalLoudnessEnabled,
+        equalLoudnessAmount = misc.equalLoudnessAmount,
+        tubeWarmth = misc.tubeWarmth,
+        channelMode = misc.channelMode,
+        polarityInvert = misc.polarityInvert,
+    )
+
+    private suspend fun applyProfileSettings(targetProfile: AudioDeviceProfile) {
+        applyingProfile = true
+        try {
+            equalizerPreferences.applySnapshot(
+                enabled = targetProfile.eqEnabled,
+                presetName = targetProfile.eqPresetName,
+                gainsDb = targetProfile.eqGainsDb,
+            )
+            settingsPreferences.setStudioMasterClarity(targetProfile.clarityEnabled)
+            settingsPreferences.setClarityPreset(targetProfile.clarityPreset)
+            settingsPreferences.setCrossfeed(targetProfile.crossfeedEnabled, targetProfile.crossfeedIntensity)
+            settingsPreferences.setCrossfeedTopology(targetProfile.crossfeedTopology)
+            settingsPreferences.setStereoWidth(targetProfile.stereoWidth)
+            settingsPreferences.setChannelBalanceDb(targetProfile.channelBalanceDb)
+            settingsPreferences.setNightModeEnabled(targetProfile.nightModeEnabled)
+            settingsPreferences.setPreampTrimDb(targetProfile.preampTrimDb)
+            settingsPreferences.setToneControls(targetProfile.toneTiltDb, targetProfile.toneSubBassDb)
+            settingsPreferences.setEqualLoudness(targetProfile.equalLoudnessEnabled, targetProfile.equalLoudnessAmount)
+            settingsPreferences.setTubeWarmth(targetProfile.tubeWarmth)
+            settingsPreferences.setChannelMode(targetProfile.channelMode)
+            settingsPreferences.setPolarityInvert(targetProfile.polarityInvert)
+        } finally {
+            applyingProfile = false
         }
     }
 
@@ -221,70 +270,81 @@ class AudioDeviceProfileManager @Inject constructor(
         val eq = runCatching { equalizerPreferences.settings.first() }.getOrNull()
         if (prevKey != null && eq != null) {
             val prevLabel = savedProfiles.value[prevKey]?.label?.takeIf { it.isNotBlank() } ?: prevKey
-            saveProfile(
-                prevKey,
-                AudioDeviceProfile(
-                    label = prevLabel,
-                    eqEnabled = eq.enabled,
-                    eqPresetName = eq.presetName,
-                    eqGainsDb = eq.gainsDb,
-                    clarityEnabled = misc.isStudioMasterClarityEnabled,
-                    clarityPreset = misc.clarityPreset,
-                    crossfeedEnabled = misc.crossfeedEnabled,
-                    crossfeedIntensity = misc.crossfeedIntensity,
-                    stereoWidth = misc.stereoWidth,
-                    channelBalanceDb = misc.channelBalanceDb,
-                    nightModeEnabled = misc.nightModeEnabled,
-                ),
-            )
+            saveProfile(prevKey, buildSnapshot(prevLabel, eq, misc))
         }
 
         val targetProfile = savedProfiles.value[device.key]
         if (targetProfile != null) {
-            applyingProfile = true
-            try {
-                equalizerPreferences.applySnapshot(
-                    enabled = targetProfile.eqEnabled,
-                    presetName = targetProfile.eqPresetName,
-                    gainsDb = targetProfile.eqGainsDb,
-                )
-                settingsPreferences.setStudioMasterClarity(targetProfile.clarityEnabled)
-                settingsPreferences.setClarityPreset(targetProfile.clarityPreset)
-                settingsPreferences.setCrossfeed(targetProfile.crossfeedEnabled, targetProfile.crossfeedIntensity)
-                settingsPreferences.setStereoWidth(targetProfile.stereoWidth)
-                settingsPreferences.setChannelBalanceDb(targetProfile.channelBalanceDb)
-                settingsPreferences.setNightModeEnabled(targetProfile.nightModeEnabled)
-            } finally {
-                applyingProfile = false
-            }
+            applyProfileSettings(targetProfile)
         } else if (eq != null) {
             // Seed this newly seen device with the current settings so edits stick to it.
-            saveProfile(
-                device.key,
-                AudioDeviceProfile(
-                    label = device.label,
-                    eqEnabled = eq.enabled,
-                    eqPresetName = eq.presetName,
-                    eqGainsDb = eq.gainsDb,
-                    clarityEnabled = misc.isStudioMasterClarityEnabled,
-                    clarityPreset = misc.clarityPreset,
-                    crossfeedEnabled = misc.crossfeedEnabled,
-                    crossfeedIntensity = misc.crossfeedIntensity,
-                    stereoWidth = misc.stereoWidth,
-                    channelBalanceDb = misc.channelBalanceDb,
-                    nightModeEnabled = misc.nightModeEnabled,
-                ),
-            )
+            saveProfile(device.key, buildSnapshot(device.label, eq, misc))
         }
         activeAppliedKey = device.key
     }
 
+    suspend fun renameProfile(key: String, newLabel: String) = mutex.withLock {
+        val clean = newLabel.trim().takeIf { it.isNotEmpty() } ?: return@withLock
+        store.edit { prefs ->
+            val current = decodeProfiles(prefs[KEY_PROFILES])
+            val existing = current[key] ?: return@edit
+            current[key] = existing.copy(label = clean)
+            prefs[KEY_PROFILES] = json.encodeToString(mapSerializer, current)
+        }
+    }
+
+    suspend fun deleteProfile(key: String) = mutex.withLock {
+        store.edit { prefs ->
+            val current = decodeProfiles(prefs[KEY_PROFILES])
+            if (current.remove(key) != null) {
+                prefs[KEY_PROFILES] = json.encodeToString(mapSerializer, current)
+            }
+        }
+        if (activeAppliedKey == key) activeAppliedKey = null
+    }
+
+    suspend fun duplicateProfile(fromKey: String, newLabel: String) = mutex.withLock {
+        val clean = newLabel.trim().takeIf { it.isNotEmpty() } ?: return@withLock
+        store.edit { prefs ->
+            val current = decodeProfiles(prefs[KEY_PROFILES])
+            val source = current[fromKey] ?: return@edit
+            val targetKey = "custom:${clean.lowercase().replace(Regex("""\s+"""), "_")}"
+            current[targetKey] = source.copy(label = clean)
+            prefs[KEY_PROFILES] = json.encodeToString(mapSerializer, current)
+        }
+    }
+
+    suspend fun applyProfileNow(key: String): Boolean = mutex.withLock {
+        val profile = savedProfiles.value[key] ?: return@withLock false
+        applyProfileSettings(profile)
+        true
+    }
+
+    fun exportProfilesJson(): String = json.encodeToString(mapSerializer, savedProfiles.value)
+
+    suspend fun importProfilesJson(raw: String, merge: Boolean = true): Int = mutex.withLock {
+        val parsed = decodeProfilesOrNull(raw) ?: return@withLock 0
+        if (parsed.isEmpty()) return@withLock 0
+        store.edit { prefs ->
+            val next = if (merge) decodeProfiles(prefs[KEY_PROFILES]) else mutableMapOf()
+            next.putAll(parsed)
+            prefs[KEY_PROFILES] = json.encodeToString(mapSerializer, next)
+        }
+        parsed.size
+    }
+
+    internal fun decodeProfilesOrNull(raw: String?): Map<String, AudioDeviceProfile>? =
+        raw?.takeIf { it.isNotBlank() }?.let {
+            runCatching { json.decodeFromString(mapSerializer, it) }.getOrNull()
+        }
+
+    private fun decodeProfiles(raw: String?): MutableMap<String, AudioDeviceProfile> =
+        decodeProfilesOrNull(raw)?.toMutableMap() ?: mutableMapOf()
+
     private suspend fun saveProfile(key: String, profile: AudioDeviceProfile) {
         runCatching {
             store.edit { prefs ->
-                val current = prefs[KEY_PROFILES]?.let { raw ->
-                    runCatching { json.decodeFromString(mapSerializer, raw) }.getOrNull()
-                }?.toMutableMap() ?: mutableMapOf()
+                val current = decodeProfiles(prefs[KEY_PROFILES])
                 if (current[key] != profile) {
                     current[key] = profile
                     prefs[KEY_PROFILES] = json.encodeToString(mapSerializer, current)

@@ -531,6 +531,10 @@ fun SettingsScreen(
     val internalDirectEnabled by viewModel.internalDirectEnabled.collectAsStateWithLifecycle()
     val qualcommDirectEnabled by viewModel.qualcommDirectEnabled.collectAsStateWithLifecycle()
     val usbVolumeMode by viewModel.usbVolumeMode.collectAsStateWithLifecycle()
+    val usbKeepAliveSilence by viewModel.usbKeepAliveSilence.collectAsStateWithLifecycle()
+    val usbDopEnabled by viewModel.usbDopEnabled.collectAsStateWithLifecycle()
+    val savedAudioProfiles by viewModel.savedAudioProfiles.collectAsStateWithLifecycle()
+    val currentAudioDevice by viewModel.currentAudioDevice.collectAsStateWithLifecycle()
     val internalDirectAvailability by viewModel.internalDirectAvailability.collectAsStateWithLifecycle()
     val loudness by viewModel.loudness.collectAsStateWithLifecycle()
     val updateInfo by viewModel.updateInfo.collectAsStateWithLifecycle()
@@ -584,6 +588,9 @@ fun SettingsScreen(
     var showLyricsAutoHideDialog by remember { mutableStateOf(false) }
     var showTranslationLanguageDialog by remember { mutableStateOf(false) }
     var showLoudnessDialog by remember { mutableStateOf(false) }
+    var showAudioProfilesDialog by remember { mutableStateOf(false) }
+    var showResamplerDialog by remember { mutableStateOf(false) }
+    var showDitherDialog by remember { mutableStateOf(false) }
     var showUsbBufferDialog by rememberSaveable(showUsbBuffer) { mutableStateOf(false) }
     var showBitPerfectDriverDialog by remember { mutableStateOf(false) }
     var pendingEnableBitPerfect by remember { mutableStateOf(false) }
@@ -1304,6 +1311,77 @@ fun SettingsScreen(
                                 subtitle = "Remember EQ, crossfeed, width & night mode per headphones, DAC, or speaker",
                                 checked = misc.autoPerDeviceAudioProfiles,
                                 onCheckedChange = viewModel::setAutoPerDeviceAudioProfiles,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.Devices,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Manage Device Audio Profiles",
+                                subtitle = "${savedAudioProfiles.size} saved profile(s) • Tap to inspect, rename or duplicate",
+                                onClick = { showAudioProfilesDialog = true },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            val qLbl = if (misc.resamplerQuality == 1) "VHQ" else "HQ"
+                            val pLbl = when (misc.resamplerPhase) {
+                                1 -> "Intermediate Phase"
+                                2 -> "Minimum Phase"
+                                else -> "Linear Phase"
+                            }
+                            SettingsActionCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "libsoxr Resampler Quality & Phase",
+                                subtitle = "$qLbl • $pLbl",
+                                onClick = { showResamplerDialog = true },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            val dLbl = when (misc.ditherMode) {
+                                0 -> "Off (Truncated)"
+                                2 -> "Noise-Shaped"
+                                else -> "TPDF (Triangular)"
+                            }
+                            SettingsActionCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "16-Bit Direct PCM Dither",
+                                subtitle = dLbl,
+                                onClick = { showDitherDialog = true },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Devices,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Lossy Bluetooth Clip Guard",
+                                subtitle = "Protect SBC / AAC / aptX codecs against inter-sample encoding clipping",
+                                checked = misc.lossyBluetoothProtection,
+                                onCheckedChange = viewModel::setLossyBluetoothProtection,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Devices,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "USB Silence Keep-Alive & DoP",
+                                subtitle = "Prevent DAC relay click pops on pause & enable DSD-over-PCM (${if (usbKeepAliveSilence) "Keep-Alive ON" else "Off"})",
+                                checked = usbKeepAliveSilence || usbDopEnabled,
+                                onCheckedChange = { on ->
+                                    viewModel.setUsbKeepAliveSilence(on)
+                                    viewModel.setUsbDopEnabled(on)
+                                },
                                 position = position,
                             )
                         }
@@ -3430,6 +3508,32 @@ fun SettingsScreen(
                 showLoudnessDialog = false
             },
             onDismiss = { showLoudnessDialog = false },
+        )
+    }
+    if (showAudioProfilesDialog) {
+        AudioDeviceProfilesDialog(
+            profiles = savedAudioProfiles,
+            activeDeviceKey = currentAudioDevice?.key,
+            onApply = viewModel::applyAudioProfileNow,
+            onRename = viewModel::renameAudioProfile,
+            onDuplicate = viewModel::duplicateAudioProfile,
+            onDelete = viewModel::deleteAudioProfile,
+            onDismiss = { showAudioProfilesDialog = false },
+        )
+    }
+    if (showResamplerDialog) {
+        ResamplerConfigDialog(
+            currentQuality = misc.resamplerQuality,
+            currentPhase = misc.resamplerPhase,
+            onApply = viewModel::setResamplerConfig,
+            onDismiss = { showResamplerDialog = false },
+        )
+    }
+    if (showDitherDialog) {
+        DitherModeDialog(
+            currentMode = misc.ditherMode,
+            onSelect = viewModel::setDitherMode,
+            onDismiss = { showDitherDialog = false },
         )
     }
 

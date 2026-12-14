@@ -1,6 +1,10 @@
 package com.lastwave.app.ui.player
 
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
@@ -278,15 +282,31 @@ fun SignalPathDialog(
                     Text("${report.outputBits} bit", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     report.bluetoothCodec?.let { bt ->
                         Spacer(Modifier.height(6.dp))
+                        val ctx = LocalContext.current
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            color = if (bt.isLossyFallback) {
+                                Color(0xFFFFB74D).copy(alpha = 0.22f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            },
+                            modifier = Modifier.clickable {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            },
                         ) {
                             Text(
-                                text = "BT: ${bt.formattedSummary()}",
+                                text = buildString {
+                                    append("BT: ${bt.formattedSummary()}")
+                                    if (bt.isLossyFallback) append(" (Low Bitrate • Tap BT Settings)")
+                                    if (report.lossyBtGuardActive) append(" • Clip Guard")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                color = if (bt.isLossyFallback) Color(0xFFFFB74D) else MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
@@ -372,6 +392,21 @@ fun SignalPathDialog(
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
+                            if (report.crestFactorDb > 0.5f || report.underrunCount > 0L) {
+                                Text(
+                                    text = buildString {
+                                        if (report.crestFactorDb > 0.5f) {
+                                            append(String.format(Locale.US, "DR %.1f dB", report.crestFactorDb))
+                                        }
+                                        if (report.underrunCount > 0L) {
+                                            if (isNotEmpty()) append(" • ")
+                                            append("${report.underrunCount} XRun")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

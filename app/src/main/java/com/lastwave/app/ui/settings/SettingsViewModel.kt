@@ -961,6 +961,106 @@ class SettingsViewModel @Inject constructor(
         settingsPreferences.setAutoRepairCorruptDownloads(enabled)
     }
 
+    fun setPreampTrimDb(trimDb: Float) = launchSettingsAction("update preamp trim") {
+        val safe = trimDb.coerceIn(-12f, 6f)
+        applyNativeAudio { it.setPreampTrimDb(safe) }
+        settingsPreferences.setPreampTrimDb(safe)
+    }
+
+    fun setToneControls(tiltDb: Float, subBassDb: Float) = launchSettingsAction("update tone controls") {
+        val safeTilt = tiltDb.coerceIn(-4f, 4f)
+        val safeSub = subBassDb.coerceIn(-6f, 6f)
+        applyNativeAudio { it.setToneControls(safeTilt, safeSub) }
+        settingsPreferences.setToneControls(safeTilt, safeSub)
+    }
+
+    fun setEqualLoudness(enabled: Boolean, amount: Float) = launchSettingsAction("update equal loudness") {
+        val safe = amount.coerceIn(0f, 1f)
+        applyNativeAudio { it.setEqualLoudness(enabled, safe) }
+        settingsPreferences.setEqualLoudness(enabled, safe)
+    }
+
+    fun setTubeWarmth(amount: Float) = launchSettingsAction("update tube warmth") {
+        val safe = amount.coerceIn(0f, 1f)
+        applyNativeAudio { it.setTubeWarmth(safe) }
+        settingsPreferences.setTubeWarmth(safe)
+    }
+
+    fun setCrossfeedTopology(topology: Int) = launchSettingsAction("update crossfeed topology") {
+        val safe = topology.coerceIn(0, 2)
+        applyNativeAudio { it.setCrossfeedTopology(safe) }
+        settingsPreferences.setCrossfeedTopology(safe)
+    }
+
+    fun setChannelMode(mode: Int) = launchSettingsAction("update channel mode") {
+        val safe = mode.coerceIn(0, 4)
+        applyNativeAudio { it.setChannelMode(safe) }
+        settingsPreferences.setChannelMode(safe)
+    }
+
+    fun setPolarityInvert(invert: Boolean) = launchSettingsAction("update polarity invert") {
+        applyNativeAudio { it.setPolarityInvert(invert) }
+        settingsPreferences.setPolarityInvert(invert)
+    }
+
+    fun setDitherMode(mode: Int) = launchSettingsAction("update dither mode") {
+        val safe = mode.coerceIn(0, 2)
+        applyNativeAudio { it.setDitherMode(safe) }
+        settingsPreferences.setDitherMode(safe)
+    }
+
+    fun setResamplerConfig(quality: Int, phase: Int) = launchSettingsAction("update resampler config") {
+        val q = quality.coerceIn(0, 1)
+        val p = phase.coerceIn(0, 2)
+        applyNativeAudio { it.setResamplerConfig(q, p) }
+        settingsPreferences.setResamplerConfig(q, p)
+    }
+
+    fun setLossyBluetoothProtection(enabled: Boolean) = launchSettingsAction("update lossy BT protection") {
+        settingsPreferences.setLossyBluetoothProtection(enabled)
+    }
+
+    val usbKeepAliveSilence: StateFlow<Boolean> by lazy {
+        UsbExclusivePrefs.keepAliveSilenceFlow(appContext)
+            .withSettingsFallback("usb keep alive", false)
+            .stateIn(viewModelScope, SettingsSharing, false)
+    }
+
+    fun setUsbKeepAliveSilence(enabled: Boolean) = launchSettingsAction("update USB keep-alive silence") {
+        UsbExclusivePrefs.setKeepAliveSilence(appContext, enabled)
+    }
+
+    val usbDopEnabled: StateFlow<Boolean> by lazy {
+        UsbExclusivePrefs.dopEnabledFlow(appContext)
+            .withSettingsFallback("usb DoP", false)
+            .stateIn(viewModelScope, SettingsSharing, false)
+    }
+
+    fun setUsbDopEnabled(enabled: Boolean) = launchSettingsAction("update DSD DoP") {
+        UsbExclusivePrefs.setDopEnabled(appContext, enabled)
+    }
+
+    val savedAudioProfiles: StateFlow<Map<String, com.lastwave.app.playback.AudioDeviceProfile>> by lazy {
+        runCatching { audioDeviceProfileManager?.get()?.savedProfiles }.getOrNull()
+            ?: MutableStateFlow<Map<String, com.lastwave.app.playback.AudioDeviceProfile>>(emptyMap()).asStateFlow()
+    }
+
+    fun applyAudioProfileNow(key: String) = launchSettingsAction("apply audio profile") {
+        audioDeviceProfileManager?.get()?.applyProfileNow(key)
+    }
+
+    fun renameAudioProfile(key: String, newLabel: String) = launchSettingsAction("rename audio profile") {
+        audioDeviceProfileManager?.get()?.renameProfile(key, newLabel)
+    }
+
+    fun duplicateAudioProfile(key: String, newLabel: String) = launchSettingsAction("duplicate audio profile") {
+        audioDeviceProfileManager?.get()?.duplicateProfile(key, newLabel)
+    }
+
+    fun deleteAudioProfile(key: String) = launchSettingsAction("delete audio profile") {
+        audioDeviceProfileManager?.get()?.deleteProfile(key)
+    }
+
     // ── Loudness normalization (ReplayGain, default OFF) ──
 
     val loudness: StateFlow<com.lastwave.app.playback.LoudnessSettings> = loudnessPrefs.settings

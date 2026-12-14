@@ -21,6 +21,7 @@ import com.lastwave.app.data.local.readSafely
 import com.lastwave.app.data.playlist.PlaylistPublicMirror
 import com.lastwave.app.data.playlist.PlaylistRepository
 import kotlinx.coroutines.CancellationException
+import com.lastwave.app.playback.deviceProfileDataStore
 import com.lastwave.app.playback.loudnessDataStore
 import com.lastwave.app.playback.usb.internalDirectDataStore
 import com.lastwave.app.playback.usb.usbExclusiveDataStore
@@ -303,6 +304,7 @@ class BackupRepository @Inject constructor(
         "automix_prefs" to context.autoMixDataStore,
         "internal_direct_prefs" to context.internalDirectDataStore,
         "usb_exclusive_prefs" to context.usbExclusiveDataStore,
+        "audio_device_profiles_prefs" to context.deviceProfileDataStore,
     )
 
     private suspend fun restoreExtraStores(snapshots: Map<String, BackupPrefsSnapshot>) {

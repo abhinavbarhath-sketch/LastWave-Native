@@ -689,6 +689,10 @@ internal fun MusicPlayer.updateSignalPath() {
                     }
             }
         }
+        val btCodec = BluetoothCodecHelper.readActiveCodec(appContext)
+        val telBuf = FloatArray(NativeAudioEngine.TELEMETRY_FLOAT_COUNT)
+        val hasTel = runCatching { nativeAudioEngine.get().getAudioTelemetry(telBuf) }.getOrDefault(false)
+        val xruns = runCatching { nativeAudioEngine.get().getUnderrunCount() }.getOrDefault(0L)
         _signalPath.value = evaluateSignalPath(
             SignalPathInput(
                 internalDirect = internalSession,
@@ -738,7 +742,10 @@ internal fun MusicPlayer.updateSignalPath() {
                 exclusiveFailureReason = exclusiveUsbOutput.lastFailureReason.takeIf { !exclusive },
                 clockFallbackResampled = clockFallback,
                 wireBits = exclusiveUsbOutput.activeWireBits(),
-                bluetoothCodec = BluetoothCodecHelper.readActiveCodec(appContext),
+                bluetoothCodec = btCodec,
+                crestFactorDb = if (hasTel) telBuf[5] else 0f,
+                underrunCount = xruns,
+                lossyBtGuardActive = btCodec?.isLossyTransport == true && latestPlaybackSettings.lossyBluetoothProtection,
             ),
         )
     }

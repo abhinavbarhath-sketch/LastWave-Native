@@ -166,6 +166,10 @@ fun DownloadsScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
     val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
+    val repairHistory by viewModel.repairHistory.collectAsStateWithLifecycle()
+    val lufsCacheCount by viewModel.loudnessCacheCount.collectAsStateWithLifecycle()
+    val spectralScanRunning by viewModel.spectralScanRunning.collectAsStateWithLifecycle()
+    val loudnessScanProgress by viewModel.loudnessScanProgress.collectAsStateWithLifecycle()
     val activeDownloads = activeDownloadsMap.values.filter { !it.isFinished && it.error == null }
 
     val haptic = LocalHapticFeedback.current
@@ -193,6 +197,7 @@ fun DownloadsScreen(
     var trackToChangeQuality by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var trackToRepair by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var showCleanupDialog by remember { mutableStateOf(false) }
+    var showIntegrityDialog by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
     var showOrganizationDialog by remember { mutableStateOf(false) }
@@ -276,6 +281,25 @@ fun DownloadsScreen(
                 "All downloaded audio files verified healthy"
             }
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.spectralScanEvents.collect { flaggedCount ->
+            val msg = if (flaggedCount > 0) {
+                "Spectral check flagged $flaggedCount upsampled fake-lossless track(s)"
+            } else {
+                "Spectral verification passed across lossless tracks"
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.loudnessScanEvents.collect { count ->
+            android.widget.Toast.makeText(
+                context,
+                "Measured BS.1770 LUFS for $count untagged track(s)",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
         }
     }
     val cleanupCandidates by viewModel.cleanupCandidates.collectAsStateWithLifecycle()
@@ -574,6 +598,14 @@ fun DownloadsScreen(
                                 },
                             )
                             if (tracks.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Library integrity & LUFS") },
+                                    leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        showIntegrityDialog = true
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Scan & repair corrupt files") },
                                     leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
@@ -1072,6 +1104,21 @@ fun DownloadsScreen(
                 )
                 trackToRepair = null
             },
+        )
+    }
+
+    if (showIntegrityDialog) {
+        DownloadsIntegrityDialog(
+            totalTracks = tracks.size,
+            lufsCachedCount = lufsCacheCount,
+            history = repairHistory,
+            loudnessScanProgress = loudnessScanProgress,
+            spectralScanRunning = spectralScanRunning,
+            onRunHeaderRepairScan = viewModel::scanAndRepairCorruptDownloads,
+            onRunSpectralFakeLosslessScan = { viewModel.scanLibrarySpectralFakeLossless(autoRepair = true) },
+            onRunLoudnessScan = viewModel::scanLibraryLoudness,
+            onClearHistory = viewModel::clearRepairHistory,
+            onDismiss = { showIntegrityDialog = false },
         )
     }
 

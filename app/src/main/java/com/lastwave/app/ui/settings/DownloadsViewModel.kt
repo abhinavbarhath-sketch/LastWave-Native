@@ -163,6 +163,29 @@ class DownloadsViewModel @Inject constructor(
     private val _repairScanEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val repairScanEvents: SharedFlow<Int> = _repairScanEvents.asSharedFlow()
 
+    private val _spectralScanRunning = MutableStateFlow(false)
+    val spectralScanRunning: StateFlow<Boolean> = _spectralScanRunning.asStateFlow()
+
+    private val _spectralScanEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val spectralScanEvents: SharedFlow<Int> = _spectralScanEvents.asSharedFlow()
+
+    private val _loudnessScanProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val loudnessScanProgress: StateFlow<Pair<Int, Int>?> = _loudnessScanProgress.asStateFlow()
+
+    private val _loudnessScanEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val loudnessScanEvents: SharedFlow<Int> = _loudnessScanEvents.asSharedFlow()
+
+    val repairHistory: StateFlow<List<com.lastwave.app.data.download.RepairHistoryEntry>> =
+        com.lastwave.app.data.download.RepairHistoryStore.entriesFlow(context)
+            .withDownloadsFallback(emptyList())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val loudnessCacheCount: StateFlow<Int> =
+        com.lastwave.app.playback.LoudnessCacheStore.entriesFlow(context)
+            .withDownloadsFallback(emptyMap())
+            .map { it.size }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     private val _cleanupCandidates = MutableStateFlow<CleanupCandidates?>(null)
     val cleanupCandidates: StateFlow<CleanupCandidates?> = _cleanupCandidates.asStateFlow()
 
@@ -560,6 +583,39 @@ class DownloadsViewModel @Inject constructor(
         launchDownloadAction("scan and repair corrupt downloads") {
             val queued = downloadManager.scanAndRepairCorruptDownloads()
             _repairScanEvents.emit(queued)
+        }
+    }
+
+    fun scanLibrarySpectralFakeLossless(autoRepair: Boolean = true) {
+        if (_spectralScanRunning.value) return
+        launchDownloadAction("spectral fake-lossless scan") {
+            _spectralScanRunning.value = true
+            try {
+                val flagged = downloadManager.scanLibrarySpectralFakeLossless(autoRepair = autoRepair)
+                _spectralScanEvents.emit(flagged)
+            } finally {
+                _spectralScanRunning.value = false
+            }
+        }
+    }
+
+    fun scanLibraryLoudness() {
+        if (_loudnessScanProgress.value != null) return
+        launchDownloadAction("offline library LUFS scan") {
+            try {
+                val scanned = downloadManager.scanLibraryLoudness { done, total ->
+                    _loudnessScanProgress.value = done to total
+                }
+                _loudnessScanEvents.emit(scanned)
+            } finally {
+                _loudnessScanProgress.value = null
+            }
+        }
+    }
+
+    fun clearRepairHistory() {
+        launchDownloadAction("clear repair history") {
+            com.lastwave.app.data.download.RepairHistoryStore.clear(context)
         }
     }
 

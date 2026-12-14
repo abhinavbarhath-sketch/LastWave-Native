@@ -19,6 +19,15 @@ data class BluetoothCodecInfo(
     val bitsPerSample: Int = 0,
     val bitrateLabel: String? = null,
 ) {
+    /** True when Bluetooth dropped to low-bandwidth SBC or LDAC 330 kbps fallback. */
+    val isLossyFallback: Boolean
+        get() = codecName == "SBC" || bitrateLabel == "330 kbps"
+
+    /** True when active Bluetooth transport uses lossy perceptually coded frames. */
+    val isLossyTransport: Boolean
+        get() = codecName in setOf("SBC", "AAC", "aptX", "aptX HD") ||
+            bitrateLabel in setOf("330 kbps", "660 kbps", "Adaptive")
+
     fun formattedSummary(): String = buildString {
         append(codecName)
         if (sampleRateHz > 0) {

@@ -202,6 +202,90 @@ Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetCrossfeed(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetCrossfeedTopology(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jint topology) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastCrossfeedTopology(topology);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetPreampTrimDb(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jfloat trimDb) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastPreampTrimDb(trimDb);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetToneControls(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jfloat tiltDb,
+    jfloat subBassDb) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastToneControls(tiltDb, subBassDb);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetEqualLoudness(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jboolean enabled,
+    jfloat amount) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastEqualLoudness(enabled == JNI_TRUE, amount);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetTubeWarmth(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jfloat amount) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastTubeWarmth(amount);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetChannelMode(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jint mode) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastChannelMode(mode);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetPolarityInvert(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jboolean invert) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastPolarityInvert(invert == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetResamplerConfig(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jint qualityTier,
+    jint phaseMode) {
+    if (auto* engine = fromHandle(handle); engine != nullptr) {
+        engine->setResamplerConfig(qualityTier, phaseMode);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetStereoWidth(
     JNIEnv*,
     jobject,

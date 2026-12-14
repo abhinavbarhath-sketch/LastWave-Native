@@ -2599,6 +2599,49 @@ class TrackDownloadManager internal constructor(
         scanTracksForRepair(tracks)
     }
 
+    /**
+     * Performs a deep mid-track spectral probe on lossless downloads to catch
+     * upsampled MP3-to-FLAC transcodes with brick-wall cutoffs <= 16 kHz.
+     */
+    suspend fun scanLibrarySpectralFakeLossless(autoRepair: Boolean = false): Int = withContext(Dispatchers.IO) {
+        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+            .filter { it.isLossless }
+        var flagged = 0
+        for (track in tracks) {
+            if (downloadsWiping) break
+            val target = track.mediaStoreUri?.takeIf(String::isNotBlank) ?: track.filePath
+            if (target.isBlank()) continue
+            val spectral = com.lastwave.app.playback.SpectralCutoffAnalyzer.probeTrackFile(context, target) ?: continue
+            if (spectral.isLikelyUpsampledTranscode) {
+                flagged++
+                val action = if (autoRepair && isOnlineForAutoRepair() && !downloadsWiping) {
+                    repairDownloadedTrack(track = track, strictQuality = true)
+                    "Flagged ${spectral.estimatedCutoffHz} Hz cutoff -> Repair queued"
+                } else {
+                    "Flagged ${spectral.estimatedCutoffHz} Hz ultrasonic cutoff"
+                }
+                RepairHistoryStore.record(
+                    context = context,
+                    title = track.title,
+                    artist = track.artist,
+                    issue = AudioIntegrityIssue.UPSAMPLED_FAKE_LOSSLESS.name,
+                    action = action,
+                )
+            }
+        }
+        flagged
+    }
+
+    /**
+     * Offline BS.1770 integrated LUFS + true-peak scanner for untagged downloads.
+     */
+    suspend fun scanLibraryLoudness(
+        onProgress: (scanned: Int, total: Int) -> Unit = { _, _ -> },
+    ): Int = withContext(Dispatchers.IO) {
+        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+        com.lastwave.app.playback.OfflineLoudnessScanner.scanMissingDownloads(context, tracks, onProgress)
+    }
+
     private suspend fun scanTracksForRepair(tracks: List<DownloadedTrackEntity>): Int {
         if (!isOnlineForAutoRepair() || downloadsWiping) return 0
         var queued = 0
@@ -2638,8 +2681,18 @@ class TrackDownloadManager internal constructor(
         )
         repairDownloadedTrack(
             track = track,
-            strictQuality = issue == AudioIntegrityIssue.FAKE_LOSSLESS,
+            strictQuality = issue == AudioIntegrityIssue.FAKE_LOSSLESS ||
+                issue == AudioIntegrityIssue.UPSAMPLED_FAKE_LOSSLESS,
         )
+        applicationScope.launch(Dispatchers.IO) {
+            RepairHistoryStore.record(
+                context = context,
+                title = track.title,
+                artist = track.artist,
+                issue = issue.name,
+                action = "Native repair queued",
+            )
+        }
         return true
     }
 

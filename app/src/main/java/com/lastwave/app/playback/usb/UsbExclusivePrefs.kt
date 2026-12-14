@@ -14,6 +14,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 import androidx.datastore.preferences.core.stringPreferencesKey
 
 private const val USB_EXCLUSIVE_PREFS_NAME = "usb_exclusive_prefs"
@@ -59,8 +63,72 @@ object UsbExclusivePrefs {
 
     private val KEY_ENABLED = booleanPreferencesKey("usb_exclusive_enabled")
     private val KEY_DRIVER = stringPreferencesKey("usb_bit_perfect_driver")
-
     private val KEY_BUFFER_MS = intPreferencesKey("iso_buffer_ms")
+    private val KEY_KEEP_ALIVE = booleanPreferencesKey("usb_keep_alive_silence")
+    private val KEY_DOP_ENABLED = booleanPreferencesKey("usb_dop_enabled")
+    private val KEY_DAC_OVERRIDES = stringPreferencesKey("usb_dac_overrides_json")
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val overridesSerializer = MapSerializer(String.serializer(), UsbDeviceOverride.serializer())
+
+    @Serializable
+    data class UsbDeviceOverride(
+        val label: String = "",
+        val bufferMs: Int = DEFAULT_BUFFER_MS,
+        val maxWireBits: Int = 0,
+        val hardwareVolume: Boolean? = null,
+    )
+
+    fun deviceKey(vendorId: Int, productId: Int): String = "$vendorId:$productId"
+
+    fun decodeOverrides(raw: String?): Map<String, UsbDeviceOverride> =
+        raw?.takeIf { it.isNotBlank() }?.let {
+            runCatching { json.decodeFromString(overridesSerializer, it) }.getOrNull()
+        } ?: emptyMap()
+
+    fun encodeOverrides(map: Map<String, UsbDeviceOverride>): String =
+        json.encodeToString(overridesSerializer, map)
+
+    fun deviceOverridesFlow(context: Context): Flow<Map<String, UsbDeviceOverride>> =
+        context.applicationContext.usbExclusiveDataStore.data
+            .catch { emit(emptyPreferences()) }
+            .map { prefs -> decodeOverrides(prefs[KEY_DAC_OVERRIDES]) }
+            .distinctUntilChanged()
+
+    suspend fun setDeviceOverride(context: Context, key: String, override: UsbDeviceOverride) {
+        val safe = override.copy(bufferMs = normalizeBufferMs(override.bufferMs))
+        context.applicationContext.usbExclusiveDataStore.edit { prefs ->
+            val map = decodeOverrides(prefs[KEY_DAC_OVERRIDES]).toMutableMap()
+            map[key] = safe
+            prefs[KEY_DAC_OVERRIDES] = encodeOverrides(map)
+        }
+    }
+
+    suspend fun removeDeviceOverride(context: Context, key: String) {
+        context.applicationContext.usbExclusiveDataStore.edit { prefs ->
+            val map = decodeOverrides(prefs[KEY_DAC_OVERRIDES]).toMutableMap()
+            if (map.remove(key) != null) prefs[KEY_DAC_OVERRIDES] = encodeOverrides(map)
+        }
+    }
+
+    fun keepAliveSilenceFlow(context: Context): Flow<Boolean> =
+        context.applicationContext.usbExclusiveDataStore.data
+            .catch { emit(emptyPreferences()) }
+            .map { it[KEY_KEEP_ALIVE] ?: false }
+            .distinctUntilChanged()
+
+    suspend fun setKeepAliveSilence(context: Context, enabled: Boolean) {
+        context.applicationContext.usbExclusiveDataStore.edit { it[KEY_KEEP_ALIVE] = enabled }
+    }
+
+    fun dopEnabledFlow(context: Context): Flow<Boolean> =
+        context.applicationContext.usbExclusiveDataStore.data
+            .catch { emit(emptyPreferences()) }
+            .map { it[KEY_DOP_ENABLED] ?: false }
+            .distinctUntilChanged()
+
+    suspend fun setDopEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext.usbExclusiveDataStore.edit { it[KEY_DOP_ENABLED] = enabled }
+    }
 
     internal fun normalizeBufferMs(value: Int): Int =
         (value.coerceIn(MIN_BUFFER_MS, MAX_BUFFER_MS) + BUFFER_STEP_MS / 2) /

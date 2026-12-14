@@ -39,6 +39,12 @@ object ParametricEqNative {
     /** True when an enabled configuration actually changes the signal. */
     fun isEngaged(): Boolean = isAvailable && runCatching { nativeIsEngaged() }.getOrDefault(false)
 
+    /** Sets 16-bit Direct PCM dither mode: 0 = None, 1 = TPDF, 2 = Noise-Shaped. */
+    fun setDitherMode(mode: Int) {
+        if (!isAvailable) return
+        runCatching { nativeSetDitherMode(mode.coerceIn(0, 2)) }
+    }
+
     data class NativeFilter(
         val type: Int,
         val frequencyHz: Float,
@@ -66,6 +72,7 @@ object ParametricEqNative {
         filterEnabled: BooleanArray,
     )
     @JvmStatic external fun nativeIsEngaged(): Boolean
+    @JvmStatic external fun nativeSetDitherMode(mode: Int)
     @JvmStatic external fun nativeCreate(): Long
     @JvmStatic external fun nativeDestroy(handle: Long)
     @JvmStatic external fun nativeConfigure(handle: Long, sampleRate: Int, channels: Int)

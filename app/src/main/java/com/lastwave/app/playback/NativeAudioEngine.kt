@@ -122,6 +122,60 @@ class NativeAudioEngine @Inject constructor(
                     .distinctUntilChanged()
                     .collect { if (!systemFlattened) setNightMode(it) }
             }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.crossfeedTopology }
+                    .distinctUntilChanged()
+                    .collect { if (!systemFlattened) setCrossfeedTopology(it) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.preampTrimDb }
+                    .distinctUntilChanged()
+                    .collect { if (!systemFlattened) setPreampTrimDb(it) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.toneTiltDb to it.toneSubBassDb }
+                    .distinctUntilChanged()
+                    .collect { (tilt, sub) -> if (!systemFlattened) setToneControls(tilt, sub) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.equalLoudnessEnabled to it.equalLoudnessAmount }
+                    .distinctUntilChanged()
+                    .collect { (on, amt) -> if (!systemFlattened) setEqualLoudness(on, amt) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.tubeWarmth }
+                    .distinctUntilChanged()
+                    .collect { if (!systemFlattened) setTubeWarmth(it) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.channelMode }
+                    .distinctUntilChanged()
+                    .collect { if (!systemFlattened) setChannelMode(it) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.polarityInvert }
+                    .distinctUntilChanged()
+                    .collect { if (!systemFlattened) setPolarityInvert(it) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.ditherMode }
+                    .distinctUntilChanged()
+                    .collect { setDitherMode(it) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map { it.resamplerQuality to it.resamplerPhase }
+                    .distinctUntilChanged()
+                    .collect { (q, p) -> setResamplerConfig(q, p) }
+            }
         }
     }
 
@@ -248,6 +302,65 @@ class NativeAudioEngine @Inject constructor(
         if (systemFlattened) return
         withHandle(Unit) { nativeSetNightMode(it, enabled) }
     }
+
+    /** Crossfeed topology: 0 = BS2B Chu Moy, 1 = Jan Meier, 2 = Speaker ITD 300 us. */
+    fun setCrossfeedTopology(topology: Int) {
+        if (systemFlattened) return
+        withHandle(Unit) { nativeSetCrossfeedTopology(it, topology.coerceIn(0, 2)) }
+    }
+
+    /** Fine preamp trim (-12..+6 dB) before tone/EQ stages. */
+    fun setPreampTrimDb(trimDb: Float) {
+        if (systemFlattened) return
+        val safe = if (trimDb.isFinite()) trimDb.coerceIn(-12f, 6f) else 0f
+        withHandle(Unit) { nativeSetPreampTrimDb(it, safe) }
+    }
+
+    /** One-knob spectral tilt (-4..+4 dB) and sub-bass shelf (-6..+6 dB). */
+    fun setToneControls(tiltDb: Float, subBassDb: Float) {
+        if (systemFlattened) return
+        val safeTilt = if (tiltDb.isFinite()) tiltDb.coerceIn(-4f, 4f) else 0f
+        val safeSub = if (subBassDb.isFinite()) subBassDb.coerceIn(-6f, 6f) else 0f
+        withHandle(Unit) { nativeSetToneControls(it, safeTilt, safeSub) }
+    }
+
+    /** ISO-226 Fletcher-Munson quiet-listening loudness contouring. */
+    fun setEqualLoudness(enabled: Boolean, amount: Float) {
+        if (systemFlattened) return
+        val safeAmt = if (amount.isFinite()) amount.coerceIn(0f, 1f) else 0.5f
+        withHandle(Unit) { nativeSetEqualLoudness(it, enabled, safeAmt) }
+    }
+
+    /** Subtle even-order harmonic tube warmth (0..1). */
+    fun setTubeWarmth(amount: Float) {
+        if (systemFlattened) return
+        val safeAmt = if (amount.isFinite()) amount.coerceIn(0f, 1f) else 0f
+        withHandle(Unit) { nativeSetTubeWarmth(it, safeAmt) }
+    }
+
+    /** Channel mode: 0 = Stereo, 1 = Mono, 2 = Left Only, 3 = Right Only, 4 = L/R Swap. */
+    fun setChannelMode(mode: Int) {
+        if (systemFlattened) return
+        withHandle(Unit) { nativeSetChannelMode(it, mode.coerceIn(0, 4)) }
+    }
+
+    /** 180-degree absolute phase polarity invert. */
+    fun setPolarityInvert(invert: Boolean) {
+        if (systemFlattened) return
+        withHandle(Unit) { nativeSetPolarityInvert(it, invert) }
+    }
+
+    /** Direct 16-bit PCM dither mode (0 = None, 1 = TPDF, 2 = Noise-Shaped). */
+    fun setDitherMode(mode: Int) {
+        com.lastwave.app.playback.eq.ParametricEqNative.setDitherMode(mode.coerceIn(0, 2))
+    }
+
+    /** libsoxr resampler quality (0=HQ, 1=VHQ) & phase (0=Linear, 1=Intermediate, 2=Minimum). */
+    fun setResamplerConfig(quality: Int, phase: Int) {
+        withHandle(Unit) { nativeSetResamplerConfig(it, quality.coerceIn(0, 1), phase.coerceIn(0, 2)) }
+    }
+
+    fun getUnderrunCount(): Long = withHandle(0L, ::nativeUnderrunCount)
 
     /** Loudness-matched A/B DSP bypass with clickless 20 ms crossfade. */
     fun setAbCompareBypass(bypass: Boolean, compensationDb: Float = 0f) {
@@ -468,6 +581,14 @@ class NativeAudioEngine @Inject constructor(
     private external fun nativeSetStereoWidth(handle: Long, width: Float)
     private external fun nativeSetChannelBalance(handle: Long, balanceDb: Float)
     private external fun nativeSetNightMode(handle: Long, enabled: Boolean)
+    private external fun nativeSetCrossfeedTopology(handle: Long, topology: Int)
+    private external fun nativeSetPreampTrimDb(handle: Long, trimDb: Float)
+    private external fun nativeSetToneControls(handle: Long, tiltDb: Float, subBassDb: Float)
+    private external fun nativeSetEqualLoudness(handle: Long, enabled: Boolean, amount: Float)
+    private external fun nativeSetTubeWarmth(handle: Long, amount: Float)
+    private external fun nativeSetChannelMode(handle: Long, mode: Int)
+    private external fun nativeSetPolarityInvert(handle: Long, invert: Boolean)
+    private external fun nativeSetResamplerConfig(handle: Long, quality: Int, phase: Int)
     private external fun nativeSetAbCompareBypass(handle: Long, bypass: Boolean, compensationDb: Float)
     private external fun nativeGetAudioTelemetry(handle: Long, outTelemetry: FloatArray): Boolean
     private external fun nativeConfigureMediaProcessor(
@@ -524,7 +645,8 @@ class NativeAudioEngine @Inject constructor(
         const val TAG = "NativeAudioEngine"
         const val EQUALIZER_BAND_COUNT = 15
         const val CLARITY_TRIM_MAX_DB = 12f
-        const val TELEMETRY_FLOAT_COUNT = 13
+        const val SPECTRUM_BAND_COUNT = 16
+        const val TELEMETRY_FLOAT_COUNT = 22
 
         val libraryLoaded = try {
             System.loadLibrary("lastwave_audio")

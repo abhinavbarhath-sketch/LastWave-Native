@@ -369,13 +369,19 @@ internal fun AudioControlsSheet(
         .collectAsStateWithLifecycle(initialValue = com.lastwave.app.data.local.EqualizerSettings())
     val currentDevice by remember(player) { player.audioDeviceProfileManager.get().currentDevice }
         .collectAsStateWithLifecycle()
+    val savedProfiles by remember(player) { player.audioDeviceProfileManager.get().savedProfiles }
+        .collectAsStateWithLifecycle()
     val sheetScope = rememberCoroutineScope()
     var abBypass by remember { mutableStateOf(false) }
-    var spectrumBands by remember { mutableStateOf(FloatArray(8)) }
+    var showAbxDialog by remember { mutableStateOf(false) }
+    var showProfilesDialog by remember { mutableStateOf(false) }
+    var dspPanelTab by remember { mutableStateOf(0) }
+    var spectrumBands by remember { mutableStateOf(FloatArray(com.lastwave.app.playback.NativeAudioEngine.SPECTRUM_BAND_COUNT)) }
     var vuLeft by remember { mutableFloatStateOf(0f) }
     var vuRight by remember { mutableFloatStateOf(0f) }
     var peakHold by remember { mutableFloatStateOf(0f) }
     var limiterReductionDb by remember { mutableFloatStateOf(0f) }
+    var crestFactorDb by remember { mutableFloatStateOf(0f) }
 
     DisposableEffect(player) {
         onDispose {
@@ -390,7 +396,10 @@ internal fun AudioControlsSheet(
                 vuRight = buf[1].coerceIn(0f, 1.5f)
                 peakHold = maxOf(buf[2], buf[3]).coerceIn(0f, 1.5f)
                 limiterReductionDb = buf[4].coerceIn(0f, 24f)
-                spectrumBands = FloatArray(8) { idx -> buf[5 + idx].coerceIn(0f, 1.5f) }
+                crestFactorDb = buf[5].coerceIn(0f, 36f)
+                spectrumBands = FloatArray(com.lastwave.app.playback.NativeAudioEngine.SPECTRUM_BAND_COUNT) { idx ->
+                    buf[6 + idx].coerceIn(0f, 1.5f)
+                }
             }
             delay(33L)
         }
@@ -764,11 +773,12 @@ internal fun AudioControlsSheet(
                             val devText = currentDevice?.label?.takeIf { it.isNotBlank() }
                             if (devText != null) {
                                 Text(
-                                    text = if (misc.autoPerDeviceAudioProfiles) "$devText • Auto Profile" else devText,
+                                    text = if (misc.autoPerDeviceAudioProfiles) "$devText • Auto Profile (${savedProfiles.size})" else devText,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable { showProfilesDialog = true },
                                 )
                             }
                         }
@@ -801,6 +811,12 @@ internal fun AudioControlsSheet(
                                     selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer,
                                 ),
                             )
+                            TextButton(
+                                onClick = { showAbxDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("ABX", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
@@ -811,14 +827,30 @@ internal fun AudioControlsSheet(
                                         sheetScope.launch {
                                             player.nativeAudioEngine.get().apply {
                                                 setCrossfeed(false, 0.5f)
+                                                setCrossfeedTopology(0)
                                                 setStereoWidth(1.0f)
                                                 setChannelBalance(0f)
                                                 setNightMode(false)
+                                                setPreampTrimDb(0f)
+                                                setToneControls(0f, 0f)
+                                                setEqualLoudness(false, 0.5f)
+                                                setTubeWarmth(0f)
+                                                setChannelMode(0)
+                                                setPolarityInvert(false)
                                             }
-                                            player.settingsPreferences.setCrossfeed(false, 0.5f)
-                                            player.settingsPreferences.setStereoWidth(1.0f)
-                                            player.settingsPreferences.setChannelBalanceDb(0f)
-                                            player.settingsPreferences.setNightModeEnabled(false)
+                                            player.settingsPreferences.apply {
+                                                setCrossfeed(false, 0.5f)
+                                                setCrossfeedTopology(0)
+                                                setStereoWidth(1.0f)
+                                                setChannelBalanceDb(0f)
+                                                setNightModeEnabled(false)
+                                                setPreampTrimDb(0f)
+                                                setToneControls(0f, 0f)
+                                                setEqualLoudness(false, 0.5f)
+                                                setTubeWarmth(0f)
+                                                setChannelMode(0)
+                                                setPolarityInvert(false)
+                                            }
                                         }
                                     },
                                 contentAlignment = Alignment.Center,
@@ -833,7 +865,7 @@ internal fun AudioControlsSheet(
                         }
                     }
 
-                    // Live 8-Band Spectrum & True-Peak Limiter Telemetry
+                    // Live 16-Band Spectrum & True-Peak Limiter Telemetry
                     val barPrimary = MaterialTheme.colorScheme.primary
                     val barTrack = MaterialTheme.colorScheme.surfaceContainerHighest
                     val limitWarn = MaterialTheme.colorScheme.error
@@ -841,10 +873,10 @@ internal fun AudioControlsSheet(
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp),
+                                .height(48.dp),
                         ) {
                             val count = spectrumBands.size.coerceAtLeast(1)
-                            val gap = 6.dp.toPx()
+                            val gap = 3.dp.toPx()
                             val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
                             for (idx in 0 until count) {
                                 val x = idx * (barW + gap)
@@ -852,7 +884,7 @@ internal fun AudioControlsSheet(
                                     color = barTrack,
                                     topLeft = Offset(x, 0f),
                                     size = Size(barW, size.height),
-                                    cornerRadius = CornerRadius(6f, 6f),
+                                    cornerRadius = CornerRadius(4f, 4f),
                                 )
                                 val mag = spectrumBands[idx].coerceIn(0f, 1f)
                                 val h = (size.height * mag).coerceAtLeast(3f)
@@ -860,7 +892,7 @@ internal fun AudioControlsSheet(
                                     color = barPrimary.copy(alpha = 0.55f + 0.45f * mag),
                                     topLeft = Offset(x, size.height - h),
                                     size = Size(barW, h),
-                                    cornerRadius = CornerRadius(6f, 6f),
+                                    cornerRadius = CornerRadius(4f, 4f),
                                 )
                             }
                         }
@@ -872,19 +904,19 @@ internal fun AudioControlsSheet(
                             Text(
                                 text = String.format(
                                     java.util.Locale.US,
-                                    "L %.0f%%  R %.0f%%  Peak %.0f%%",
+                                    "L %.0f%% R %.0f%% • DR %.1fdB",
                                     (vuLeft * 100f).coerceIn(0f, 100f),
                                     (vuRight * 100f).coerceIn(0f, 100f),
-                                    (peakHold * 100f).coerceIn(0f, 100f),
+                                    crestFactorDb,
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
                                 text = if (limiterReductionDb > 0.1f) {
-                                    String.format(java.util.Locale.US, "True-Peak Lim: -%.1f dB", limiterReductionDb)
+                                    String.format(java.util.Locale.US, "Lim: -%.1f dB", limiterReductionDb)
                                 } else {
-                                    "4x True-Peak: Headroom OK"
+                                    String.format(java.util.Locale.US, "Pk %.0f%% • OK", (peakHold * 100f).coerceIn(0f, 100f))
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (limiterReductionDb > 0.25f) limitWarn else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -892,7 +924,17 @@ internal fun AudioControlsSheet(
                         }
                     }
 
-                    // Binaural Crossfeed Toggle + Intensity
+                    com.lastwave.app.ui.common.ConnectedButtonGroup(
+                        items = listOf(
+                            com.lastwave.app.ui.common.ConnectedButtonItem("Spatial & Routing"),
+                            com.lastwave.app.ui.common.ConnectedButtonItem("Tone & Mastering"),
+                        ),
+                        selectedIndex = dspPanelTab,
+                        onSelect = { dspPanelTab = it },
+                    )
+
+                    if (dspPanelTab == 0) {
+                    // Binaural Crossfeed Toggle + Topology + Intensity
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -918,7 +960,24 @@ internal fun AudioControlsSheet(
                     }
                     AnimatedVisibility(visible = misc.crossfeedEnabled) {
                         var cfIntensity by remember(misc.crossfeedIntensity) { mutableFloatStateOf(misc.crossfeedIntensity) }
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                listOf(0 to "BS2B 700Hz", 1 to "Jan Meier", 2 to "Speaker ITD").forEach { (id, lbl) ->
+                                    FilterChip(
+                                        selected = misc.crossfeedTopology == id,
+                                        onClick = {
+                                            sheetScope.launch {
+                                                player.nativeAudioEngine.get().setCrossfeedTopology(id)
+                                                player.settingsPreferences.setCrossfeedTopology(id)
+                                            }
+                                        },
+                                        label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                    )
+                                }
+                            }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Crossfeed Feed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("${(cfIntensity * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -988,6 +1047,159 @@ internal fun AudioControlsSheet(
                         )
                     }
 
+                    // Channel Routing & Absolute Polarity Ø
+                    Text("Channel Routing & Phase", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf(0 to "Stereo", 1 to "Mono", 2 to "Left", 3 to "Right", 4 to "Swap L/R").forEach { (id, lbl) ->
+                            FilterChip(
+                                selected = misc.channelMode == id,
+                                onClick = {
+                                    sheetScope.launch {
+                                        player.nativeAudioEngine.get().setChannelMode(id)
+                                        player.settingsPreferences.setChannelMode(id)
+                                    }
+                                },
+                                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Absolute Polarity (180° Ø)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Flip phase polarity across both channels", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = misc.polarityInvert,
+                            onCheckedChange = { inv ->
+                                sheetScope.launch {
+                                    player.nativeAudioEngine.get().setPolarityInvert(inv)
+                                    player.settingsPreferences.setPolarityInvert(inv)
+                                }
+                            },
+                        )
+                    }
+                    } else {
+                    // Tone & Mastering Controls
+                    var localPreamp by remember(misc.preampTrimDb) { mutableFloatStateOf(misc.preampTrimDb) }
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Fine Pre-Amp Trim", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(String.format(java.util.Locale.US, "%+.2f dB", localPreamp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = localPreamp,
+                            onValueChange = { v ->
+                                val q = ((v * 4f).roundToInt() / 4f).coerceIn(-12f, 6f)
+                                localPreamp = q
+                                player.nativeAudioEngine.get().setPreampTrimDb(q)
+                            },
+                            onValueChangeFinished = {
+                                sheetScope.launch { player.settingsPreferences.setPreampTrimDb(localPreamp) }
+                            },
+                            valueRange = -12f..6f,
+                        )
+                    }
+
+                    var localTilt by remember(misc.toneTiltDb) { mutableFloatStateOf(misc.toneTiltDb) }
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Spectral Tilt", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(String.format(java.util.Locale.US, "%+.1f dB", localTilt), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = localTilt,
+                            onValueChange = { v ->
+                                val q = ((v * 10f).roundToInt() / 10f).coerceIn(-4f, 4f)
+                                localTilt = q
+                                player.nativeAudioEngine.get().setToneControls(q, misc.toneSubBassDb)
+                            },
+                            onValueChangeFinished = {
+                                sheetScope.launch { player.settingsPreferences.setToneControls(localTilt, misc.toneSubBassDb) }
+                            },
+                            valueRange = -4f..4f,
+                        )
+                    }
+
+                    var localSubBass by remember(misc.toneSubBassDb) { mutableFloatStateOf(misc.toneSubBassDb) }
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Sub-Bass Shelf (55 Hz)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(String.format(java.util.Locale.US, "%+.1f dB", localSubBass), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = localSubBass,
+                            onValueChange = { v ->
+                                val q = ((v * 10f).roundToInt() / 10f).coerceIn(-6f, 6f)
+                                localSubBass = q
+                                player.nativeAudioEngine.get().setToneControls(misc.toneTiltDb, q)
+                            },
+                            onValueChangeFinished = {
+                                sheetScope.launch { player.settingsPreferences.setToneControls(misc.toneTiltDb, localSubBass) }
+                            },
+                            valueRange = -6f..6f,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("ISO-226 Equal-Loudness", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Fletcher-Munson bass & air weight for low listening volume", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = misc.equalLoudnessEnabled,
+                            onCheckedChange = { on ->
+                                sheetScope.launch {
+                                    player.nativeAudioEngine.get().setEqualLoudness(on, misc.equalLoudnessAmount)
+                                    player.settingsPreferences.setEqualLoudness(on, misc.equalLoudnessAmount)
+                                }
+                            },
+                        )
+                    }
+                    AnimatedVisibility(visible = misc.equalLoudnessEnabled) {
+                        var isoAmt by remember(misc.equalLoudnessAmount) { mutableFloatStateOf(misc.equalLoudnessAmount) }
+                        Slider(
+                            value = isoAmt,
+                            onValueChange = { v ->
+                                isoAmt = v
+                                player.nativeAudioEngine.get().setEqualLoudness(true, v)
+                            },
+                            onValueChangeFinished = {
+                                sheetScope.launch { player.settingsPreferences.setEqualLoudness(true, isoAmt) }
+                            },
+                            valueRange = 0.1f..1.0f,
+                        )
+                    }
+
+                    var localWarmth by remember(misc.tubeWarmth) { mutableFloatStateOf(misc.tubeWarmth) }
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Analog Tube Warmth", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("${(localWarmth * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = localWarmth,
+                            onValueChange = { v ->
+                                localWarmth = v
+                                player.nativeAudioEngine.get().setTubeWarmth(v)
+                            },
+                            onValueChangeFinished = {
+                                sheetScope.launch { player.settingsPreferences.setTubeWarmth(localWarmth) }
+                            },
+                            valueRange = 0f..1f,
+                        )
+                    }
+
                     // Night Mode Dynamic Range Control
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1010,6 +1222,37 @@ internal fun AudioControlsSheet(
                                     player.settingsPreferences.setNightModeEnabled(enabled)
                                 }
                             },
+                        )
+                    }
+                    }
+
+                    if (showAbxDialog) {
+                        AbxTestDialog(
+                            onSwitchBypass = { bypass ->
+                                abBypass = bypass
+                                val comp = if (bypass) {
+                                    com.lastwave.app.playback.DspAbCompare.estimateProcessedGainDb(eqSettings, misc)
+                                } else {
+                                    0f
+                                }
+                                runCatching { player.nativeAudioEngine.get().setAbCompareBypass(bypass, comp) }
+                            },
+                            onDismiss = {
+                                abBypass = false
+                                runCatching { player.nativeAudioEngine.get().setAbCompareBypass(false, 0f) }
+                                showAbxDialog = false
+                            },
+                        )
+                    }
+                    if (showProfilesDialog) {
+                        com.lastwave.app.ui.settings.AudioDeviceProfilesDialog(
+                            profiles = savedProfiles,
+                            activeDeviceKey = currentDevice?.key,
+                            onApply = { key -> sheetScope.launch { player.audioDeviceProfileManager.get().applyProfileNow(key) } },
+                            onRename = { key, lbl -> sheetScope.launch { player.audioDeviceProfileManager.get().renameProfile(key, lbl) } },
+                            onDuplicate = { key, lbl -> sheetScope.launch { player.audioDeviceProfileManager.get().duplicateProfile(key, lbl) } },
+                            onDelete = { key -> sheetScope.launch { player.audioDeviceProfileManager.get().deleteProfile(key) } },
+                            onDismiss = { showProfilesDialog = false },
                         )
                     }
                 }

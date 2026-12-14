@@ -100,6 +100,10 @@ data class SignalPathInput(
     val parametricEqActive: Boolean = false,
     /** Active Bluetooth A2DP codec telemetry when routed over Bluetooth. */
     val bluetoothCodec: BluetoothCodecInfo? = null,
+    /** Live crest factor (Peak - RMS dB) & engine underrun counter. */
+    val crestFactorDb: Float = 0f,
+    val underrunCount: Long = 0L,
+    val lossyBtGuardActive: Boolean = false,
 )
 
 /**
@@ -154,6 +158,9 @@ data class SignalPathReport(
     val dspScore: String = "—",
     val bluetoothCodec: BluetoothCodecInfo? = null,
     val resamplingMismatch: Boolean = false,
+    val crestFactorDb: Float = 0f,
+    val underrunCount: Long = 0L,
+    val lossyBtGuardActive: Boolean = false,
 ) {
     companion object {
         fun initial() = SignalPathReport(
@@ -692,6 +699,9 @@ private fun finishReport(
         dspScore = dspScore,
         bluetoothCodec = i.bluetoothCodec,
         resamplingMismatch = resamplingMismatch,
+        crestFactorDb = i.crestFactorDb,
+        underrunCount = i.underrunCount,
+        lossyBtGuardActive = i.lossyBtGuardActive,
     )
 }
 

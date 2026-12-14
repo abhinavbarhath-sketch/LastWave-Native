@@ -301,12 +301,15 @@ internal fun EqualizerSheet(
     }
     var livePeak by remember { mutableFloatStateOf(0f) }
     var liveReductionDb by remember { mutableFloatStateOf(0f) }
+    var liveCrestDb by remember { mutableFloatStateOf(0f) }
+    var showAbxDialog by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val buf = FloatArray(NativeAudioEngine.TELEMETRY_FLOAT_COUNT)
         while (isActive) {
             if (readTelemetry(buf)) {
                 livePeak = maxOf(buf[2], buf[3]).coerceIn(0f, 1.5f)
                 liveReductionDb = buf[4].coerceIn(0f, 24f)
+                liveCrestDb = buf[5].coerceIn(0f, 36f)
             }
             delay(42L)
         }
@@ -352,8 +355,11 @@ internal fun EqualizerSheet(
                         selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     ),
-                    modifier = Modifier.padding(end = 8.dp),
+                    modifier = Modifier.padding(end = 4.dp),
                 )
+                TextButton(onClick = { showAbxDialog = true }) {
+                    Text("ABX", fontWeight = FontWeight.Bold)
+                }
                 Switch(checked = eq.enabled, onCheckedChange = onSetEnabled)
             }
             if (isBitPerfectEnabled) {
@@ -361,6 +367,17 @@ internal fun EqualizerSheet(
                     "Bit-Perfect Mode bypasses EQ processing. Turn it off in Audio & Playback to hear these adjustments.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (showAbxDialog) {
+                com.lastwave.app.ui.player.AbxTestDialog(
+                    onSwitchBypass = { bypass ->
+                        if (bypass != abCompareBypass) onToggleAbCompare()
+                    },
+                    onDismiss = {
+                        onClearAbCompare()
+                        showAbxDialog = false
+                    },
                 )
             }
             ConnectedButtonGroup(
@@ -387,6 +404,13 @@ internal fun EqualizerSheet(
                         drawRoundRect(trackColor, cornerRadius = CornerRadius(6f, 6f))
                         val frac = livePeak.coerceIn(0f, 1f)
                         drawRoundRect(barColor, size = Size(size.width * frac, size.height), cornerRadius = CornerRadius(6f, 6f))
+                    }
+                    if (liveCrestDb > 0.5f) {
+                        Text(
+                            text = String.format(java.util.Locale.US, "DR %.1fdB", liveCrestDb),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
