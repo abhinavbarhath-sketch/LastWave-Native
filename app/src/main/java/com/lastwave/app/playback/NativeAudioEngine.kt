@@ -360,8 +360,6 @@ class NativeAudioEngine @Inject constructor(
         withHandle(Unit) { nativeSetResamplerConfig(it, quality.coerceIn(0, 1), phase.coerceIn(0, 2)) }
     }
 
-    fun getUnderrunCount(): Long = withHandle(0L, ::nativeUnderrunCount)
-
     /** Loudness-matched A/B DSP bypass with clickless 20 ms crossfade. */
     fun setAbCompareBypass(bypass: Boolean, compensationDb: Float = 0f) {
         val safe = if (compensationDb.isFinite()) compensationDb.coerceIn(-12f, 12f) else 0f

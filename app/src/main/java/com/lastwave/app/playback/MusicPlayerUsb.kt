@@ -692,7 +692,7 @@ internal fun MusicPlayer.updateSignalPath() {
         val btCodec = BluetoothCodecHelper.readActiveCodec(appContext)
         val telBuf = FloatArray(NativeAudioEngine.TELEMETRY_FLOAT_COUNT)
         val hasTel = runCatching { nativeAudioEngine.get().getAudioTelemetry(telBuf) }.getOrDefault(false)
-        val xruns = runCatching { nativeAudioEngine.get().getUnderrunCount() }.getOrDefault(0L)
+        val xruns = runCatching { nativeAudioEngine.get().underrunCount }.getOrDefault(0L)
         _signalPath.value = evaluateSignalPath(
             SignalPathInput(
                 internalDirect = internalSession,
