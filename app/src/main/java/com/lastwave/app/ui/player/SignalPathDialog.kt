@@ -457,6 +457,12 @@ fun SignalPathDialog(
                     },
                 )
                 HealthRow(stringResource(R.string.signal_glitches), report.glitchCount.toString())
+                report.truePeakHeadroomDb?.let { headroom ->
+                    HealthRow(
+                        stringResource(R.string.signal_truepeak_headroom),
+                        String.format(Locale.ROOT, "%+.1f dBTP", headroom),
+                    )
+                }
 
                 // Route/pipeline details: what the output allows and what is in use.
                 Spacer(Modifier.height(8.dp))

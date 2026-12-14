@@ -50,7 +50,12 @@ import com.lastwave.app.data.artwork.ArtworkNormalizer
 import com.lastwave.app.data.artwork.ArtworkRepository
 import com.lastwave.app.data.canvas.CanvasCache
 import com.lastwave.app.data.canvas.CanvasRepository
+import com.lastwave.app.data.quality.DownloadTruth
+import com.lastwave.app.data.quality.PartManifest
+import com.lastwave.app.data.quality.PcmFingerprint
+import com.lastwave.app.data.quality.QualityRuntime
 import com.lastwave.app.playback.AudioHeaderInspector
+import com.lastwave.app.playback.PcmProbe
 import com.lastwave.app.playback.formatDetailedQualityBadge
 import com.lastwave.app.util.ArtistHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -1482,6 +1487,17 @@ class TrackDownloadManager internal constructor(
                                         throw IOException("Downloaded payload is not a valid ${extension.uppercase()} audio file")
                                     }
                                 }
+                                // Anti-fraud (feature 2): a "320" tier whose measured
+                                // average is under 240 kbps is rejected so the
+                                // waterfall cascades to the next source instead of
+                                // saving a mislabelled file.
+                                if (QualityRuntime.current.antiFraud320 &&
+                                    DownloadTruth.isFake320Download(downloadQuality, rawFile.length(), durationMs)
+                                ) {
+                                    throw IOException(
+                                        "320 tier measured ${DownloadTruth.measuredKbps(rawFile.length(), durationMs)} kbps (<240) for $title — trying next tier",
+                                    )
+                                }
                                 downloadSucceeded = true
                             }
                     } catch (cancellation: CancellationException) {
@@ -1921,6 +1937,63 @@ class TrackDownloadManager internal constructor(
                         )
                     }
 
+                    // Measured truth for this file (features 11 + 12): real
+                    // bitrate for the row, spectral cutoff, PCM fingerprint,
+                    // no-lossy-into-FLAC extension, and same-recording dedupe.
+                    val measuredBitrateKbps = actualInspection.bitrateKbps
+                        ?: DownloadTruth.measuredKbps(currentAudioFile.length(), durationMs)
+                    val measuredCutoffHz = if (isLossless) {
+                        runCatching {
+                            com.lastwave.app.playback.SpectralCutoffAnalyzer
+                                .probeTrackFile(context, currentAudioFile.absolutePath)?.estimatedCutoffHz
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val storagePlan = DownloadTruth.planStorage(
+                        sourceCodecLabel = actualInspection.badge,
+                        sourceMimeType = actualInspection.mimeType,
+                        sourceIsLossless = isLossless,
+                        requestedExtension = extension,
+                        measuredBitrateKbps = measuredBitrateKbps,
+                        measuredCutoffHz = measuredCutoffHz,
+                    )
+                    if (!isLossless && extension.equals("flac", ignoreCase = true)) {
+                        extension = storagePlan.extension
+                        mimeType = when (storagePlan.extension) {
+                            "mp3" -> "audio/mpeg"
+                            "opus" -> "audio/ogg"
+                            "webm" -> "audio/webm"
+                            else -> "audio/mp4"
+                        }
+                        formatBadge = storagePlan.badge
+                    } else if (isLossless && measuredCutoffHz != null && measuredCutoffHz <= 16_000) {
+                        formatBadge = "FLAC · Upsampled ~${measuredCutoffHz / 1000} kHz"
+                    }
+                    var pcmFingerprintEncoded: String? = null
+                    if (QualityRuntime.current.fingerprintDedupe) {
+                        pcmFingerprintEncoded = runCatching {
+                            PcmProbe.decodeMonoPcm(context, currentAudioFile.absolutePath, maxSeconds = 30)
+                                ?.let { PcmFingerprint.encode(PcmFingerprint.fingerprint(it.samples, it.sampleRateHz)) }
+                        }.getOrNull()
+                    }
+                    if (!pcmFingerprintEncoded.isNullOrBlank()) {
+                        val newFingerprint = PcmFingerprint.decode(pcmFingerprintEncoded)
+                        val newRank = qualityRankForTrack(formatBadge, isLossless, measuredBitrateKbps, "x.$extension")
+                        val duplicate = runCatching { downloadedTrackDao.getAllList() }.getOrNull()
+                            ?.firstOrNull { row ->
+                                row.trackKey != finalKey && existing?.trackKey != row.trackKey &&
+                                    !row.pcmFingerprint.isNullOrBlank() &&
+                                    qualityRankOf(row) >= newRank &&
+                                    PcmFingerprint.isSameRecording(PcmFingerprint.decode(row.pcmFingerprint), newFingerprint)
+                            }
+                        if (duplicate != null) {
+                            throw IOException(
+                                "Same recording already downloaded (${duplicate.formatBadge}) — kept the existing file instead of saving a second copy",
+                            )
+                        }
+                    }
+
                     val safeFilename = sanitizeFilename("$finalArtist - $finalTitle") + ".$extension"
 
                     // 4. Resolve exact audio duration, lyrics, artwork, and embed file tags
@@ -2072,6 +2145,9 @@ class TrackDownloadManager internal constructor(
                     forceUpgrade = forceUpgrade,
                     forceReplace = forceReplace,
                     existing = existing,
+                    bitrateKbps = measuredBitrateKbps,
+                    spectralCutoffHz = measuredCutoffHz,
+                    pcmFingerprint = pcmFingerprintEncoded,
                 )
             } catch (cancelled: CancellationException) {
                 // Cancelled by user — clean up partial file
@@ -2273,6 +2349,9 @@ class TrackDownloadManager internal constructor(
         forceUpgrade: Boolean,
         forceReplace: Boolean = false,
         existing: DownloadedTrackEntity?,
+        bitrateKbps: Int? = null,
+        spectralCutoffHz: Int? = null,
+        pcmFingerprint: String? = null,
     ) {
         ensureDownloadStillAllowed()
         var lrcPath: String? = null
@@ -2295,7 +2374,10 @@ class TrackDownloadManager internal constructor(
             fileSizeBytes = fileSizeBytes,
             formatBadge = formatBadge,
             durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
             isLossless = isLossless,
+            spectralCutoffHz = spectralCutoffHz,
+            pcmFingerprint = pcmFingerprint,
             hasLyrics = hasLyrics,
             syncedLyrics = syncedLyrics,
             plainLyrics = plainLyrics,
@@ -2304,6 +2386,21 @@ class TrackDownloadManager internal constructor(
         )
         downloadedTrackDao.insert(entity)
         unhideFromHistory(entity)
+        // Final-file integrity record (feature 9): per-part hashes of the
+        // tagged file as saved, so later verification can name corrupt ranges.
+        if (QualityRuntime.current.partManifest) {
+            runCatching {
+                val finalFile = File(finalPath)
+                if (finalFile.isFile) {
+                    val manifest = PartManifest.buildFromFile(finalFile, 4L * 1024 * 1024)
+                    if (manifest != null) {
+                        val dir = File(context.filesDir, "part-manifests")
+                        dir.mkdirs()
+                        File(dir, "$finalKey.sha256").writeText(manifest.serialize())
+                    }
+                }
+            }
+        }
         cacheCanvasForDownload(finalTitle, finalArtist, resolvedAlbum, resolvedYtVideoId)
         if ((forceUpgrade || forceReplace) && existing != null) {
             cleanupSupersededTrackAfterReplace(existing, entity)
@@ -2640,6 +2737,129 @@ class TrackDownloadManager internal constructor(
     ): Int = withContext(Dispatchers.IO) {
         val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
         com.lastwave.app.playback.OfflineLoudnessScanner.scanMissingDownloads(context, tracks, onProgress)
+    }
+
+    /**
+     * Corrupt part indices of a downloaded file against its recorded
+     * per-part manifest (feature 9), or null when no manifest/file exists.
+     */
+    suspend fun verifyDownloadParts(track: DownloadedTrackEntity): List<Int>? = withContext(Dispatchers.IO) {
+        val manifestFile = File(File(context.filesDir, "part-manifests"), "${track.trackKey}.sha256")
+        if (!manifestFile.isFile) return@withContext null
+        val manifest = PartManifest.parse(runCatching { manifestFile.readText() }.getOrNull() ?: return@withContext null)
+            ?: return@withContext null
+        val file = File(track.filePath)
+        if (!file.isFile) return@withContext null
+        manifest.corruptRangesInFile(file)
+    }
+
+    /**
+     * Self-healing backfill (feature 14): downloads missing lyrics or artwork
+     * get them fetched and tags re-embedded, on the caller's schedule
+     * (the Wi-Fi-only worker). Returns how many tracks were healed.
+     * Tag presence is not stored on the row, so every candidate is re-tagged
+     * with its (possibly refreshed) metadata — embedding is idempotent.
+     */
+    suspend fun healMissingTagsLyrics(maxTracks: Int = 25): Int = withContext(Dispatchers.IO) {
+        if (!isOnlineForAutoRepair() || downloadsWiping) return@withContext 0
+        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+        val snapshots = tracks.map { row ->
+            com.lastwave.app.data.quality.HealSnapshot(
+                trackKey = row.trackKey,
+                title = row.title,
+                artist = row.artist,
+                hasTags = true, // not stored; re-embed below covers it
+                hasArtwork = !row.artworkUrl.isNullOrBlank(),
+                hasLyrics = row.hasLyrics,
+            )
+        }
+        val candidates = com.lastwave.app.data.quality.DownloadTruth.healCandidates(snapshots)
+            .take(maxTracks.coerceAtLeast(0))
+        val misc = runCatching { settingsPreferences.settings.first() }.getOrNull()
+        var healed = 0
+        for (candidate in candidates) {
+            if (downloadsWiping || !isOnlineForAutoRepair()) break
+            val row = tracks.firstOrNull { it.trackKey == candidate.trackKey } ?: continue
+            val file = File(row.filePath)
+            if (!file.isFile) continue
+            var syncedLyrics = row.syncedLyrics
+            var plainLyrics = row.plainLyrics
+            var hasLyrics = row.hasLyrics
+            if (candidate.needsLyrics) {
+                val record = runCatching {
+                    lyricsRepository.getLyrics(
+                        title = row.title,
+                        artist = row.artist,
+                        album = row.album.takeIf(String::isNotBlank),
+                        durationSeconds = (row.durationMs / 1000).toInt().takeIf { it > 0 },
+                    )
+                }.getOrNull()
+                if (record is LyricsResult.Success) {
+                    syncedLyrics = record.lines.takeIf { record.isSynced && it.isNotEmpty() }
+                        ?.joinToString("\n") { line ->
+                            val timeMs = line.timeMs.coerceAtLeast(0L)
+                            String.format(
+                                java.util.Locale.ROOT,
+                                "[%02d:%02d.%02d]%s",
+                                timeMs / 60_000,
+                                timeMs / 1_000 % 60,
+                                timeMs / 10 % 100,
+                                line.text,
+                            )
+                        }
+                    plainLyrics = record.plainLyrics?.takeIf(String::isNotBlank)
+                        ?: record.lines.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text }
+                    hasLyrics = !(syncedLyrics.isNullOrBlank() && plainLyrics.isNullOrBlank())
+                }
+            }
+            val artworkUrl = row.artworkUrl ?: extractYouTubeIdFromUrlOrPath(row.filePath)
+                ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+            val embedded = runCatching {
+                audioTagWriter.embedMetadata(
+                    audioFile = file,
+                    title = row.title,
+                    artist = row.artist,
+                    album = row.album.takeIf(String::isNotBlank),
+                    artworkUrl = artworkUrl,
+                    artworkFallbackUrl = null,
+                    lyrics = syncedLyrics ?: plainLyrics ?: row.syncedLyrics ?: row.plainLyrics,
+                    year = null,
+                )
+            }.getOrDefault(false)
+            var lrcPath = row.lrcFilePath
+            val lyricsText = syncedLyrics ?: plainLyrics
+            if (!lyricsText.isNullOrBlank() && misc != null) {
+                val lrcFilename = sanitizeFilename("${row.artist} - ${row.title}") + ".lrc"
+                val dirName = sanitizeDownloadFolderName(misc.downloadFolder)
+                val subpath = downloadSubpath(
+                    artist = row.artist,
+                    album = row.album,
+                    year = null,
+                    structure = misc.downloadStructure,
+                    useAlbumArtist = misc.useAlbumArtistForFolders,
+                    primaryOnly = misc.primaryArtistOnly,
+                )
+                lrcPath = writePublicCompanionFile(
+                    lrcFilename, lyricsText, "text/plain", dirName, subpath,
+                    SafTreeFiles.parseTreeUri(misc.downloadTreeUri),
+                ) ?: lrcPath
+            }
+            if (embedded || hasLyrics || artworkUrl != null) {
+                runCatching {
+                    downloadedTrackDao.insert(
+                        row.copy(
+                            hasLyrics = hasLyrics || row.hasLyrics,
+                            syncedLyrics = syncedLyrics ?: row.syncedLyrics,
+                            plainLyrics = plainLyrics ?: row.plainLyrics,
+                            lrcFilePath = lrcPath,
+                            artworkUrl = artworkUrl ?: row.artworkUrl,
+                        )
+                    )
+                }
+                healed++
+            }
+        }
+        healed
     }
 
     private suspend fun scanTracksForRepair(tracks: List<DownloadedTrackEntity>): Int {

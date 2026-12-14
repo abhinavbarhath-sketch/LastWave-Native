@@ -492,6 +492,9 @@
     <string name="signal_label_source">Source</string>
     <string name="signal_label_resampler">App resampler</string>
     <string name="signal_label_dsp">DSP chain</string>
+    <string name="signal_label_truepeak">True-peak headroom</string>
+    <string name="signal_detail_truepeak">%1$s dBTP under the −1 dBTP ceiling</string>
+    <string name="signal_truepeak_headroom">True-peak headroom</string>
     <string name="signal_label_tempo">Tempo</string>
     <string name="signal_label_appvol">App volume</string>
     <string name="signal_label_sysvol">System volume</string>
@@ -799,7 +802,9 @@
     <string name="settings_jam_title">LastWave Jam</string>
     <string name="settings_jam_sub">Listen together in real-time \u2022 Host or join with code</string>
     <string name="settings_otherworldly_title">Otherworldly</string>
-    <string name="settings_otherworldly_sub">Living DJ, DEAF-FIRST mode, attestation, taste worlds &amp; senses</string>
+    <string name="settings_otherworldly_sub">Feel the beat, a DJ that knows you, hearing help &amp; experiments</string>
+    <string name="settings_sound_quality_title">Sound quality</string>
+    <string name="settings_sound_quality_sub">Real quality, measured — no fake hi-res, no wasted data</string>
 
     <!-- Playlists screen -->
     <string name="pl_sort_newest">Newest first</string>

@@ -93,6 +93,7 @@ internal fun OtherworldlyTasteScreen(
         ) {
             item {
                 if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp))
+                OwNote("All of these are built from your real listening history, on-device. Play some music first if a shelf looks empty.")
                 if (snap == null || snap.stats.isEmpty()) {
                     OwNote("These worlds learn from your listening history. Play some music first, then come back — your taste graph builds from real plays, never guesses.")
                     return@item
@@ -111,7 +112,10 @@ internal fun OtherworldlyTasteScreen(
                     OwSection("Taste Time Machine")
                     val yb = yearsBack.toInt()
                     Text(TasteEngine.eraLabel(snap.events, yb), style = MaterialTheme.typography.bodyLarge)
-                    Slider(value = yearsBack, onValueChange = { yearsBack = it }, valueRange = 0f..20f, steps = 20)
+                    Slider(
+                        value = yearsBack, onValueChange = { yearsBack = it }, valueRange = 0f..20f, steps = 20,
+                        colors = com.lastwave.app.ui.settings.lastWaveSliderColors(),
+                    )
                     OwNote("What you actually played in that era of your life — plus era-affinity discoveries from the same artists.")
                     OutlinedButton(onClick = { viewModel.playEra(yearsBack.toInt()) }) { Text("Play that era") }
                 }

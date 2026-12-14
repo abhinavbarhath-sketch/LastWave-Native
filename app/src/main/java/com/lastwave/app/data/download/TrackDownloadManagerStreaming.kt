@@ -43,6 +43,10 @@ import com.lastwave.app.data.local.SettingsPreferences
 import com.lastwave.app.data.local.sanitizeDownloadFolderName
 import com.lastwave.app.data.artwork.ArtworkNormalizer
 import com.lastwave.app.data.artwork.ArtworkRepository
+import com.lastwave.app.data.quality.ParallelPolicy
+import com.lastwave.app.data.quality.PartManifest
+import com.lastwave.app.data.quality.QualityRuntime
+import com.lastwave.app.data.quality.RangePolicy
 import com.lastwave.app.playback.formatDetailedQualityBadge
 import com.lastwave.app.util.ArtistHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -98,6 +102,18 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 
+private fun TrackDownloadManager.isBatterySaverOn(): Boolean = runCatching {
+    (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
+}.getOrDefault(false)
+
+private fun TrackDownloadManager.isThermalThrottledNow(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    return runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        pm != null && pm.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+    }.getOrDefault(false)
+}
+
 internal suspend fun TrackDownloadManager.downloadToTempFile(
         downloadKey: String,
         url: String,
@@ -115,11 +131,31 @@ internal suspend fun TrackDownloadManager.downloadToTempFile(
                     probeContentLength(url, requestHeaders)
                 }
             } else null
+        val qualityPrefs = QualityRuntime.current
+        val parts = if (qualityPrefs.autoParallelism) {
+            ParallelPolicy.partCount(
+                fileSizeBytes = knownLength ?: 0L,
+                isGoogleVideo = isYouTubeMedia,
+                measuredKbps = null,
+                batterySaver = isBatterySaverOn(),
+                thermalThrottled = isThermalThrottledNow(),
+            )
+        } else {
+            PARALLEL_YOUTUBE_PARTS
+        }
         val rangeSize = when {
             knownLength == null -> null
             isYouTubeMedia -> YOUTUBE_RANGE_BYTES
-            useParallelRanges && knownLength >= MIN_PARALLEL_DOWNLOAD_BYTES ->
-                (knownLength + PARALLEL_YOUTUBE_PARTS - 1L) / PARALLEL_YOUTUBE_PARTS
+            useParallelRanges && knownLength >= MIN_PARALLEL_DOWNLOAD_BYTES -> {
+                val byParts = (knownLength + parts - 1L) / parts
+                // CDN/addon sources have no 512 KB token limit: never use ranges
+                // smaller than the measured-link policy size (feature 8).
+                if (qualityPrefs.adaptiveRanges) {
+                    maxOf(byParts, RangePolicy.rangeBytes(false, null, knownLength))
+                } else {
+                    byParts
+                }
+            }
             else -> null
         }
         if (knownLength != null && rangeSize != null) {
@@ -133,6 +169,7 @@ internal suspend fun TrackDownloadManager.downloadToTempFile(
                     downloadKey = downloadKey,
                     onConnectionStateChanged = onConnectionStateChanged,
                     onProgress = onProgress,
+                    parallelism = parts,
                 )
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -174,15 +211,39 @@ internal suspend fun TrackDownloadManager.downloadInRanges(
         downloadKey: String,
         onConnectionStateChanged: (Boolean) -> Unit,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+        parallelism: Int = PARALLEL_YOUTUBE_PARTS,
     ): DownloadTransfer = coroutineScope {
         val ranges = generateSequence(0L) { it + rangeSize }
             .takeWhile { it < totalLength }
             .map { start -> DownloadRange(start, minOf(totalLength - 1L, start + rangeSize - 1L)) }
             .toList()
-        val inFlight = Semaphore(PARALLEL_YOUTUBE_PARTS)
+        // Feature 9: a previous attempt's per-part manifest lets a resumed
+        // transfer keep verified ranges and re-fetch only corrupt ones.
+        val manifestEnabled = QualityRuntime.current.partManifest
+        val salvagedRanges: Set<Int> = if (manifestEnabled && target.isFile && target.length() == totalLength) {
+            val prior = PartManifest.readSidecar(target)
+            val aligned = prior != null && prior.totalLength == totalLength &&
+                prior.parts.size == ranges.size &&
+                prior.parts.zip(ranges).all { (p, r) -> p.offset == r.start && p.length == r.endInclusive - r.start + 1 }
+            if (aligned) {
+                val corrupt = prior!!.corruptRangesInFile(target) ?: ranges.indices.toSet()
+                ranges.indices.filter { it !in corrupt }.toSet()
+            } else {
+                emptySet()
+            }
+        } else {
+            emptySet()
+        }
+        val inFlight = Semaphore(parallelism.coerceAtLeast(1))
         RandomAccessFile(target, "rw").use { it.setLength(totalLength) }
 
-        val downloadedBytes = AtomicLong(0L)
+        val salvagedBytes = ranges.filterIndexed { index, _ -> index in salvagedRanges }
+            .sumOf { it.endInclusive - it.start + 1 }
+        if (salvagedRanges.isNotEmpty()) {
+            android.util.Log.i("TrackDownloadManager", "Manifest salvage: keeping ${salvagedRanges.size} verified ranges ($salvagedBytes bytes)")
+            onProgress(salvagedBytes, totalLength)
+        }
+        val downloadedBytes = AtomicLong(salvagedBytes)
         val waitingRanges = AtomicInteger(0)
         val rangeConnectionStateChanged: (Boolean) -> Unit = { isWaiting ->
             val waitingCount = if (isWaiting) {
@@ -192,22 +253,28 @@ internal suspend fun TrackDownloadManager.downloadInRanges(
             }
             onConnectionStateChanged(waitingCount > 0)
         }
-        val contentTypes = ranges.map { range ->
-            async { inFlight.withPermit {
-                var downloadedBytesInRange = 0L
-                retryInterruptedTransfer(downloadKey, rangeConnectionStateChanged) {
-                    downloadRange(
-                        url = url,
-                        target = target,
-                        requestHeaders = requestHeaders,
-                        range = DownloadRange(range.start + downloadedBytesInRange, range.endInclusive),
-                        expectedTotal = totalLength,
-                    ) { delta ->
-                        downloadedBytesInRange += delta
-                        onProgress(downloadedBytes.addAndGet(delta.toLong()), totalLength)
+        val contentTypes = ranges.mapIndexed { rangeIndex, range ->
+            async {
+                if (rangeIndex in salvagedRanges) {
+                    ""
+                } else {
+                    inFlight.withPermit {
+                        var downloadedBytesInRange = 0L
+                        retryInterruptedTransfer(downloadKey, rangeConnectionStateChanged) {
+                            downloadRange(
+                                url = url,
+                                target = target,
+                                requestHeaders = requestHeaders,
+                                range = DownloadRange(range.start + downloadedBytesInRange, range.endInclusive),
+                                expectedTotal = totalLength,
+                            ) { delta ->
+                                downloadedBytesInRange += delta
+                                onProgress(downloadedBytes.addAndGet(delta.toLong()), totalLength)
+                            }
+                        }
                     }
                 }
-            } }
+            }
         }.awaitAll()
 
         val finalLength = downloadedBytes.get()
@@ -215,6 +282,9 @@ internal suspend fun TrackDownloadManager.downloadInRanges(
             throw IOException("Range download truncated: received $finalLength of $totalLength bytes")
         }
         RandomAccessFile(target, "rw").use { it.fd.sync() }
+        if (manifestEnabled) {
+            runCatching { PartManifest.buildFromFile(target, rangeSize)?.writeSidecar(target) }
+        }
         DownloadTransfer(
             bytesDownloaded = finalLength,
             totalBytes = totalLength,

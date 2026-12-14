@@ -149,7 +149,7 @@ object OfflineLoudnessScanner {
             val meter = LoudnessMeter()
             val info = MediaCodec.BufferInfo()
             val floatScratch = FloatArray(16_384)
-            var peak = 0f
+            var truePeak = 0f
             var eos = false
             var steps = 0
             // Cap decode frames (~45s of audio) per file to stay fast on big albums while covering chorus/verse energy.
@@ -182,13 +182,17 @@ object OfflineLoudnessScanner {
                         while (shorts.hasRemaining()) {
                             var count = 0
                             while (shorts.hasRemaining() && count < floatScratch.size) {
-                                val s = shorts.get() / 32768f
-                                val absS = kotlin.math.abs(s)
-                                if (absS > peak) peak = absS
-                                floatScratch[count++] = s
+                                floatScratch[count++] = shorts.get() / 32768f
                             }
                             val frames = count / channels
                             if (frames > 0) {
+                                // Oversampled true peak per channel (feature 5):
+                                // sample peaks under-read what the DAC will see.
+                                for (ch in 0 until channels) {
+                                    val mono = FloatArray(frames) { floatScratch[it * channels + ch] }
+                                    val tp = com.lastwave.app.data.quality.TruePeak.estimateTruePeakLinear(mono)
+                                    if (tp > truePeak) truePeak = tp
+                                }
                                 val fb = java.nio.FloatBuffer.wrap(floatScratch, 0, frames * channels)
                                 meter.measure(fb, channels, sampleRate)
                                 totalFrames += frames
@@ -200,7 +204,7 @@ object OfflineLoudnessScanner {
                 }
             }
             val lufs = meter.integratedLufs ?: return null
-            lufs to peak.coerceIn(0.001f, 2.0f)
+            lufs to truePeak.coerceIn(0.001f, 2.0f)
         } catch (_: Exception) {
             null
         } finally {

@@ -31,5 +31,9 @@ data class DownloadedTrackEntity(
     val plainLyrics: String? = null,
     val lrcFilePath: String? = null,
     val downloadedAtMillis: Long = System.currentTimeMillis(),
+    /** Measured spectral cutoff in Hz (feature 12); null = never measured. */
+    val spectralCutoffHz: Int? = null,
+    /** Encoded PCM loudness-envelope fingerprint (feature 11); null = not computed. */
+    val pcmFingerprint: String? = null,
 )
 

@@ -104,6 +104,8 @@ data class SignalPathInput(
     val crestFactorDb: Float = 0f,
     val underrunCount: Long = 0L,
     val lossyBtGuardActive: Boolean = false,
+    /** Measured dBTP headroom under the loudness ceiling (feature 5); null = unmeasured. */
+    val truePeakHeadroomDb: Float? = null,
 )
 
 /**
@@ -161,6 +163,7 @@ data class SignalPathReport(
     val crestFactorDb: Float = 0f,
     val underrunCount: Long = 0L,
     val lossyBtGuardActive: Boolean = false,
+    val truePeakHeadroomDb: Float? = null,
 ) {
     companion object {
         fun initial() = SignalPathReport(
@@ -305,6 +308,17 @@ fun evaluateSignalPath(i: SignalPathInput): SignalPathReport {
             R.string.signal_label_autoeq,
             R.string.signal_detail_autoeq,
             passed = false,
+        )
+    }
+
+    // 3c — True-peak headroom after loudness gain (feature 5). Negative means
+    // the gained signal can clip between samples even if no sample does.
+    i.truePeakHeadroomDb?.let { headroom ->
+        checks += PathCheck(
+            R.string.signal_label_truepeak,
+            R.string.signal_detail_truepeak,
+            listOf(String.format(java.util.Locale.ROOT, "%+.1f", headroom)),
+            passed = headroom >= 0f,
         )
     }
 
@@ -702,6 +716,7 @@ private fun finishReport(
         crestFactorDb = i.crestFactorDb,
         underrunCount = i.underrunCount,
         lossyBtGuardActive = i.lossyBtGuardActive,
+        truePeakHeadroomDb = i.truePeakHeadroomDb,
     )
 }
 

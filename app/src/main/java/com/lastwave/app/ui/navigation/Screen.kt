@@ -28,6 +28,7 @@ sealed class Screen(val route: String) {
     data object Otherworldly : Screen("otherworldly")
     data object OtherworldlyTaste : Screen("otherworldly_taste")
     data object OtherworldlySenses : Screen("otherworldly_senses")
+    data object SoundQuality : Screen("sound_quality")
     data object DesktopRemote : Screen("desktop_companion")
     data object Storage : Screen("storage")
     data object Downloads : Screen("downloads")

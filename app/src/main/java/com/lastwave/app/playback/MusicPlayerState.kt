@@ -171,6 +171,8 @@ data class PlayableTrack(
     /** Podcast show id (MPSPPLâ€¦) when this entry is a podcast episode. */
     val showId: String? = null,
     val trackNumber: Int? = null,
+    /** Saved-playlist this track was queued from; drives per-playlist quality policy (18). */
+    val contextPlaylistId: String? = null,
 )
 
 @Serializable
@@ -227,6 +229,10 @@ data class MusicPlayerState(
     val isCasting: Boolean = false,
     /** True when actively playing a local device file or downloaded copy without remote streaming. */
     val isPlayingLocalCopy: Boolean = false,
+    /** Measured spectral-truth badge (e.g. "Upsampled source · ~16 kHz"); null = unmeasured. */
+    val spectralBadge: String? = null,
+    /** Track key [spectralBadge] belongs to; stale badges never show on other tracks. */
+    val spectralBadgeKey: String? = null,
 )
 
 
@@ -291,6 +297,8 @@ internal fun MusicPlayerState.withSubsystemStateFrom(live: MusicPlayerState): Mu
         isCasting = live.isCasting,
         speed = live.speed,
         pitch = live.pitch,
+        spectralBadge = live.spectralBadge,
+        spectralBadgeKey = live.spectralBadgeKey,
     )
 
 /** The small, frequently changing state consumed only by progress UI. */

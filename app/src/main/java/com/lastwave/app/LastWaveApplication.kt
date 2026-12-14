@@ -132,10 +132,18 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
             runCatching { ytMusicHistorySyncManager.get().start() }
                 .onFailure { com.lastwave.app.diagnostics.AppLog.e("LastWaveStartup", "YT history sync startup disabled", it) }
         }
+        // Honest-quality switches for hot paths (tier caps, loudness guard,
+        // download policy) that cannot suspend to read DataStore each time.
+        com.lastwave.app.data.quality.QualityRuntime.start(
+            applicationScope,
+            com.lastwave.app.data.quality.QualityStore(this),
+        )
         applicationScope.launch(Dispatchers.IO) {
             delay(OPTIONAL_STARTUP_DELAY_MS)
             runCatching { com.lastwave.app.data.newreleases.NewReleaseNotifications.schedule(this@LastWaveApplication) }
                 .onFailure { com.lastwave.app.diagnostics.AppLog.e("LastWaveStartup", "New release notifications unavailable", it) }
+            runCatching { com.lastwave.app.data.download.DownloadHeal.schedule(this@LastWaveApplication) }
+                .onFailure { com.lastwave.app.diagnostics.AppLog.e("LastWaveStartup", "Download heal worker unavailable", it) }
         }
         // Reconcile public download directory & MediaStore with local database
         // asynchronously on startup so offline playback works immediately.

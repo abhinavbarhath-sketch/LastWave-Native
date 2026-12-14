@@ -993,6 +993,17 @@ class PlaylistViewModel @Inject constructor(
                 _uiState.update { it.copy(toastMessage = "No songs to download in this playlist") }
                 return@launch
             }
+            // Per-playlist quality policy (feature 18): one ceiling/floor for
+            // every download in this playlist, applied the same way streaming is.
+            val playlistPolicy = com.lastwave.app.data.quality.QualityRuntime.current
+                .policyFor(playlistId.toString())
+            val qualityOverride = playlistPolicy?.let { policy ->
+                val global = runCatching {
+                    trackDownloadManager.settingsPreferences.settings.first().downloadQuality
+                }.getOrNull()?.takeIf { it in setOf(-1, 4, 5, 6, 7, 27, 28) }
+                    ?: com.lastwave.app.data.quality.QualityTiers.MAX_HI_RES
+                policy.applyTo(global)
+            }
             var queued = 0
             var skipped = 0
             for (track in tracks) {
@@ -1012,7 +1023,10 @@ class PlaylistViewModel @Inject constructor(
                     skipped++
                     continue
                 }
-                trackDownloadManager.downloadTrack(track.name, track.artist, track.album, track.artworkUrl)
+                trackDownloadManager.downloadTrack(
+                    track.name, track.artist, track.album, track.artworkUrl,
+                    qualityOverride = qualityOverride,
+                )
                 queued++
             }
             _uiState.update {

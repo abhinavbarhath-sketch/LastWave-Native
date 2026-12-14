@@ -62,6 +62,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material3.Switch
+import com.lastwave.app.ui.common.ExpressiveModalSheet
+import com.lastwave.app.ui.common.ExpressiveSegmentedGroup
+import com.lastwave.app.ui.common.ExpressiveSegmentedOptionRow
+import com.lastwave.app.ui.common.groupPositionFor
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
@@ -277,6 +282,14 @@ fun PlaylistDetailScreen(
         playbackState.sourceLabel == playlist.title
 
     var coverEditorOpen by remember { mutableStateOf(false) }
+    var qualityPolicyOpen by remember { mutableStateOf(false) }
+    val qualityStore = remember(context) {
+        com.lastwave.app.data.quality.QualityStore(context.applicationContext)
+    }
+    val qualityPrefs by qualityStore.prefs.collectAsStateWithLifecycle(
+        initialValue = com.lastwave.app.data.quality.QualityPrefs(),
+    )
+    val qualityScope = rememberCoroutineScope()
     var coverPickerPending by remember { mutableStateOf(false) }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -534,7 +547,7 @@ fun PlaylistDetailScreen(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 if (displayTracks.isNotEmpty()) {
-                                    val playableTracks = displayTracks.map(GeneratedTrack::toPlayableTrack)
+                                    val playableTracks = displayTracks.map { it.toPlayableTrack(playlistId.toString()) }
                                     val current = playbackState.current
                                     val currentIndex = if (current != null) {
                                         playableTracks.indexOfFirst {
@@ -579,7 +592,7 @@ fun PlaylistDetailScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 if (displayTracks.isNotEmpty()) {
                                     musicPlayer.playQueue(
-                                        displayTracks.map(GeneratedTrack::toPlayableTrack),
+                                        displayTracks.map { it.toPlayableTrack(playlistId.toString()) },
                                         startIndex = 0,
                                         sourceLabel = currentSourceLabel,
                                     )
@@ -911,7 +924,7 @@ fun PlaylistDetailScreen(
                                 val safeIndex = index.coerceIn(displayTracks.indices)
                                 runCatching {
                                     musicPlayer.playQueue(
-                                        displayTracks.map(GeneratedTrack::toPlayableTrack),
+                                        displayTracks.map { it.toPlayableTrack(playlistId.toString()) },
                                         startIndex = safeIndex,
                                         sourceLabel = playlist.title,
                                         startShuffled = playbackState.shuffleEnabled,
@@ -934,7 +947,7 @@ fun PlaylistDetailScreen(
                                     sourceLabel = playlist.title,
                                     onPlay = {
                                         musicPlayer.playQueue(
-                                            displayTracks.map(GeneratedTrack::toPlayableTrack),
+                                            displayTracks.map { it.toPlayableTrack(playlistId.toString()) },
                                             startIndex = safeIndex,
                                             sourceLabel = playlist.title,
                                             startShuffled = playbackState.shuffleEnabled,
@@ -1237,6 +1250,15 @@ fun PlaylistDetailScreen(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text("Quality for this playlist") },
+                                leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    qualityPolicyOpen = true
+                                    overflowMenuOpen = false
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.pd_cancel_downloads)) },
                                 leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
                                 onClick = {
@@ -1441,6 +1463,79 @@ fun PlaylistDetailScreen(
                     color = MaterialTheme.colorScheme.inverseOnSurface,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                )
+            }
+        }
+    }
+
+    // Per-playlist quality policy (feature 18): one rule for playing and
+    // downloading this playlist — e.g. a gym playlist capped at 320 kbps.
+    if (qualityPolicyOpen) {
+        val policy = qualityPrefs.policyFor(playlistId.toString())
+        var hiResOnly by remember(playlistId, policy?.hiResOnly) {
+            mutableStateOf(policy?.hiResOnly == true)
+        }
+        fun writePolicy(ceiling: Int?, hiRes: Boolean) {
+            qualityScope.launch {
+                qualityStore.update { p ->
+                    val map = p.playlistPolicies().toMutableMap()
+                    val id = playlistId.toString()
+                    if (ceiling == null && !hiRes) {
+                        map.remove(id)
+                    } else {
+                        map[id] = com.lastwave.app.data.quality.PlaylistQualityPolicy(ceiling, hiRes)
+                    }
+                    p.copy(
+                        playlistPoliciesJson =
+                            com.lastwave.app.data.quality.DownloadTruth.encodePlaylistPolicies(map),
+                    )
+                }
+            }
+        }
+        ExpressiveModalSheet(
+            title = "Quality for this playlist",
+            subtitle = "One ceiling for playing and downloading this playlist. “No cap” uses your normal quality everywhere.",
+            icon = Icons.Rounded.GraphicEq,
+            onDismiss = { qualityPolicyOpen = false },
+            scrollable = true,
+        ) {
+            val options = listOf<Pair<Int?, String>>(
+                null to "No cap",
+                com.lastwave.app.data.quality.QualityTiers.DATA_SAVER to "Data saver · about 96 kbps",
+                com.lastwave.app.data.quality.QualityTiers.MP3_320 to "High · 320 kbps",
+                com.lastwave.app.data.quality.QualityTiers.CD_LOSSLESS to "CD quality · 16-bit / 44.1 kHz",
+                com.lastwave.app.data.quality.QualityTiers.HI_RES_96 to "Hi-res · up to 24-bit / 96 kHz",
+                com.lastwave.app.data.quality.QualityTiers.MAX_HI_RES to "Hi-res max · up to 24-bit / 192 kHz",
+            )
+            ExpressiveSegmentedGroup {
+                options.forEachIndexed { index, (tier, label) ->
+                    ExpressiveSegmentedOptionRow(
+                        selected = policy?.ceilingTier == tier,
+                        position = groupPositionFor(index, options.size),
+                        title = label,
+                        onClick = { writePolicy(tier, hiResOnly) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Hi-res only", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Never settle below hi-res in this playlist — lower sources are passed over.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = hiResOnly,
+                    onCheckedChange = { value ->
+                        hiResOnly = value
+                        writePolicy(policy?.ceilingTier, value)
+                    },
                 )
             }
         }

@@ -500,6 +500,7 @@ fun SettingsScreen(
     onOpenJam: () -> Unit = {},
     onOpenCompanion: () -> Unit = {},
     onOpenOtherworldly: () -> Unit = {},
+    onOpenSoundQuality: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
 ) {
@@ -1111,6 +1112,18 @@ fun SettingsScreen(
                                 onClick = { showDownloadProviderDialog = true },
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "audio.download_provider"),
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = stringResource(R.string.settings_sound_quality_title),
+                                subtitle = stringResource(R.string.settings_sound_quality_sub),
+                                onClick = onOpenSoundQuality,
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "audio.sound_quality"),
                             )
                         }
                         add { position ->

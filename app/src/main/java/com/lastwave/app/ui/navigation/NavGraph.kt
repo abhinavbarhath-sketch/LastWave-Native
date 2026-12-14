@@ -453,6 +453,7 @@ private fun RootNavHost(navController: NavHostController) {
                     onOpenJam = { navController.navigate(Screen.Jam.createRoute()) },
                     onOpenCompanion = { navController.navigate(Screen.DesktopRemote.route) },
                     onOpenOtherworldly = { navController.navigate(Screen.Otherworldly.route) },
+                    onOpenSoundQuality = { navController.navigate(Screen.SoundQuality.route) },
                 )
             }
         }
@@ -479,6 +480,14 @@ private fun RootNavHost(navController: NavHostController) {
         composable(Screen.OtherworldlySenses.route) { backStackEntry ->
             PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
                 com.lastwave.app.ui.otherworldly.OtherworldlySensesScreen(
+                    onBack = { navController.safePopBackStack(backStackEntry) },
+                )
+            }
+        }
+
+        composable(Screen.SoundQuality.route) { backStackEntry ->
+            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
+                com.lastwave.app.ui.quality.QualityScreen(
                     onBack = { navController.safePopBackStack(backStackEntry) },
                 )
             }

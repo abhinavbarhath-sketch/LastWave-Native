@@ -9,6 +9,8 @@ import com.lastwave.app.data.addon.AddonTrack
 import com.lastwave.app.data.addon.AddonStream
 import com.lastwave.app.data.addon.HybridMediaServer
 import com.lastwave.app.data.local.SettingsPreferences
+import com.lastwave.app.data.quality.QualityRuntime
+import com.lastwave.app.data.quality.SourceHealthMemory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -858,11 +860,22 @@ class LosslessMusicApi @Inject constructor(
             strictLossless = strictLossless,
         )
 
-        Log.i(TAG, "resolveStream starting for '$title' by '$artist' via ${allCreds.size} addon(s) (preferredQuality=$preferredQuality, isDownload=$isDownload)")
-        val winner = if (allCreds.size > 1 && settingsPreferences.addonRace.value) {
-            raceAddons(allCreds) { from(it) }
+        // Source health memory (feature 13): historically reliable, fast
+        // addons are asked first; circuit-open ones sink to the end.
+        val orderedCreds = run {
+            val byUrl = allCreds.associateBy { it.baseUrl }
+            val ordered = SourceHealthMemory.shared.ordered(allCreds.map { it.baseUrl })
+                .mapNotNull { byUrl[it] }
+                .distinctBy { it.baseUrl }
+            if (ordered.size == allCreds.size) ordered else allCreds
+        }
+        Log.i(TAG, "resolveStream starting for '$title' by '$artist' via ${orderedCreds.size} addon(s) (preferredQuality=$preferredQuality, isDownload=$isDownload)")
+        // Hedged racing (feature 6): with several mirrors, ask them all and
+        // keep the first answer instead of waiting out each in turn.
+        val winner = if (orderedCreds.size > 1 && (settingsPreferences.addonRace.value || QualityRuntime.current.hedgedRacing)) {
+            raceAddons(orderedCreds) { from(it) }
         } else {
-            addonsInOrder(allCreds) { from(it) }
+            addonsInOrder(orderedCreds) { from(it) }
         }
         if (winner != null) {
             consecutiveFailures = 0
@@ -899,6 +912,7 @@ class LosslessMusicApi @Inject constructor(
     ): LosslessAudioStream? {
         for ((index, creds) in allCreds.withIndex()) {
             val last = index == allCreds.lastIndex
+            val startedMs = SystemClock.elapsedRealtime()
             val resolved = try {
                 if (last) resolve(creds) else withTimeoutOrNull(ADDON_TURN_MS) { resolve(creds) }
             } catch (c: CancellationException) {
@@ -906,6 +920,11 @@ class LosslessMusicApi @Inject constructor(
             } catch (e: Throwable) {
                 Log.w(TAG, "resolveFromAddon failed for ${creds.baseUrl}: ${e.message}")
                 null
+            }
+            if (resolved != null) {
+                SourceHealthMemory.shared.recordSuccess(creds.baseUrl, SystemClock.elapsedRealtime() - startedMs)
+            } else {
+                SourceHealthMemory.shared.recordFailure(creds.baseUrl)
             }
             if (resolved != null) return resolved
             if (!last) Log.i(TAG, "resolveStream: no stream from ${creds.baseUrl}, asking the next addon")
@@ -930,6 +949,7 @@ class LosslessMusicApi @Inject constructor(
             val results = Channel<Pair<Int, LosslessAudioStream?>>(allCreds.size)
             val jobs = allCreds.mapIndexed { providerIndex, creds ->
                 launch {
+                    val providerStartedMs = SystemClock.elapsedRealtime()
                     val resolved = try {
                         resolve(creds)
                     } catch (c: CancellationException) {
@@ -937,6 +957,14 @@ class LosslessMusicApi @Inject constructor(
                     } catch (e: Throwable) {
                         Log.w("LastWaveAddonRace", "event=provider_failed attempt=$raceAttempt providerIndex=$providerIndex error=${e.javaClass.simpleName}")
                         null
+                    }
+                    if (resolved != null) {
+                        SourceHealthMemory.shared.recordSuccess(
+                            creds.baseUrl,
+                            SystemClock.elapsedRealtime() - providerStartedMs,
+                        )
+                    } else {
+                        SourceHealthMemory.shared.recordFailure(creds.baseUrl)
                     }
                     results.trySend(providerIndex to resolved)
                 }
@@ -1447,6 +1475,15 @@ class LosslessMusicApi @Inject constructor(
 
                 if (strictLossless && isLossyStream) {
                     Log.i(TAG, "resolveFromAddon: skipping lossy candidate $trackId (strictLossless=true)")
+                    continue
+                }
+
+                // Anti-fraud (feature 2): a "high"/320 answer whose advertised
+                // bitrate measures under 240 kbps is a mislabel — cascade on.
+                if (q == "high" && QualityRuntime.current.antiFraud320 &&
+                    (stream?.bitrate ?: 0) in 1 until 240_000
+                ) {
+                    Log.i(TAG, "resolveFromAddon: candidate $trackId answered high at ${stream?.bitrate} bps (<240 kbps); trying the next candidate")
                     continue
                 }
 

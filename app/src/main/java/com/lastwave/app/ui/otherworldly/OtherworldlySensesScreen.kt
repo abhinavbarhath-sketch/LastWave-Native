@@ -147,6 +147,7 @@ internal fun OtherworldlySensesScreen(
         ) {
             item {
                 if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp))
+                OwNote("Everything here is optional, and sensors are only used while the app is open. New here? Start with the hearing test.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { micPermission.launch(android.Manifest.permission.RECORD_AUDIO) }) { Text("Mic permission") }
                     OutlinedButton(onClick = { locationPermission.launch(android.Manifest.permission.ACCESS_FINE_LOCATION) }) { Text("Location permission") }
@@ -154,7 +155,7 @@ internal fun OtherworldlySensesScreen(
             }
 
             item {
-                OwSection("Your-Ears-Only — hearing sweep")
+                OwSection("Hearing test (about 2 minutes)")
                 OwNote("Play each tone, tap Heard at the quietest tone you can catch. Your compensation curve layers onto AutoEQ — capped, never shouted.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = sweepEar == "L", onClick = { sweepEar = "L" }, label = { Text("Left ear") })
@@ -338,6 +339,7 @@ internal fun OtherworldlySensesScreen(
                     value = offset,
                     onValueChange = { v -> viewModel.controllerUpdate { it.copy(synesthesiaHueOffset = v) } },
                     valueRange = 0f..360f,
+                    colors = com.lastwave.app.ui.settings.lastWaveSliderColors(),
                 )
                 SynesthesiaCanvas(levels = levels, hueOffset = offset)
             }

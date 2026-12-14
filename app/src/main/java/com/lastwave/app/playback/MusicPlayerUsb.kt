@@ -746,6 +746,7 @@ internal fun MusicPlayer.updateSignalPath() {
                 crestFactorDb = if (hasTel) telBuf[5] else 0f,
                 underrunCount = xruns,
                 lossyBtGuardActive = btCodec?.isLossyTransport == true && latestPlaybackSettings.lossyBluetoothProtection,
+                truePeakHeadroomDb = loudnessStage.lastTruePeakHeadroomDb,
             ),
         )
     }

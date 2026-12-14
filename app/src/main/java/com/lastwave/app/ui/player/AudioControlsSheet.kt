@@ -374,6 +374,9 @@ internal fun AudioControlsSheet(
     val sheetScope = rememberCoroutineScope()
     var abBypass by remember { mutableStateOf(false) }
     var showAbxDialog by remember { mutableStateOf(false) }
+    var auditionPlan by remember { mutableStateOf<com.lastwave.app.data.quality.AuditionPlan?>(null) }
+    var auditionUp by remember { mutableStateOf(false) }
+    var auditionVerdict by remember { mutableStateOf("") }
     var showProfilesDialog by remember { mutableStateOf(false) }
     var testToneMode by remember { mutableIntStateOf(0) }
     var dspPanelTab by remember { mutableStateOf(0) }
@@ -388,6 +391,7 @@ internal fun AudioControlsSheet(
         onDispose {
             runCatching { player.nativeAudioEngine.get().setAbCompareBypass(false, 0f) }
             runCatching { player.nativeAudioEngine.get().setTestToneMode(0) }
+            runCatching { if (auditionUp) player.stopQualityAudition() }
         }
     }
     LaunchedEffect(player) {
@@ -833,6 +837,22 @@ internal fun AudioControlsSheet(
                             ) {
                                 Text("ABX", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             }
+                            TextButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    val plan = runCatching { player.auditionPlan() }.getOrNull()
+                                    if (plan != null) {
+                                        auditionPlan = plan
+                                        auditionVerdict = ""
+                                    } else {
+                                        auditionPlan = null
+                                        auditionVerdict = "Already at the highest quality tier — nothing to compare."
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("Quality A/B", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
@@ -879,6 +899,57 @@ internal fun AudioControlsSheet(
                                 )
                             }
                         }
+                    }
+
+                    // Quality audition (feature 17): hear the same passage at
+                    // the current tier vs one tier up, then decide with data.
+                    auditionPlan?.let { plan ->
+                        Column(
+                            Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                plan.suggestion,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                        if (auditionUp) {
+                                            runCatching { player.stopQualityAudition() }
+                                            auditionUp = false
+                                        } else if (runCatching { player.startQualityAudition() }.getOrDefault(false)) {
+                                            auditionUp = true
+                                        } else {
+                                            auditionVerdict = "The quality switch didn't start — try Fast start in Settings, then audition again."
+                                        }
+                                    },
+                                ) {
+                                    Text(if (auditionUp) "Back to my quality" else "Hear one tier up")
+                                }
+                                if (auditionUp) {
+                                    TextButton(onClick = {
+                                        auditionVerdict = com.lastwave.app.data.quality.Audition.verdict(true, plan)
+                                    }) { Text("I heard it") }
+                                    TextButton(onClick = {
+                                        auditionVerdict = com.lastwave.app.data.quality.Audition.verdict(false, plan)
+                                    }) { Text("No difference") }
+                                }
+                            }
+                            if (auditionVerdict.isNotBlank()) {
+                                Text(auditionVerdict, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    if (auditionPlan == null && auditionVerdict.isNotBlank()) {
+                        Text(
+                            auditionVerdict,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
                     }
 
                     // Live 16-Band Spectrum & True-Peak Limiter Telemetry

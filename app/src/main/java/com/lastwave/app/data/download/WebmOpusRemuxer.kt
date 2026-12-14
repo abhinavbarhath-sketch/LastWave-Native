@@ -107,10 +107,21 @@ internal object WebmOpusRemuxer {
                     if (pageLacing.size() == 0) return
                     var pageGranule = totalSamples
                     if (endOfStream && declaredDurationUs > 0L) {
+                        // Gapless (feature 16): Opus granules count decoded
+                        // samples including encoder delay; trailing padding
+                        // is removed sample-exactly against the declared
+                        // duration, never guessed from packet sizes alone.
                         val declaredEnd = preSkip.toLong() +
                             ((declaredDurationUs * 48_000L + 500_000L) / 1_000_000L)
-                        val earliestValidEnd = (totalSamples - lastPacketSamples).coerceAtLeast(previousPageGranule)
-                        if (declaredEnd in earliestValidEnd..totalSamples) pageGranule = declaredEnd
+                        val padding = com.lastwave.app.data.quality.GaplessTrim.opusPaddingFromGranule(
+                            totalDecodedSamples = totalSamples,
+                            encoderDelaySamples = preSkip.toLong(),
+                            endGranulePosition = declaredEnd,
+                        )
+                        if (padding in 0L..lastPacketSamples.toLong()) {
+                            val candidate = totalSamples - padding
+                            if (candidate >= previousPageGranule) pageGranule = candidate
+                        }
                     }
                     writeOggPage(
                         output = output,

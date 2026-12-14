@@ -193,6 +193,7 @@ object LoudnessNormalizer {
         mode: LoudnessMode,
         preampDb: Float = 0f,
         limiterEngaged: Boolean = false,
+        truePeakLinear: Float? = null,
     ): Float {
         if (mode == LoudnessMode.OFF || tags == null || !tags.hasGain) return 0f
         val selectedGain = when (mode) {
@@ -206,7 +207,8 @@ object LoudnessNormalizer {
         val preamp = sanitizePreamp(preampDb)
         val referenceOffset = LOUDNESS_TARGET_LUFS - REPLAYGAIN_REFERENCE_LUFS
         val clamped = (selectedGain + referenceOffset + preamp).coerceIn(-LOUDNESS_GAIN_CLAMP_DB, LOUDNESS_GAIN_CLAMP_DB)
-        return applyPeakGuard(clamped, selectedPeak, limiterEngaged)
+        val guarded = applyPeakGuard(clamped, selectedPeak, limiterEngaged)
+        return if (truePeakLinear != null) applyTruePeakGuard(guarded, truePeakLinear) else guarded
     }
 
     /**
@@ -221,12 +223,23 @@ object LoudnessNormalizer {
         preampDb: Float = 0f,
         peakLinear: Float? = null,
         limiterEngaged: Boolean = false,
+        truePeakLinear: Float? = null,
     ): Float {
         if (!measuredLufs.isFinite() || !targetLufs.isFinite()) return 0f
         val clamped = (targetLufs - measuredLufs + sanitizePreamp(preampDb))
             .coerceIn(-LOUDNESS_GAIN_CLAMP_DB, LOUDNESS_GAIN_CLAMP_DB)
-        return applyPeakGuard(clamped, peakLinear, limiterEngaged)
+        val guarded = applyPeakGuard(clamped, peakLinear, limiterEngaged)
+        return if (truePeakLinear != null) applyTruePeakGuard(guarded, truePeakLinear) else guarded
     }
+
+    /**
+     * True-peak guard (feature 5): sample-peak tags under-read inter-sample
+     * peaks, so when an oversampled true peak is known the gain is capped to
+     * keep it at or below -1 dBTP — including when a limiter is engaged,
+     * because loudness gain is applied after the DSP limiter in the chain.
+     */
+    fun applyTruePeakGuard(gainDb: Float, truePeakLinear: Float): Float =
+        com.lastwave.app.data.quality.TruePeak.safeGainDb(gainDb, truePeakLinear)
 
     /**
      * Peak-limit guard: when the corrected peak (linear peak times the
