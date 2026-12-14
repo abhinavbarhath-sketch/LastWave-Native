@@ -115,9 +115,11 @@ class TrustAndDailyDriverTest {
     fun backupDryRunRestore_validatesCountsAndWarningsWithoutMutatingData() {
         val repo = BackupRepository(
             context = mockk(relaxed = true),
-            savedPlaylistDao = mockk(relaxed = true),
-            exclusionsDao = mockk(relaxed = true),
-            playlistMirror = mockk(relaxed = true),
+            dataStore = mockk(relaxed = true),
+            playlistDao = mockk(relaxed = true),
+            recommendationExclusionDao = mockk(relaxed = true),
+            playlistPublicMirror = mockk(relaxed = true),
+            playlistRepository = mockk(relaxed = true),
         )
         val json = Json { encodeDefaults = true }
         val payload = json.encodeToString(
