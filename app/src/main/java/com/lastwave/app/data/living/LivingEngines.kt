@@ -567,3 +567,129 @@ object PocketUniverseMath {
         }
     }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Artwork & Appearance Features — Frame Styles, 4-Tone Palettes & Mood Filters
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum class CoverFrameStyle(val id: String, val label: String, val subtitle: String) {
+    CLEAN_GLASS("clean_glass", "Liquid Glass", "Crisp unobstructed cover with subtle reactive rim sheen"),
+    VINYL_PEEK("vinyl_peek", "Vinyl Peek", "Rotating grooved vinyl disc sliding behind your cover art"),
+    JEWEL_CASE("jewel_case", "Jewel Case", "Translucent acrylic CD hinge & diagonal specular reflection"),
+    POLAROID_GALLERY("polaroid_gallery", "Gallery Print", "Archival matte print frame with title, artist & audio spec"),
+    AMBIENT_RIM("ambient_rim", "Neon Halo", "Luminous multi-ring reactive cover aura"),
+    SEVENTIES_RECEIVER("receiver70s", "'70s Analog Deck", "Brushed silver faceplate & dual VU meters framing art"),
+    NINETIES_BOOMBOX("boombox90s", "'90s Boombox", "Twin speaker grilles & segmented LED spectrum meters"),
+    BRUSHED_WALKMAN("walkman", "Cassette Walkman", "Exposed tape transport window alongside album cover"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): CoverFrameStyle =
+            entries.firstOrNull { it.id == id?.trim()?.lowercase(Locale.ROOT) } ?: CLEAN_GLASS
+    }
+}
+
+enum class CoverMoodFilter(val id: String, val label: String) {
+    ALL("all", "All"),
+    NEON("neon", "Neon & Synth"),
+    NOCTURNE("nocturne", "Nocturne"),
+    GOLDEN("golden", "Warm Gold"),
+    MONSOON("monsoon", "Cool Blue"),
+    ENERGETIC("energetic", "High Energy"),
+}
+
+data class CoverPalette(
+    val vibrantHex: String,
+    val deepHex: String,
+    val mutedHex: String,
+    val rimGlowHex: String,
+    val hueDeg: Float,
+)
+
+object CoverPaletteMath {
+    /**
+     * Generates a cohesive 4-tone swatch palette (`vibrant`, `deep`, `muted`, `rimGlow`)
+     * from a primary seed hex (either from real Bitmap `Palette` extraction or a
+     * deterministic seed derived from track identity).
+     */
+    fun buildFromSeed(seedHex: String): CoverPalette {
+        val (h, s, l) = hexToHsl(seedHex)
+        val vibH = h
+        val vibS = max(s, 0.72f).coerceIn(0.45f, 0.96f)
+        val vibL = l.coerceIn(0.46f, 0.62f)
+        val deepH = (h + 14f) % 360f
+        val mutedH = (h + 332f) % 360f
+        val rimH = (h + 36f) % 360f
+        return CoverPalette(
+            vibrantHex = hslToHex(vibH, vibS, vibL),
+            deepHex = hslToHex(deepH, (vibS * 0.65f).coerceIn(0.25f, 0.75f), 0.16f),
+            mutedHex = hslToHex(mutedH, (vibS * 0.45f).coerceIn(0.20f, 0.55f), 0.44f),
+            rimGlowHex = hslToHex(rimH, min(0.98f, vibS + 0.12f), 0.70f),
+            hueDeg = h,
+        )
+    }
+
+    /** Deterministic rich palette seed for any track/album before bitmap decode completes. */
+    fun fallbackSeedHex(title: String, artist: String): String {
+        val hash = ((title.lowercase(Locale.ROOT).hashCode() * 31) xor artist.lowercase(Locale.ROOT).hashCode()) and 0x7fffffff
+        val hue = (hash % 360).toFloat()
+        val sat = 0.66f + ((hash ushr 9) % 24) / 100f
+        val lit = 0.50f + ((hash ushr 15) % 12) / 100f
+        return hslToHex(hue, sat, lit)
+    }
+
+    fun matchesMood(hueDeg: Float, intensity: Float, filter: CoverMoodFilter): Boolean = when (filter) {
+        CoverMoodFilter.ALL -> true
+        CoverMoodFilter.NEON -> hueDeg in 265f..355f || hueDeg in 175f..210f
+        CoverMoodFilter.NOCTURNE -> hueDeg in 205f..275f || intensity < 0.42f
+        CoverMoodFilter.GOLDEN -> hueDeg in 18f..62f
+        CoverMoodFilter.MONSOON -> hueDeg in 165f..235f
+        CoverMoodFilter.ENERGETIC -> intensity >= 0.65f || hueDeg in 0f..35f
+    }
+
+    fun hexToHsl(hex: String): Triple<Float, Float, Float> {
+        val clean = hex.trim().removePrefix("#")
+        val rgb = when (clean.length) {
+            6 -> clean
+            8 -> clean.substring(2)
+            else -> "7C4DFF"
+        }.toIntOrNull(16) ?: 0x7C4DFF
+        val r = ((rgb ushr 16) and 0xFF) / 255f
+        val g = ((rgb ushr 8) and 0xFF) / 255f
+        val b = (rgb and 0xFF) / 255f
+        val maxC = max(r, max(g, b))
+        val minC = min(r, min(g, b))
+        val l = (maxC + minC) / 2f
+        val d = maxC - minC
+        if (d < 1e-4f) return Triple(0f, 0f, l)
+        val s = if (l > 0.5f) d / (2f - maxC - minC) else d / (maxC + minC)
+        val hRaw = when (maxC) {
+            r -> ((g - b) / d) + (if (g < b) 6f else 0f)
+            g -> ((b - r) / d) + 2f
+            else -> ((r - g) / d) + 4f
+        }
+        val h = ((hRaw * 60f) % 360f + 360f) % 360f
+        return Triple(h, s.coerceIn(0f, 1f), l.coerceIn(0f, 1f))
+    }
+
+    fun hslToHex(hueDeg: Float, sat: Float, lit: Float): String {
+        val h = ((hueDeg % 360f) + 360f) % 360f
+        val s = sat.coerceIn(0f, 1f)
+        val l = lit.coerceIn(0f, 1f)
+        val c = (1f - abs(2f * l - 1f)) * s
+        val x = c * (1f - abs(((h / 60f) % 2f) - 1f))
+        val m = l - c / 2f
+        val (rp, gp, bp) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        val r = ((rp + m) * 255f).roundToInt().coerceIn(0, 255)
+        val g = ((gp + m) * 255f).roundToInt().coerceIn(0, 255)
+        val b = ((bp + m) * 255f).roundToInt().coerceIn(0, 255)
+        return String.format(Locale.US, "#%02X%02X%02X", r, g, b)
+    }
+}

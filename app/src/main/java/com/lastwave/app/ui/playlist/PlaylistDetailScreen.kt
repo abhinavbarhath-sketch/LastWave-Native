@@ -479,23 +479,18 @@ fun PlaylistDetailScreen(
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = 0.dp,
             )
-            // #6 Era Worlds: living procedural mood/era backdrop layered softly over cover
-            com.lastwave.app.ui.living.EraWorldCanvas(
-                spec = eraSpec,
-                isPlaying = isThisPlaylistPlaying,
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.44f },
-            )
-            // Multi-stop cinematic dark gradient overlay
+            // Multi-stop cinematic dark gradient + soft era-hue atmospheric bottom tint (never muddying the cover)
+            val eraAura = Color.hsl(eraSpec.primaryHue, 0.70f, 0.45f)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color.Black.copy(alpha = 0.55f),
-                                0.30f to Color.Black.copy(alpha = 0.20f),
-                                0.60f to Color.Black.copy(alpha = 0.55f),
-                                0.85f to MaterialTheme.colorScheme.background.copy(alpha = 0.90f),
+                                0.0f to Color.Black.copy(alpha = 0.46f),
+                                0.35f to Color.Transparent,
+                                0.65f to eraAura.copy(alpha = 0.22f),
+                                0.86f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
                                 1.0f to MaterialTheme.colorScheme.background,
                             ),
                         ),

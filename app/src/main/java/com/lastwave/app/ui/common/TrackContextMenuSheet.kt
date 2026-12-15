@@ -691,6 +691,7 @@ fun TrackContextMenuSheet(
     var showTimerDialog by remember { mutableStateOf(false) }
     var showQualityPickerDialog by remember { mutableStateOf(false) }
     var showRadialArchivist by remember { mutableStateOf(false) }
+    var showArtworkStory by remember { mutableStateOf(false) }
     var resolvedGenre by remember(target) { mutableStateOf<String?>(null) }
     var resolvingGenre by remember(target) { mutableStateOf(false) }
     val activeDownloads by downloadViewModel.activeDownloads.collectAsStateWithLifecycle()
@@ -908,6 +909,7 @@ fun TrackContextMenuSheet(
                 openQualityPicker = { showQualityPickerDialog = true },
                 openRadialArchivist = { showRadialArchivist = true },
                 openAlchemyLab = downloadViewModel::openAlchemyLab,
+                openArtworkStory = { showArtworkStory = true },
             )
         } else {
             RedesignedTrackMenuContent(
@@ -942,6 +944,7 @@ fun TrackContextMenuSheet(
                 openQualityPicker = { showQualityPickerDialog = true },
                 openRadialArchivist = { showRadialArchivist = true },
                 openAlchemyLab = downloadViewModel::openAlchemyLab,
+                openArtworkStory = { showArtworkStory = true },
             )
         }
     }
@@ -1006,6 +1009,32 @@ fun TrackContextMenuSheet(
             onDismiss = { showRadialArchivist = false },
         )
     }
+
+    if (showArtworkStory && target is TrackMenuTarget.Track) {
+        val dialogPlayable = playableTrack ?: PlayableTrack(
+            title = target.name,
+            artist = target.artist,
+            playbackUrl = target.url,
+        )
+        val playerState by musicPlayer.state.collectAsStateWithLifecycle()
+        val primaryCol = MaterialTheme.colorScheme.primary
+        com.lastwave.app.ui.living.ArtworkStorySheet(
+            track = dialogPlayable,
+            playerState = playerState,
+            ambientColor = primaryCol,
+            onDismiss = { showArtworkStory = false },
+            onOpenAlchemyLab = { title, artist, art ->
+                showArtworkStory = false
+                downloadViewModel.openAlchemyLab(title, artist, art)
+                dismissMenu()
+            },
+            onOpenArtist = { art ->
+                showArtworkStory = false
+                if (art.isNotBlank()) artistAlbumViewModel.openArtist(art)
+                dismissMenu()
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1042,6 +1071,7 @@ private fun ColumnScope.RedesignedTrackMenuContent(
     openQualityPicker: () -> Unit,
     openRadialArchivist: () -> Unit,
     openAlchemyLab: (String, String, String) -> Unit,
+    openArtworkStory: () -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -1277,6 +1307,11 @@ private fun ColumnScope.RedesignedTrackMenuContent(
                             dismissMenu()
                         }
                     }
+                    add {
+                        MenuActionRow(Icons.Rounded.AutoAwesome, "Artwork, Swatches & Sleeve", quiet = true, enabled = !dismissing) {
+                            openArtworkStory()
+                        }
+                    }
                     if (capabilities.showRecommendationExclusion && !isLocalFile && isSong) add {
                         MenuActionRow(Icons.Rounded.ThumbDown, stringResource(R.string.menu_dont_recommend), quiet = true, enabled = !dismissing) {
                             exclusionViewModel.exclude(playable)
@@ -1372,6 +1407,7 @@ private fun ColumnScope.ClassicTrackMenuContent(
     openQualityPicker: () -> Unit,
     openRadialArchivist: () -> Unit,
     openAlchemyLab: (String, String, String) -> Unit,
+    openArtworkStory: () -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -1600,6 +1636,11 @@ private fun ColumnScope.ClassicTrackMenuContent(
                     ClassicMenuActionRow(Icons.Rounded.Sell, "Extract Theme in Alchemy Lab", position = pos, enabled = !dismissing) {
                         openAlchemyLab(t.name, t.artist, playable.artworkUrl.orEmpty())
                         dismissMenu()
+                    }
+                }
+                add { pos ->
+                    ClassicMenuActionRow(Icons.Rounded.AutoAwesome, "Artwork, Swatches & Sleeve", position = pos, enabled = !dismissing) {
+                        openArtworkStory()
                     }
                 }
                 if (capabilities.showRecommendationExclusion && !isLocalFile && isSong) {

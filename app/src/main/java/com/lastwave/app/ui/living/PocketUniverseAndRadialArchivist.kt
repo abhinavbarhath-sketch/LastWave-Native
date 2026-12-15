@@ -274,6 +274,7 @@ fun EnergyRibbonQueueCard(
     currentIndex: Int,
     features: Map<String, TasteFeatures>,
     onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit,
+    onSmoothAll: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (queue.size < 3) return
@@ -303,7 +304,7 @@ fun EnergyRibbonQueueCard(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = if (dipCount > 0) "$dipCount energy dip(s) glowing red — tap Smooth to lift" else "Smooth flow across ${queue.size} tracks",
+                        text = if (dipCount > 0) "$dipCount energy dip(s) — tap Smooth to balance mix" else "Balanced energy flow across ${queue.size} tracks",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (dipCount > 0) errorColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -313,18 +314,22 @@ fun EnergyRibbonQueueCard(
                 if (dipCount > 0) {
                     FilledTonalButton(
                         onClick = {
-                            val dipIdx = EnergyRibbonEngine.bestSmoothingInsertionIndex(points)
-                            val donorIdx = points.indices
-                                .filter { it != dipIdx && it != currentIndex }
-                                .maxByOrNull { points[it].intensity }
-                            if (donorIdx != null && donorIdx != dipIdx) {
-                                onMoveItem(donorIdx, dipIdx)
+                            if (onSmoothAll != null) {
+                                onSmoothAll()
+                            } else {
+                                val dipIdx = EnergyRibbonEngine.bestSmoothingInsertionIndex(points)
+                                val donorIdx = points.indices
+                                    .filter { it != dipIdx && it != currentIndex }
+                                    .maxByOrNull { points[it].intensity }
+                                if (donorIdx != null && donorIdx != dipIdx) {
+                                    onMoveItem(donorIdx, dipIdx)
+                                }
                             }
                         },
                     ) {
                         Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Smooth Dip")
+                        Text("Smooth Mix")
                     }
                 }
             }

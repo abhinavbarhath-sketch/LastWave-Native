@@ -16,21 +16,26 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class LivingPrefs(
-    // World A — Interfaces that are alive
-    val breathingShell: Boolean = false,
-    val acousticGlass: Boolean = false,
-    val gravityShelves: Boolean = false,
-    val singingTypography: Boolean = false,
+    // World A — Interfaces that are alive (tasteful defaults ON)
+    val breathingShell: Boolean = true,
+    val acousticGlass: Boolean = true,
+    val gravityShelves: Boolean = true,
+    val singingTypography: Boolean = true,
     val glitchCutTransitions: Boolean = true,
-    // World B — Generative appearance
-    val livingThemes: Boolean = false,
+    // World B — Generative & Artwork Appearance
+    val livingThemes: Boolean = true,
     val seasonalSkin: String = "off", // off | auto | winter | spring | monsoon | autumn | festival
-    val playerHardwareSkin: String = "auto", // off | auto | receiver70s | boombox90s | walkman
+    val coverFrameStyle: String = "clean_glass", // clean_glass | vinyl_peek | jewel_case | polaroid_gallery | ambient_rim | receiver70s | boombox90s | walkman
+    val coverCornerDp: Int = 22, // 8 | 16 | 22 | 32
+    val coverBleedStrength: Float = 0.72f, // 0..1 ambient aura & reflection intensity
+    val artworkColorTintCards: Boolean = true,
+    val coverWallSort: String = "hue", // hue | plays | artist
+    val playerHardwareSkin: String = "off", // kept for legacy compat; overridden when coverFrameStyle is used
     // World C — Spatial & dimensional
     val pocketUniverseMini: Boolean = false,
     // World E — Ritual & delight
     val particleGrammar: Boolean = true,
-    val vinylRitualForLocal: Boolean = true,
+    val vinylRitualForLocal: Boolean = false,
     val vinylRitualAlways: Boolean = false,
     // World D / E state
     val storageBudgetMb: Int = 4096,

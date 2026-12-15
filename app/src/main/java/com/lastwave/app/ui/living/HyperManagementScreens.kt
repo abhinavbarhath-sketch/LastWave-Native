@@ -4,32 +4,43 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CallSplit
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MergeType
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,7 +61,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,35 +71,42 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lastwave.app.data.living.AquariumFish
-import com.lastwave.app.data.living.AquariumSpecies
+import com.lastwave.app.data.living.CoverPaletteMath
 import com.lastwave.app.data.living.CrystalCollectionEngine
 import com.lastwave.app.data.living.GravityClusterEngine
 import com.lastwave.app.data.living.GravityNode
 import com.lastwave.app.data.living.JanitorAuditReport
 import com.lastwave.app.data.living.PlaylistGraphNode
 import com.lastwave.app.data.otherworldly.engine.TasteFeatures
+import com.lastwave.app.data.otherworldly.engine.TrackStat
 import com.lastwave.app.data.playlist.SavedPlaylist
+import com.lastwave.app.ui.common.ArtworkImage
+import com.lastwave.app.ui.common.ExpressiveModalSheet
+import com.lastwave.app.ui.common.PlaylistCover
 import kotlinx.coroutines.delay
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #15 Gravity Playlist Builder — Physics clustering + lasso circle to create
+// #15 Gravity Playlist Builder — Real Artwork Bubbles + Lasso Cluster Save
 // ─────────────────────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,30 +117,34 @@ fun GravityPlaylistBuilderScreen(
 ) {
     val taste by viewModel.taste.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
-    val nodes = remember { mutableStateListOf<GravityNode>() }
-    val lassoPoints = remember { mutableStateListOf<Offset>() }
-    var canvasSize by remember { mutableStateOf(Size.Zero) }
-    var capturedNodes by remember { mutableStateOf<List<GravityNode>>(emptyList()) }
-    var clusterName by remember { mutableStateOf("Gravity Mix") }
-    var tick by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
 
-    LaunchedEffect(taste) {
-        val snap = taste ?: return@LaunchedEffect
-        nodes.clear()
-        nodes.addAll(GravityClusterEngine.seedNodes(snap.stats, snap.features, limit = 36))
+    val nodes = remember(taste) {
+        val snap = taste ?: return@remember mutableStateListOf<GravityNode>()
+        val seeded = GravityClusterEngine.seedNodes(snap.stats, snap.features, limit = 24)
+        mutableStateListOf<GravityNode>().apply { addAll(seeded) }
     }
+    var tick by remember { mutableIntStateOf(0) }
+    val lassoNorm = remember { mutableStateListOf<Pair<Float, Float>>() }
+    var captured by remember { mutableStateOf<List<TrackStat>>(emptyList()) }
+    var clusterName by remember { mutableStateOf("Gravity Mix") }
+    var showSaveDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(nodes.size) {
         if (nodes.isEmpty()) return@LaunchedEffect
+        var last = withFrameNanos { it }
         while (true) {
             delay(33L)
-            GravityClusterEngine.step(nodes, 0.033f)
+            val now = withFrameNanos { it }
+            val dt = ((now - last) / 1_000_000_000f).coerceIn(0.005f, 0.04f)
+            last = now
+            GravityClusterEngine.step(nodes, dt)
             tick++
         }
     }
 
     val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.tertiary
+    val secondary = MaterialTheme.colorScheme.secondary
 
     Scaffold(
         topBar = {
@@ -133,13 +154,8 @@ fun GravityPlaylistBuilderScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        taste?.let {
-                            nodes.clear()
-                            nodes.addAll(GravityClusterEngine.seedNodes(it.stats, it.features, limit = 36))
-                        }
-                    }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Reseed")
+                    if (captured.isNotEmpty()) {
+                        TextButton(onClick = { showSaveDialog = true }) { Text("Save (${captured.size})") }
                     }
                 },
             )
@@ -147,105 +163,147 @@ fun GravityPlaylistBuilderScreen(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (status.isNotBlank()) {
-                Text(status, color = primary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                Text(status, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = primary, style = MaterialTheme.typography.labelLarge)
             }
-            Text(
-                "Similar tracks drift together by artist & listening intensity. Draw a circle around any cluster to turn it into a playlist.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-            Box(
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    "Similar artists & energy attract naturally. Draw a lasso circle around any artwork cluster to turn it into a playlist.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+
+            BoxWithConstraints(
                 modifier = Modifier
-                    .weight(1f)
                     .fillMaxWidth()
+                    .weight(1f)
                     .padding(12.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                    .background(
+                        Brush.radialGradient(
+                            listOf(primary.copy(alpha = 0.14f), MaterialTheme.colorScheme.surfaceContainerLowest),
+                        ),
+                    )
+                    .pointerInput(nodes.size) {
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                lassoNorm.clear()
+                                lassoNorm += (start.x / size.width) to (start.y / size.height)
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                lassoNorm += (change.position.x / size.width).coerceIn(0f, 1f) to
+                                    (change.position.y / size.height).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = {
+                                val selected = GravityClusterEngine.selectInsideLasso(nodes, lassoNorm).map { it.track }
+                                if (selected.isNotEmpty()) {
+                                    captured = selected
+                                    clusterName = "${selected.first().artist} Gravity Mix"
+                                    showSaveDialog = true
+                                } else {
+                                    lassoNorm.clear()
+                                }
+                            },
+                        )
+                    },
             ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(nodes.size) {
-                            detectDragGestures(
-                                onDragStart = { start ->
-                                    lassoPoints.clear()
-                                    lassoPoints.add(start)
-                                },
-                                onDragEnd = {
-                                    val w = canvasSize.width.coerceAtLeast(1f)
-                                    val h = canvasSize.height.coerceAtLeast(1f)
-                                    val poly = lassoPoints.map { (it.x / w) to (it.y / h) }
-                                    val selected = GravityClusterEngine.selectInsideLasso(nodes, poly)
-                                    lassoPoints.clear()
-                                    if (selected.isNotEmpty()) {
-                                        clusterName = selected.first().track.artist.take(18).ifBlank { "Gravity Cluster" } + " Cluster"
-                                        capturedNodes = selected
-                                    }
-                                },
-                                onDragCancel = { lassoPoints.clear() },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    lassoPoints.add(change.position)
-                                },
-                            )
-                        },
-                ) {
-                    @Suppress("UNUSED_EXPRESSION")
-                    tick
-                    canvasSize = size
-                    val w = size.width
-                    val h = size.height
-                    for (node in nodes) {
-                        val center = Offset(node.x * w, node.y * h)
-                        val r = 10f + node.intensity * 14f
-                        val c = if (node.intensity > 0.6f) primary else secondary
-                        drawCircle(c.copy(alpha = 0.24f), radius = r * 1.55f, center = center)
-                        drawCircle(c.copy(alpha = 0.90f), radius = r, center = center)
-                    }
-                    if (lassoPoints.size >= 2) {
+                @Suppress("UNUSED_EXPRESSION")
+                tick
+                val wPx = with(density) { maxWidth.toPx() }
+                val hPx = with(density) { maxHeight.toPx() }
+
+                // Dashed glowing lasso loop
+                Canvas(Modifier.fillMaxSize()) {
+                    if (lassoNorm.size > 2) {
                         val path = Path().apply {
-                            moveTo(lassoPoints.first().x, lassoPoints.first().y)
-                            for (i in 1 until lassoPoints.size) lineTo(lassoPoints[i].x, lassoPoints[i].y)
+                            moveTo(lassoNorm.first().first * size.width, lassoNorm.first().second * size.height)
+                            for (i in 1 until lassoNorm.size) {
+                                lineTo(lassoNorm[i].first * size.width, lassoNorm[i].second * size.height)
+                            }
+                            close()
                         }
-                        drawPath(path, Color.White.copy(alpha = 0.85f), style = Stroke(4f, cap = StrokeCap.Round))
+                        drawPath(path, secondary.copy(alpha = 0.18f))
+                        drawPath(
+                            path,
+                            primary,
+                            style = Stroke(width = 4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))),
+                        )
+                    }
+                }
+
+                // Artwork bubbles positioned by live physics
+                nodes.forEach { n ->
+                    val inLasso = captured.any { it.trackKey == n.track.trackKey }
+                    val bubbleDp = (38f + n.intensity * 14f)
+                    val bubblePx = with(density) { bubbleDp.dp.toPx() }
+                    val cx = n.x * wPx
+                    val cy = n.y * hPx
+                    val rimCol = if (inLasso) primary else parseColorSafe(CoverPaletteMath.fallbackSeedHex(n.track.title, n.track.artist), secondary)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.offset { IntOffset((cx - bubblePx / 2f).roundToInt(), (cy - bubblePx / 2f).roundToInt()) },
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .size(bubbleDp.dp)
+                                .border(2.dp, rimCol, CircleShape),
+                        ) {
+                            ArtworkImage(n.track.title, n.track.artist, null, Icons.Rounded.MusicNote, Modifier.fillMaxSize())
+                        }
+                        Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.56f)) {
+                            Text(
+                                n.track.title.take(12),
+                                color = Color.White,
+                                fontSize = 8.sp,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    if (capturedNodes.isNotEmpty()) {
+    if (showSaveDialog && captured.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { capturedNodes = emptyList() },
-            title = { Text("Cluster Captured (${capturedNodes.size} tracks)") },
+            onDismissRequest = { showSaveDialog = false; lassoNorm.clear() },
+            title = { Text("Save ${captured.size}-Track Cluster") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(captured.take(5).joinToString(", ") { it.title }, style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = clusterName,
                         onValueChange = { clusterName = it },
                         label = { Text("Playlist name") },
                         singleLine = true,
                     )
-                    capturedNodes.take(5).forEach {
-                        Text("• ${it.track.title} — ${it.track.artist}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    val tracks = capturedNodes.map { it.track }
-                    capturedNodes = emptyList()
-                    viewModel.saveGravityCluster(clusterName, tracks)
+                    viewModel.saveGravityCluster(clusterName, captured)
+                    showSaveDialog = false
+                    lassoNorm.clear()
                 }) { Text("Create Playlist") }
             },
-            dismissButton = { TextButton(onClick = { capturedNodes = emptyList() }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = { showSaveDialog = false; lassoNorm.clear() }) { Text("Cancel") }
+            },
         )
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #16 Playlist Constellation Graph — Drag together to merge, tap bridge to split
+// #16 Playlist Constellation Graph — Artwork Nodes + Curved Shared Links
 // ─────────────────────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -254,21 +312,15 @@ fun PlaylistGraphScreen(
     onBack: () -> Unit,
     viewModel: LivingStudioViewModel = hiltViewModel(),
 ) {
-    val graphPair by viewModel.graph.collectAsStateWithLifecycle()
+    val graph by viewModel.graph.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
-    val nodes = remember { mutableStateListOf<PlaylistGraphNode>() }
-    val edges = graphPair.second
-    var dragNodeIndex by remember { mutableIntStateOf(-1) }
-    var mergePair by remember { mutableStateOf<Pair<SavedPlaylist, SavedPlaylist>?>(null) }
-    var splitPair by remember { mutableStateOf<Pair<SavedPlaylist, SavedPlaylist>?>(null) }
-    var canvasSize by remember { mutableStateOf(Size.Zero) }
-    var redrawTick by remember { mutableIntStateOf(0) }
+    val nodes = graph.first
+    val edges = graph.second
+    val density = LocalDensity.current
 
-    LaunchedEffect(graphPair) {
-        nodes.clear()
-        nodes.addAll(graphPair.first.map { it.copy() })
-        redrawTick++
-    }
+    var draggedId by remember { mutableStateOf<Long?>(null) }
+    var dragOffsets by remember { mutableStateOf<Map<Long, Pair<Float, Float>>>(emptyMap()) }
+    var selectedPair by remember { mutableStateOf<Pair<SavedPlaylist, SavedPlaylist>?>(null) }
 
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
@@ -285,103 +337,101 @@ fun PlaylistGraphScreen(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (status.isNotBlank()) {
-                Text(status, color = primary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                Text(status, color = primary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
             }
             Text(
-                "Drag two playlist nodes together to merge overlaps, or tap any light-link chip below to split shared tracks.",
+                "Drag two playlist sleeves together to merge overlapping tracks, or tap any link.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
-            Box(
+
+            BoxWithConstraints(
                 modifier = Modifier
-                    .weight(1f)
                     .fillMaxWidth()
+                    .weight(1f)
                     .padding(12.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF0A0D16)),
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
             ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(nodes.size) {
-                            detectDragGestures(
-                                onDragStart = { start ->
-                                    val w = canvasSize.width.coerceAtLeast(1f)
-                                    val h = canvasSize.height.coerceAtLeast(1f)
-                                    dragNodeIndex = nodes.indexOfFirst { n ->
-                                        hypot(n.xNorm * w - start.x, n.yNorm * h - start.y) < 56f
-                                    }
-                                },
-                                onDragEnd = {
-                                    val idx = dragNodeIndex
-                                    dragNodeIndex = -1
-                                    if (idx in nodes.indices) {
-                                        val dragged = nodes[idx]
-                                        val target = nodes.firstOrNull { other ->
-                                            other.playlist.id != dragged.playlist.id &&
-                                                hypot(other.xNorm - dragged.xNorm, other.yNorm - dragged.yNorm) < 0.09f
-                                        }
-                                        if (target != null) {
-                                            mergePair = dragged.playlist to target.playlist
-                                        }
-                                    }
-                                },
-                                onDragCancel = { dragNodeIndex = -1 },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    val idx = dragNodeIndex
-                                    if (idx in nodes.indices) {
-                                        val w = canvasSize.width.coerceAtLeast(1f)
-                                        val h = canvasSize.height.coerceAtLeast(1f)
-                                        nodes[idx].xNorm = (nodes[idx].xNorm + amount.x / w).coerceIn(0.08f, 0.92f)
-                                        nodes[idx].yNorm = (nodes[idx].yNorm + amount.y / h).coerceIn(0.08f, 0.92f)
-                                        redrawTick++
-                                    }
-                                },
-                            )
-                        },
-                ) {
-                    @Suppress("UNUSED_EXPRESSION")
-                    redrawTick
-                    canvasSize = size
-                    val w = size.width
-                    val h = size.height
-                    val byId = nodes.associateBy { it.playlist.id }
-                    for (e in edges) {
-                        val a = byId[e.fromId] ?: continue
-                        val b = byId[e.toId] ?: continue
-                        drawLine(
-                            color = tertiary.copy(alpha = (0.25f + e.totalWeight * 0.08f).coerceAtMost(0.9f)),
-                            start = Offset(a.xNorm * w, a.yNorm * h),
-                            end = Offset(b.xNorm * w, b.yNorm * h),
-                            strokeWidth = (2f + e.totalWeight * 0.6f).coerceAtMost(8f),
-                            cap = StrokeCap.Round,
+                val wPx = with(density) { maxWidth.toPx() }
+                val hPx = with(density) { maxHeight.toPx() }
+
+                fun posOf(n: PlaylistGraphNode): Offset {
+                    val o = dragOffsets[n.playlist.id]
+                    val xn = o?.first ?: n.xNorm
+                    val yn = o?.second ?: n.yNorm
+                    return Offset(xn * wPx, yn * hPx)
+                }
+
+                Canvas(Modifier.fillMaxSize()) {
+                    for (edge in edges) {
+                        val a = nodes.firstOrNull { it.playlist.id == edge.fromId } ?: continue
+                        val b = nodes.firstOrNull { it.playlist.id == edge.toId } ?: continue
+                        val pA = posOf(a)
+                        val pB = posOf(b)
+                        val mid = Offset((pA.x + pB.x) / 2f, (pA.y + pB.y) / 2f - 28f)
+                        val curve = Path().apply {
+                            moveTo(pA.x, pA.y)
+                            quadraticTo(mid.x, mid.y, pB.x, pB.y)
+                        }
+                        drawPath(
+                            curve,
+                            color = tertiary.copy(alpha = 0.65f),
+                            style = Stroke(width = (2f + edge.totalWeight.coerceAtMost(6)).dp.toPx() * 0.45f, cap = StrokeCap.Round),
                         )
                     }
-                    for (n in nodes) {
-                        val c = Offset(n.xNorm * w, n.yNorm * h)
-                        val r = (18f + n.playlist.tracks.size * 0.45f).coerceIn(18f, 42f)
-                        drawCircle(primary.copy(alpha = 0.25f), radius = r * 1.45f, center = c)
-                        drawCircle(primary, radius = r, center = c)
-                    }
                 }
-            }
 
-            if (edges.isNotEmpty()) {
-                val byId = nodes.associateBy { it.playlist.id }
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Shared Bridges (tap to split overlap)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    edges.take(4).forEach { e ->
-                        val a = byId[e.fromId]?.playlist
-                        val b = byId[e.toId]?.playlist
-                        if (a != null && b != null) {
-                            OutlinedButton(
-                                onClick = { splitPair = a to b },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("${a.title} ↔ ${b.title} (${e.sharedCount} shared, ${e.relatedStrength} related)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                nodes.forEach { n ->
+                    val p = posOf(n)
+                    val nodeDp = 62.dp
+                    val nodePx = with(density) { nodeDp.toPx() }
+                    val isDragging = draggedId == n.playlist.id
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .offset { IntOffset((p.x - nodePx / 2f).roundToInt(), (p.y - nodePx / 2f).roundToInt()) }
+                            .pointerInput(n.playlist.id, nodes) {
+                                detectDragGestures(
+                                    onDragStart = { draggedId = n.playlist.id },
+                                    onDrag = { change, delta ->
+                                        change.consume()
+                                        val cur = dragOffsets[n.playlist.id] ?: (n.xNorm to n.yNorm)
+                                        val nx = (cur.first + delta.x / wPx).coerceIn(0.10f, 0.90f)
+                                        val ny = (cur.second + delta.y / hPx).coerceIn(0.10f, 0.90f)
+                                        dragOffsets = dragOffsets + (n.playlist.id to (nx to ny))
+                                    },
+                                    onDragEnd = {
+                                        val curPos = posOf(n)
+                                        val partner = nodes.firstOrNull { other ->
+                                            other.playlist.id != n.playlist.id &&
+                                                hypot(posOf(other).x - curPos.x, posOf(other).y - curPos.y) < nodePx * 1.15f
+                                        }
+                                        if (partner != null) selectedPair = n.playlist to partner.playlist
+                                        draggedId = null
+                                    },
+                                )
+                            },
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            shadowElevation = if (isDragging) 14.dp else 6.dp,
+                            modifier = Modifier
+                                .size(nodeDp)
+                                .border(2.dp, if (isDragging) tertiary else primary.copy(alpha = 0.7f), RoundedCornerShape(16.dp)),
+                        ) {
+                            DynamicCoverMosaic(playlist = n.playlist, cornerRadius = 14.dp, modifier = Modifier.fillMaxSize())
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                            Text(
+                                "${n.playlist.title.take(14)} (${n.playlist.tracks.size})",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
                         }
                     }
                 }
@@ -389,43 +439,32 @@ fun PlaylistGraphScreen(
         }
     }
 
-    mergePair?.let { (a, b) ->
+    selectedPair?.let { (a, b) ->
         AlertDialog(
-            onDismissRequest = { mergePair = null },
-            title = { Text("Merge Playlists?") },
-            text = { Text("Combine \"${a.title}\" (${a.tracks.size}) and \"${b.title}\" (${b.tracks.size}) without duplicates?") },
+            onDismissRequest = { selectedPair = null },
+            title = { Text("Bridge \"${a.title}\" & \"${b.title}\"") },
+            text = { Text("Merge all unique songs into a single collection, or extract shared overlapping songs into their own playlist.") },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.mergePlaylists(a, b)
-                    mergePair = null
-                }) {
-                    Icon(Icons.Rounded.MergeType, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Merge")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { viewModel.mergePlaylists(a, b); selectedPair = null }) {
+                        Icon(Icons.Rounded.MergeType, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Merge")
+                    }
+                    OutlinedButton(onClick = { viewModel.splitShared(a, b); selectedPair = null }) {
+                        Icon(Icons.Rounded.CallSplit, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Split Shared")
+                    }
                 }
             },
-            dismissButton = { TextButton(onClick = { mergePair = null }) { Text("Cancel") } },
-        )
-    }
-
-    splitPair?.let { (a, b) ->
-        AlertDialog(
-            onDismissRequest = { splitPair = null },
-            title = { Text("Split Shared Tracks?") },
-            text = { Text("Extract overlapping songs between \"${a.title}\" and \"${b.title}\" into a new playlist?") },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.splitShared(a, b)
-                    splitPair = null
-                }) { Text("Split Overlap") }
-            },
-            dismissButton = { TextButton(onClick = { splitPair = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { selectedPair = null }) { Text("Cancel") } },
         )
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #18 Crystal Collections — Faceted gem shelf view for playlists
+// #18 Crystal Collections — Prism-Clipped Playlist Artwork Gems + Gloss
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
@@ -447,58 +486,78 @@ fun CrystalCollectionsShelf(
             val spec = remember(pl.id, pl.tracks.size, pl.title) {
                 CrystalCollectionEngine.specFor(pl, features)
             }
-            val gemColor = remember(spec.hueDeg) {
-                Color.hsl(spec.hueDeg.coerceIn(0f, 360f), 0.72f, 0.56f)
+            val crystalShape = remember(spec.vertices) {
+                GenericShape { size, _ ->
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val scaleX = size.width * 0.44f
+                    val scaleY = (size.height * 0.42f) / spec.elongation.coerceAtLeast(1f)
+                    spec.vertices.forEachIndexed { idx, (vx, vy) ->
+                        val px = cx + vx * scaleX
+                        val py = cy + vy * scaleY
+                        if (idx == 0) moveTo(px, py) else lineTo(px, py)
+                    }
+                    close()
+                }
             }
+            val gemColor = Color.hsl(spec.hueDeg, 0.78f, 0.56f)
+
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .gravityShelf(depth = 0.7f)
-                    .clickable { onOpenPlaylist(pl.id) },
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth().clickable { onOpenPlaylist(pl.id) },
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(Modifier.fillMaxWidth()) {
-                        Canvas(Modifier.size(92.dp).align(Alignment.Center)) {
-                            val cx = size.width / 2f
-                            val cy = size.height / 2f
-                            val scale = minOf(size.width, size.height) * 0.34f
-                            val path = Path()
-                            spec.vertices.forEachIndexed { idx, (vx, vy) ->
-                                val px = cx + vx * scale
-                                val py = cy + vy * scale
-                                if (idx == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                            }
-                            path.close()
-                            drawPath(
-                                path,
-                                Brush.linearGradient(listOf(gemColor.copy(alpha = 0.92f), gemColor.copy(alpha = 0.38f))),
-                            )
-                            drawPath(path, Color.White.copy(alpha = 0.5f), style = Stroke(2.2f))
-                            // Inner facet lines
-                            spec.vertices.forEach { (vx, vy) ->
-                                drawLine(
-                                    Color.White.copy(alpha = 0.25f),
-                                    Offset(cx, cy),
-                                    Offset(cx + vx * scale, cy + vy * scale),
-                                    1.2f,
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { onPolishPlaylist(pl) },
-                            modifier = Modifier.align(Alignment.TopEnd).size(32.dp),
+                    Box(modifier = Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+                        // Soft gem aura behind faceted art
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.radialGradient(listOf(gemColor.copy(alpha = 0.28f), Color.Transparent))),
+                        )
+                        // Real PlaylistCover artwork carved inside the faceted gem polygon!
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize(0.92f)
+                                .clip(crystalShape),
                         ) {
-                            Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Polish", modifier = Modifier.size(16.dp))
+                            PlaylistCover(playlist = pl, modifier = Modifier.fillMaxSize(), cornerRadius = 0.dp)
+                            Canvas(Modifier.fillMaxSize()) {
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                val sx = size.width * 0.44f
+                                val sy = (size.height * 0.42f) / spec.elongation.coerceAtLeast(1f)
+                                val poly = Path().apply {
+                                    spec.vertices.forEachIndexed { i, (vx, vy) ->
+                                        val px = cx + vx * sx
+                                        val py = cy + vy * sy
+                                        if (i == 0) moveTo(px, py) else lineTo(px, py)
+                                    }
+                                    close()
+                                }
+                                drawPath(
+                                    poly,
+                                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.Transparent, gemColor.copy(alpha = 0.28f))),
+                                )
+                                drawPath(poly, Color.White.copy(alpha = 0.48f), style = Stroke(2.2f))
+                            }
                         }
                     }
-                    Text(pl.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${pl.tracks.size} tracks · ${spec.facetCount} facets · ${spec.moodLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(pl.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${pl.tracks.size} tracks · ${spec.moodLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                        IconButton(onClick = { onPolishPlaylist(pl) }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Polish Crystal", modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
             }
         }
@@ -506,7 +565,7 @@ fun CrystalCollectionsShelf(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #19 The Janitor's Sweep — Animated visible cleanup ritual
+// #19 The Janitor's Sweep — Animated Artwork Issue Cards + Repair List
 // ─────────────────────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -522,71 +581,85 @@ fun JanitorSweepSheet(
     LaunchedEffect(sweeping) {
         if (sweeping) {
             anim.snapTo(0f)
-            anim.animateTo(1f, tween(1150))
+            anim.animateTo(1f, tween(950))
             onSweep()
             sweeping = false
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val total = report?.totalIssues ?: 0
+    ExpressiveModalSheet(
+        title = "The Janitor's Sweep",
+        subtitle = if (total == 0) "Your offline & playlist library is spotless" else "$total library issue(s) ready to clean & repair",
+        icon = Icons.Rounded.CleaningServices,
+        onDismiss = onDismiss,
+        scrollable = true,
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("The Janitor's Sweep", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            val total = report?.totalIssues ?: 0
-            Text(
-                if (total == 0) "Your library is spotless — 0 duplicates, broken tags, or orphan records."
-                else "Found ${report?.duplicateDownloads?.size ?: 0} duplicate download(s), ${report?.duplicatePlaylistTracks?.values?.sum() ?: 0} playlist duplicate(s), ${report?.brokenTagDownloads?.size ?: 0} broken tag(s), and ${report?.orphanDownloads?.size ?: 0} orphan record(s).",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            val dupDownloads = report?.duplicateDownloads.orEmpty()
+            val brokenTags = report?.brokenTagDownloads.orEmpty()
+            val orphans = report?.orphanDownloads.orEmpty()
+            val playlistDups = report?.duplicatePlaylistTracks?.values?.sum() ?: 0
 
-            // Animated ritual stage
-            val primary = MaterialTheme.colorScheme.primary
-            val error = MaterialTheme.colorScheme.error
-            val tertiary = MaterialTheme.colorScheme.tertiary
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            ) {
-                val w = size.width
-                val h = size.height
-                val p = anim.value
-                // Trash vortex (bottom-left)
-                val vortex = Offset(w * 0.16f, h * 0.78f)
-                drawCircle(error.copy(alpha = 0.25f), radius = 28f + p * 10f, center = vortex)
-                // Orphan corner dock (bottom-right)
-                val dock = Offset(w * 0.84f, h * 0.78f)
-                drawCircle(tertiary.copy(alpha = 0.25f), radius = 26f, center = dock)
+            // Issue breakdown pills
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.weight(1f)) {
+                    Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${dupDownloads.size + playlistDups}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Duplicates", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.weight(1f)) {
+                    Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${brokenTags.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Broken Tags", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.weight(1f)) {
+                    Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${orphans.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Orphans", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
 
-                // Duplicates flying to trash vortex
-                val dupCount = (report?.duplicateDownloads?.size ?: 0) + (report?.duplicatePlaylistTracks?.size ?: 0)
-                for (i in 0 until dupCount.coerceIn(1, 6)) {
-                    val sx = w * (0.25f + i * 0.10f)
-                    val sy = h * 0.24f
-                    val px = sx + (vortex.x - sx) * p
-                    val py = sy + (vortex.y - sy) * p - sin(p * PI).toFloat() * 34f
-                    drawCircle(error, radius = 9f * (1f - p * 0.45f), center = Offset(px, py))
-                }
-                // Broken tags healing with sparkles (center)
-                val tagCount = report?.brokenTagDownloads?.size ?: 0
-                for (i in 0 until tagCount.coerceIn(1, 5)) {
-                    val cx = w * (0.35f + i * 0.08f)
-                    val cy = h * 0.48f
-                    drawCircle(primary.copy(alpha = 1f - p * 0.3f), radius = 8f + sin(p * PI).toFloat() * 10f, center = Offset(cx, cy))
-                }
-                // Orphans gathering in corner
-                val orpCount = report?.orphanDownloads?.size ?: 0
-                for (i in 0 until orpCount.coerceIn(1, 4)) {
-                    val sx = w * (0.65f - i * 0.09f)
-                    val sy = h * 0.28f
-                    val px = sx + (dock.x - sx) * p
-                    val py = sy + (dock.y - sy) * p
-                    drawCircle(tertiary, radius = 8f, center = Offset(px, py))
+            val previewItems = (dupDownloads + brokenTags + orphans).take(4)
+            if (previewItems.isNotEmpty()) {
+                val progress = anim.value
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    previewItems.forEachIndexed { idx, track ->
+                        val slidePx = (progress * 36f * (idx + 1)).roundToInt()
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .offset { IntOffset(slidePx, 0) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Surface(shape = RoundedCornerShape(10.dp), modifier = Modifier.size(38.dp)) {
+                                    ArtworkImage(track.title, track.artist, track.artworkUrl, Icons.Rounded.MusicNote, Modifier.fillMaxSize())
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(track.title.ifBlank { "Untitled" }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(track.artist.ifBlank { "Missing artist tag" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                                Icon(
+                                    if (sweeping && progress > 0.7f) Icons.Rounded.CheckCircle else Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -598,17 +671,16 @@ fun JanitorSweepSheet(
                 ) {
                     Icon(Icons.Rounded.CleaningServices, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (sweeping) "Sweeping…" else "Sweep & Heal")
+                    Text(if (sweeping) "Sweeping…" else "Sweep & Heal ($total)")
                 }
                 OutlinedButton(onClick = onDismiss) { Text("Done") }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #20 Download Aquarium — Living tank view for offline library
+// #20 Download Aquarium — Floating Artwork Capsules Under Storage Waterline
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
@@ -618,136 +690,138 @@ fun DownloadAquariumView(
 ) {
     val tank by viewModel.aquarium.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
-    var selectedFish by remember { mutableStateOf<AquariumFish?>(null) }
-    var time by remember { mutableFloatStateOf(0f) }
+    var pickedFish by remember { mutableStateOf<AquariumFish?>(null) }
+    var phase by remember { mutableStateOf(0f) }
+    val density = LocalDensity.current
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(tank) {
         var last = withFrameNanos { it }
         while (true) {
             delay(33L)
             val now = withFrameNanos { it }
-            time += ((now - last) / 1_000_000_000f).coerceIn(0.001f, 0.06f)
+            phase += ((now - last) / 1_000_000_000f).coerceIn(0.005f, 0.05f)
             last = now
         }
     }
 
-    val state = tank
-    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (state == null) {
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val state = tank
+        if (state == null || state.fish.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Loading tank…")
+                Text("Download tracks to see them swim in your storage Aquarium.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            return@Column
+            return
         }
-        val usedMb = state.usedBytes / (1024 * 1024)
-        val budgetMb = state.budgetBytes / (1024 * 1024)
+
+        val usedMb = (state.usedBytes / (1024f * 1024f)).roundToInt()
         Text(
-            "Storage Tank: ${usedMb} MB / ${budgetMb} MB (${state.fish.size} fish)",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-        )
-        Slider(
-            value = prefs.storageBudgetMb.toFloat(),
-            onValueChange = { viewModel.setStorageBudgetMb(it.toInt()) },
-            valueRange = 512f..16384f,
+            "Storage Tank: $usedMb MB / ${prefs.storageBudgetMb} MB · Tap any floating sleeve to play or inspect",
+            style = MaterialTheme.typography.labelLarge,
         )
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
-                .weight(1f)
                 .fillMaxWidth()
+                .height(310.dp)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xFF0A1D2E), Color(0xFF062C43), Color(0xFF031724)))),
+                .background(Brush.verticalGradient(listOf(Color(0xFF0A1B2E), Color(0xFF062C43), Color(0xFF031826)))),
         ) {
+            val wPx = with(density) { maxWidth.toPx() }
+            val hPx = with(density) { maxHeight.toPx() }
+            val waterTop = hPx * (1f - state.waterlineFraction)
+
             Canvas(Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val waterTop = h * (1f - state.waterlineFraction)
-                // Water body
-                drawRect(
+                val wavePath = Path().apply {
+                    moveTo(0f, waterTop)
+                    var x = 0f
+                    while (x <= w + 24f) {
+                        val y = waterTop + sin(x * 0.02f + phase * 2f) * 7f
+                        lineTo(x, y)
+                        x += 24f
+                    }
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(
+                    wavePath,
                     Brush.verticalGradient(
-                        listOf(Color(0xFF1976D2).copy(alpha = 0.34f), Color(0xFF006064).copy(alpha = 0.65f)),
+                        listOf(Color(0xFF22D3EE).copy(alpha = 0.28f), Color(0xFF0EA5E9).copy(alpha = 0.16f)),
                         startY = waterTop,
                         endY = h,
                     ),
-                    topLeft = Offset(0f, waterTop),
-                    size = Size(w, h - waterTop),
                 )
-                // Waterline ripple
-                drawLine(Color(0xFF80DEEA).copy(alpha = 0.72f), Offset(0f, waterTop), Offset(w, waterTop), 3f)
+            }
 
-                state.fish.forEachIndexed { idx, fish ->
-                    val swimSpan = (w - 80f).coerceAtLeast(100f)
-                    val phase = (time * fish.speed * 42f + idx * 79f) % (swimSpan * 2f)
-                    val goingRight = phase < swimSpan
-                    val fx = 40f + if (goingRight) phase else (swimSpan * 2f - phase)
-                    val fy = (waterTop + (h - waterTop) * fish.depthFraction + sin(time * 2.2f + idx) * 8f)
-                        .coerceIn(waterTop + 18f, h - 18f)
-                    val bodyLen = 22f * fish.sizeScale
-                    val bodyH = 11f * fish.sizeScale
-                    val fishColor = when {
-                        !fish.healthy -> Color(0xFFEF5350)
-                        fish.species == AquariumSpecies.KOI_FLAC -> Color(0xFFFFB74D)
-                        fish.species == AquariumSpecies.DART_OPUS -> Color(0xFF64FFDA)
-                        fish.species == AquariumSpecies.TETRA_M4A -> Color(0xFF90CAF9)
-                        else -> Color(0xFFFF8A65)
-                    }
-                    drawOval(
-                        color = fishColor,
-                        topLeft = Offset(fx - bodyLen / 2f, fy - bodyH / 2f),
-                        size = Size(bodyLen, bodyH),
+            state.fish.take(18).forEachIndexed { idx, fish ->
+                val xFrac = ((idx * 0.21f + phase * fish.speed * 0.045f) % 0.84f) + 0.04f
+                val yNorm = fish.depthFraction.coerceIn(0.20f, 0.86f)
+                val cx = xFrac * wPx
+                val cy = waterTop + (hPx - waterTop - 52f) * yNorm + sin(phase * 1.4f + idx).toFloat() * 6f
+                val orbDp = (36f + fish.sizeScale * 12f)
+                val orbPx = with(density) { orbDp.dp.toPx() }
+                val ringColor = if (!fish.healthy) Color(0xFFF87171) else when (fish.species.name.first()) {
+                    'K' -> Color(0xFFFBBF24)
+                    'D' -> Color(0xFF2DD4BF)
+                    'T' -> Color(0xFF60A5FA)
+                    else -> Color(0xFFFB923C)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((cx - orbPx / 2f).roundToInt(), cy.roundToInt().coerceIn(0, (hPx - orbPx).roundToInt())) }
+                        .size(orbDp.dp)
+                        .clip(CircleShape)
+                        .border(2.dp, ringColor, CircleShape)
+                        .clickable { pickedFish = fish },
+                ) {
+                    ArtworkImage(
+                        fish.track.title,
+                        fish.track.artist,
+                        fish.track.artworkUrl,
+                        Icons.Rounded.MusicNote,
+                        Modifier.fillMaxSize(),
                     )
-                    // Tail fin
-                    val dir = if (goingRight) -1f else 1f
-                    val tailPath = Path().apply {
-                        moveTo(fx + dir * bodyLen * 0.45f, fy)
-                        lineTo(fx + dir * (bodyLen * 0.8f), fy - bodyH * 0.55f)
-                        lineTo(fx + dir * (bodyLen * 0.8f), fy + bodyH * 0.55f)
-                        close()
+                }
+            }
+        }
+
+        Column {
+            Text("Storage Budget: ${prefs.storageBudgetMb} MB", style = MaterialTheme.typography.labelMedium)
+            Slider(
+                value = prefs.storageBudgetMb.toFloat(),
+                onValueChange = { viewModel.setStorageBudgetMb(it.roundToInt()) },
+                valueRange = 512f..16384f,
+            )
+        }
+
+        pickedFish?.let { fish ->
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(shape = RoundedCornerShape(12.dp), modifier = Modifier.size(48.dp)) {
+                        ArtworkImage(fish.track.title, fish.track.artist, fish.track.artworkUrl, Icons.Rounded.MusicNote, Modifier.fillMaxSize())
                     }
-                    drawPath(tailPath, fishColor.copy(alpha = 0.85f))
+                    Column(Modifier.weight(1f)) {
+                        Text(fish.track.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${fish.species.label} · ${(fish.track.fileSizeBytes / 1024 / 1024)} MB · ${if (fish.healthy) "Healthy" else "Needs repair"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (fish.healthy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Button(onClick = { viewModel.playDownload(fish.track) }) {
+                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Play")
+                    }
                 }
             }
         }
-
-        // Accessible tappable fish roster right below tank
-        androidx.compose.foundation.lazy.LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(bottom = 10.dp),
-        ) {
-            items(state.fish.size) { idx ->
-                val f = state.fish[idx]
-                FilterChip(
-                    selected = selectedFish?.track?.id == f.track.id,
-                    onClick = { selectedFish = f },
-                    label = { Text("${f.track.title} · ${f.track.formatBadge}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
-        }
-    }
-
-    selectedFish?.let { fish ->
-        AlertDialog(
-            onDismissRequest = { selectedFish = null },
-            title = { Text(fish.track.title) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${fish.track.artist} · ${fish.species.label}")
-                    Text("Size: ${fish.track.fileSizeBytes / 1024} KB · Format: ${fish.track.formatBadge}")
-                    Text(if (fish.healthy) "File integrity: Healthy" else "Warning: Missing or zero-byte file", color = if (fish.healthy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.playDownload(fish.track)
-                    selectedFish = null
-                }) {
-                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Play")
-                }
-            },
-            dismissButton = { TextButton(onClick = { selectedFish = null }) { Text("Close") } },
-        )
     }
 }

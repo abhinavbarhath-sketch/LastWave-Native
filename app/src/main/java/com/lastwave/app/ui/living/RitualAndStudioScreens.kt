@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +28,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.WineBar
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,12 +77,16 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lastwave.app.data.living.CellarBottle
 import com.lastwave.app.data.living.CellarTier
-import com.lastwave.app.data.living.PlayerHardwareSkin
+import com.lastwave.app.data.living.CoverFrameStyle
+import com.lastwave.app.data.living.CoverPaletteMath
 import com.lastwave.app.data.living.SeasonKind
 import com.lastwave.app.data.living.VaultDoorEngine
+import com.lastwave.app.data.living.VinylRitualEngine
 import com.lastwave.app.data.otherworldly.StoredCapsule
 import com.lastwave.app.data.otherworldly.engine.GeoMath
 import com.lastwave.app.data.otherworldly.engine.TrackStat
+import com.lastwave.app.playback.PlayableTrack
+import com.lastwave.app.ui.common.ArtworkImage
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -171,16 +180,23 @@ fun TimeRiverScreen(
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(activeBucket.tracks, key = { it.trackKey }) { t ->
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier.fillMaxWidth().clickable { trackToReDate = t },
                         ) {
-                            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(shape = RoundedCornerShape(12.dp), modifier = Modifier.size(46.dp)) {
+                                    ArtworkImage(t.title, t.artist, null, Icons.Rounded.MusicNote, Modifier.fillMaxSize())
+                                }
                                 Column(Modifier.weight(1f)) {
                                     Text(t.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("${t.artist} · ${t.playCount} plays", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Text("Re-date", style = MaterialTheme.typography.labelMedium, color = primary)
+                                Text("Re-date", style = MaterialTheme.typography.labelMedium, color = primary, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -460,11 +476,8 @@ private fun BottleRow(bottle: CellarBottle, onUncork: () -> Unit) {
         modifier = Modifier.fillMaxWidth().clickable(onClick = onUncork),
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(
-                modifier = Modifier.size(46.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.WineBar, null, tint = accent, modifier = Modifier.size(24.dp))
+            Surface(shape = RoundedCornerShape(14.dp), modifier = Modifier.size(48.dp).border(2.dp, accent, RoundedCornerShape(14.dp))) {
+                ArtworkImage(bottle.track.title, bottle.track.artist, null, Icons.Rounded.MusicNote, Modifier.fillMaxSize())
             }
             Column(Modifier.weight(1f)) {
                 Text(bottle.track.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -482,7 +495,7 @@ private fun BottleRow(bottle: CellarBottle, onUncork: () -> Unit) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Living Studio Hub — Single control & launch center for Worlds A–E
+// Artwork & Living Studio — Visual Preview, Sleeve Styles & Spatial Explorers
 // ─────────────────────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -501,13 +514,35 @@ fun LivingStudioScreen(
     viewModel: LivingStudioViewModel = hiltViewModel(),
 ) {
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val taste by viewModel.taste.collectAsStateWithLifecycle()
     val janitorReport by viewModel.janitorReport.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
     var showJanitor by remember { mutableStateOf(false) }
+
+    val activeTrack = playerState.current ?: taste?.stats?.firstOrNull()?.let {
+        PlayableTrack(title = it.title, artist = it.artist, album = it.album.takeIf(String::isNotBlank))
+    } ?: PlayableTrack(title = "LastWave Artwork Showcase", artist = "Live Sleeve Preview")
+
+    val frameStyle = CoverFrameStyle.fromId(prefs.coverFrameStyle)
+    var palette by remember(activeTrack.title, activeTrack.artist) {
+        mutableStateOf(CoverPaletteMath.buildFromSeed(CoverPaletteMath.fallbackSeedHex(activeTrack.title, activeTrack.artist)))
+    }
+    LaunchedEffect(activeTrack.artworkUrl, activeTrack.title, activeTrack.artist) {
+        palette = viewModel.resolveCoverPalette(activeTrack.artworkUrl, activeTrack.title, activeTrack.artist)
+    }
+    val accentCol = parseColorSafe(palette.vibrantHex, MaterialTheme.colorScheme.primary)
+    val specLabel = VinylRitualEngine.formatSpecLabel(
+        codec = playerState.audioCodec,
+        bitDepth = playerState.bitDepth,
+        sampleRateKHz = playerState.samplingRateKHz,
+        bitrateKbps = playerState.bitrateKbps,
+    )
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Living Studio (Worlds A–E)") },
+                title = { Text("Appearance & Artwork Studio") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
                 },
@@ -516,123 +551,150 @@ fun LivingStudioScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
-            item {
-                Text("World A — Interfaces that are alive", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            }
-            item {
-                StudioToggle("1. Breathing Shell", "Glass opacity, spacing & blur pulse at 0.1 Hz or kick lock.", prefs.breathingShell) { v ->
-                    viewModel.updatePrefs { it.copy(breathingShell = v) }
-                }
-            }
-            item {
-                StudioToggle("2. Acoustic Glass", "Liquid Glass refraction & aberration follow live spectrum bands.", prefs.acousticGlass) { v ->
-                    viewModel.updatePrefs { it.copy(acousticGlass = v) }
-                }
-            }
-            item {
-                StudioToggle("3. Gravity Shelves", "Cards tilt and artwork layers parallax with device motion.", prefs.gravityShelves) { v ->
-                    viewModel.updatePrefs { it.copy(gravityShelves = v) }
-                }
-            }
-            item {
-                StudioToggle("4. Singing Typography", "Headlines & karaoke type modulate weight/width/slant with vocals.", prefs.singingTypography) { v ->
-                    viewModel.updatePrefs { it.copy(singingTypography = v) }
-                }
-            }
-            item {
-                StudioToggle("5. Glitch-Cut Transitions", "RGB-split slice glitch on skip/seek & vinyl wipe on Automix.", prefs.glitchCutTransitions) { v ->
-                    viewModel.updatePrefs { it.copy(glitchCutTransitions = v) }
+            if (status.isNotBlank()) {
+                item {
+                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                        Text(status, modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
                 }
             }
 
+            // Hero live artwork preview stage + 4 extracted swatches
             item {
-                Spacer(Modifier.height(6.dp))
-                Text("World B — Generative appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            }
-            item {
-                StudioToggle("7. Living Themes", "Theme morphs across Dawn, Noon, Dusk, Night & Sleep Candle.", prefs.livingThemes) { v ->
-                    viewModel.updatePrefs { it.copy(livingThemes = v) }
+                val bg = Brush.verticalGradient(
+                    listOf(accentCol.copy(alpha = 0.25f), parseColorSafe(palette.deepHex).copy(alpha = 0.85f)),
+                )
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)),
+                ) {
+                    Column(
+                        modifier = Modifier.background(bg).padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        ArtworkSleeveShowcase(
+                            track = activeTrack,
+                            frameStyle = frameStyle,
+                            cornerDp = prefs.coverCornerDp.dp,
+                            ambientColor = accentCol,
+                            isPlaying = playerState.isPlaying,
+                            progressFraction = 0.35f,
+                            specLabel = specLabel,
+                            bassEnergy = 0.45f,
+                            vocalEnergy = 0.40f,
+                            highEnergy = 0.35f,
+                            bleedStrength = prefs.coverBleedStrength,
+                            onTogglePlay = {},
+                            modifier = Modifier.size(164.dp),
+                        ) {
+                            ArtworkImage(
+                                name = activeTrack.title,
+                                artist = activeTrack.artist,
+                                embeddedUrl = activeTrack.artworkUrl,
+                                fallbackIcon = Icons.Rounded.MusicNote,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(frameStyle.label, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Text(frameStyle.subtitle, color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        CoverSwatchStrip(
+                            palette = palette,
+                            onApplySwatch = { swatchName, hex ->
+                                viewModel.saveAndApplyAlchemy("${activeTrack.title.take(12)} · $swatchName", hex)
+                            },
+                        )
+                    }
                 }
             }
+
+            // Sleeve Frame Style & Corners & Bleed
             item {
-                StudioLaunch("8. Track-to-Theme Alchemy Lab", "Extract cover palette, live-preview app-wide, share as QR/code.", onOpenAlchemyLab)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Player Sleeve Frame", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(CoverFrameStyle.entries, key = { it.id }) { style ->
+                            FilterChip(
+                                selected = frameStyle == style,
+                                onClick = { viewModel.setCoverFrameStyle(style) },
+                                label = { Text(style.label) },
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(8 to "Sharp", 16 to "Classic", 22 to "Squircle", 32 to "Soft").forEach { (dp, name) ->
+                            FilterChip(
+                                selected = prefs.coverCornerDp == dp,
+                                onClick = { viewModel.setCoverCornerDp(dp) },
+                                label = { Text(name) },
+                            )
+                        }
+                    }
+                    Text("Ambient Cover Bleed (${(prefs.coverBleedStrength * 100).toInt()}%)", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = prefs.coverBleedStrength,
+                        onValueChange = { viewModel.setCoverBleedStrength(it) },
+                    )
+                }
             }
+
+            // Visual Artwork & Discovery Explorers gallery
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Artwork & Library Explorers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item { ExplorerCard("Cover-Wall Gallery", "Rainbow Hue & Moods", Color(0xFF6D28D9), Icons.Rounded.ViewCarousel, onOpenCoverWall) }
+                        item { ExplorerCard("Constellation Sky", "Artist Star Map", Color(0xFF0F766E), Icons.Rounded.AutoAwesome, onOpenConstellation) }
+                        item { ExplorerCard("Alchemy Lab", "Swatches & QR Share", Color(0xFFB45309), Icons.Rounded.Palette, onOpenAlchemyLab) }
+                        item { ExplorerCard("Time-River", "Collection by Year", Color(0xFF1D4ED8), Icons.Rounded.AutoAwesome, onOpenTimeRiver) }
+                        item { ExplorerCard("Cellar", "Fresh to Vintage", Color(0xFF991B1B), Icons.Rounded.WineBar, onOpenCellar) }
+                    }
+                }
+            }
+
+            // Smart Cleanup & Graph tools
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Smart Music Organization", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    StudioLaunch("Gravity Playlist Builder", "Lasso art clusters by mood & energy into playlists.", onOpenGravityBuilder)
+                    StudioLaunch("Playlist Constellation Graph", "Merge overlaps or split shared links between playlists.", onOpenPlaylistGraph)
+                    StudioLaunch("The Janitor's Sweep", "Heal duplicates, broken tags & orphan records cleanly.", { showJanitor = true })
+                    StudioLaunch("Download Aquarium", "Inspect offline codecs & storage tank budget.", onOpenDownloads)
+                    StudioLaunch("Vault Door Capsules", "Place & sunset-time locked music capsules.", onOpenVaultDoors)
+                }
+            }
+
+            // Live Motion & Interface Physics
+            item {
+                Text("Live Interface Motion & Atmosphere", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            }
+            item { StudioToggle("Acoustic Glass", "Liquid Glass blur & refraction pulse smoothly with live sound.", prefs.acousticGlass) { v -> viewModel.updatePrefs { it.copy(acousticGlass = v) } } }
+            item { StudioToggle("Breathing Rhythm", "Subtle 0.1 Hz & kick-locked chrome pulse while playing.", prefs.breathingShell) { v -> viewModel.updatePrefs { it.copy(breathingShell = v) } } }
+            item { StudioToggle("Gravity Cover Parallax", "Cards tilt softly and artwork shifts with phone motion.", prefs.gravityShelves) { v -> viewModel.updatePrefs { it.copy(gravityShelves = v) } } }
+            item { StudioToggle("Singing Karaoke Type", "Live lyrics & player headlines breathe width and weight.", prefs.singingTypography) { v -> viewModel.updatePrefs { it.copy(singingTypography = v) } } }
+            item { StudioToggle("Glitch-Cut & Automix Wipe", "RGB cover slice flash on skip & vinyl wipe on Automix blends.", prefs.glitchCutTransitions) { v -> viewModel.updatePrefs { it.copy(glitchCutTransitions = v) } } }
+            item { StudioToggle("Living Solar Themes", "Palette shifts subtly from dawn paper to deep night glass.", prefs.livingThemes) { v -> viewModel.updatePrefs { it.copy(livingThemes = v) } } }
+            item { StudioToggle("Particle Grammar", "Hearts burst on like, bubbles rise on download, sleeve rack slides.", prefs.particleGrammar) { v -> viewModel.updatePrefs { it.copy(particleGrammar = v) } } }
+            item { StudioToggle("Pocket Universe Mini-Orb", "Stretchable floating orb mini-player with radial commands.", prefs.pocketUniverseMini) { v -> viewModel.updatePrefs { it.copy(pocketUniverseMini = v) } } }
+
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("9. Seasonal Skins", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Seasonal Glass Overlays", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(selected = prefs.seasonalSkin == "off", onClick = { viewModel.updatePrefs { it.copy(seasonalSkin = "off") } }, label = { Text("Off") })
-                        }
-                        item {
-                            FilterChip(selected = prefs.seasonalSkin == "auto", onClick = { viewModel.updatePrefs { it.copy(seasonalSkin = "auto") } }, label = { Text("Auto") })
-                        }
+                        item { FilterChip(selected = prefs.seasonalSkin == "off", onClick = { viewModel.updatePrefs { it.copy(seasonalSkin = "off") } }, label = { Text("Off") }) }
+                        item { FilterChip(selected = prefs.seasonalSkin == "auto", onClick = { viewModel.updatePrefs { it.copy(seasonalSkin = "auto") } }, label = { Text("Auto") }) }
                         items(SeasonKind.entries) { s ->
                             FilterChip(selected = prefs.seasonalSkin == s.id, onClick = { viewModel.updatePrefs { it.copy(seasonalSkin = s.id) } }, label = { Text(s.label) })
                         }
                     }
                 }
             }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("10. Era-Correct Player Hardware", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(selected = prefs.playerHardwareSkin == "auto", onClick = { viewModel.updatePrefs { it.copy(playerHardwareSkin = "auto") } }, label = { Text("Auto-Match") })
-                        }
-                        items(PlayerHardwareSkin.entries) { skin ->
-                            FilterChip(selected = prefs.playerHardwareSkin == skin.id, onClick = { viewModel.updatePrefs { it.copy(playerHardwareSkin = skin.id) } }, label = { Text(skin.label) })
-                        }
-                    }
-                }
-            }
-
-            item {
-                Spacer(Modifier.height(6.dp))
-                Text("World C — Spatial & dimensional", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            }
-            item { StudioLaunch("11 & 14. Cover-Wall & AR Sleeve Table", "2.5D parallax sleeve wall + honest ARCore tabletop gate.", onOpenCoverWall) }
-            item { StudioLaunch("12. Constellation Home", "Your taste sky: artists as stars, playlists as constellations.", onOpenConstellation) }
-            item {
-                StudioToggle("13. Pocket Universe Mini-Player", "Stretch the mini-player orb to bloom a radial command ring.", prefs.pocketUniverseMini) { v ->
-                    viewModel.updatePrefs { it.copy(pocketUniverseMini = v) }
-                }
-            }
-
-            item {
-                Spacer(Modifier.height(6.dp))
-                Text("World D — Hyper-management", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            }
-            item { StudioLaunch("15. Gravity Playlist Builder", "Tracks cluster by similarity; draw a circle to create a playlist.", onOpenGravityBuilder) }
-            item { StudioLaunch("16. Playlist Constellation Graph", "Drag playlists together to merge; split shared light-links.", onOpenPlaylistGraph) }
-            item { StudioLaunch("19. The Janitor's Sweep", "Animated cleanup of duplicates, broken tags & orphan records.", { showJanitor = true }) }
-            item { StudioLaunch("20. Download Aquarium", "Live tank view in Downloads (toggle Tank icon in Downloads).", onOpenDownloads) }
-            item { StudioLaunch("21. Time-River Library", "Scrub years horizontally & re-date tracks into era buckets.", onOpenTimeRiver) }
-
-            item {
-                Spacer(Modifier.height(6.dp))
-                Text("World E — Ritual & delight", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            }
-            item {
-                StudioToggle("23. Particle Grammar", "Hearts on like, bubbles on download, sleeve-rack on playlist save.", prefs.particleGrammar) { v ->
-                    viewModel.updatePrefs { it.copy(particleGrammar = v) }
-                }
-            }
-            item { StudioLaunch("24. Vault Door Capsules", "Mechanical sunset dial & geofence lock for place-drops.", onOpenVaultDoors) }
-            item {
-                StudioToggle("25. Vinyl Ritual Skin (Local Files)", "Spinning platter, lowering tonearm & true format/bit-depth label.", prefs.vinylRitualForLocal) { v ->
-                    viewModel.updatePrefs { it.copy(vinylRitualForLocal = v) }
-                }
-            }
-            item {
-                StudioToggle("25b. Vinyl Ritual Skin (All Tracks)", "Spin every track on the turntable, not only local files.", prefs.vinylRitualAlways) { v ->
-                    viewModel.updatePrefs { it.copy(vinylRitualAlways = v) }
-                }
-            }
-            item { StudioLaunch("26. Fermentation Cellar", "Fresh → Cellar → Vintage bottles aged by your listening history.", onOpenCellar) }
         }
     }
 
@@ -642,6 +704,36 @@ fun LivingStudioScreen(
             onSweep = { viewModel.runJanitorSweep() },
             onDismiss = { showJanitor = false },
         )
+    }
+}
+
+@Composable
+private fun ExplorerCard(
+    title: String,
+    subtitle: String,
+    tint: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = tint.copy(alpha = 0.22f),
+        modifier = Modifier
+            .width(156.dp)
+            .height(104.dp)
+            .border(1.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+            Column {
+                Text(title, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 

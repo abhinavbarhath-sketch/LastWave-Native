@@ -560,6 +560,7 @@ internal fun QueuePanel(
                 currentIndex = state.currentIndex,
                 features = tasteSnap?.features.orEmpty(),
                 onMoveItem = { fromIdx, toIdx -> player.moveQueueItem(fromIdx, toIdx) },
+                onSmoothAll = livingVm::smoothQueueEnergy,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
             )
         }

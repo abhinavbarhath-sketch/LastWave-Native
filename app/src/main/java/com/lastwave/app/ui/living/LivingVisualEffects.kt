@@ -63,6 +63,7 @@ import com.lastwave.app.R
 import com.lastwave.app.data.living.AcousticGlassMath
 import com.lastwave.app.data.living.AcousticGlassParams
 import com.lastwave.app.data.living.BreathingMath
+import com.lastwave.app.data.living.CoverFrameStyle
 import com.lastwave.app.data.living.GlitchCutMath
 import com.lastwave.app.data.living.GrammarParticle
 import com.lastwave.app.data.living.GravityTiltMath
@@ -86,22 +87,26 @@ import kotlin.math.sin
 
 @Immutable
 data class LivingVisualSnapshot(
-    val breathingEnabled: Boolean = false,
+    val breathingEnabled: Boolean = true,
     val breathingPulse: Float = 0f,
-    val acousticGlassEnabled: Boolean = false,
+    val acousticGlassEnabled: Boolean = true,
     val acousticParams: AcousticGlassParams = AcousticGlassMath.modulate(0f, 0f, 0f, false),
-    val gravityShelvesEnabled: Boolean = false,
+    val gravityShelvesEnabled: Boolean = true,
     val gravityTilt: Offset = Offset.Zero,
-    val singingTypographyEnabled: Boolean = false,
+    val singingTypographyEnabled: Boolean = true,
     val vocalEnergy: Float = 0f,
     val bassEnergy: Float = 0f,
     val highEnergy: Float = 0f,
     val glitchCutEnabled: Boolean = true,
     val seasonKind: SeasonKind? = null,
-    val hardwareSkinPref: String = "auto",
+    val coverFrameStyle: CoverFrameStyle = CoverFrameStyle.CLEAN_GLASS,
+    val coverCornerDp: Int = 22,
+    val coverBleedStrength: Float = 0.72f,
+    val artworkColorTintCards: Boolean = true,
+    val hardwareSkinPref: String = "off",
     val pocketUniverseMini: Boolean = false,
     val particleGrammarEnabled: Boolean = true,
-    val vinylRitualForLocal: Boolean = true,
+    val vinylRitualForLocal: Boolean = false,
     val vinylRitualAlways: Boolean = false,
     val isPlaying: Boolean = false,
 )
@@ -251,6 +256,10 @@ fun LivingVisualHost(
             highEnergy = high,
             glitchCutEnabled = prefs.glitchCutTransitions,
             seasonKind = seasonKind,
+            coverFrameStyle = CoverFrameStyle.fromId(prefs.coverFrameStyle),
+            coverCornerDp = prefs.coverCornerDp.coerceIn(4, 36),
+            coverBleedStrength = prefs.coverBleedStrength.coerceIn(0f, 1f),
+            artworkColorTintCards = prefs.artworkColorTintCards,
             hardwareSkinPref = prefs.playerHardwareSkin,
             pocketUniverseMini = prefs.pocketUniverseMini,
             particleGrammarEnabled = prefs.particleGrammar,

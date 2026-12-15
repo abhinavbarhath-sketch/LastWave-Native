@@ -13,6 +13,10 @@ import com.lastwave.app.data.living.ArCoreCapabilityStatus
 import com.lastwave.app.data.living.ArchivistDestination
 import com.lastwave.app.data.living.CellarBottle
 import com.lastwave.app.data.living.ConstellationEngine
+import com.lastwave.app.data.living.CoverFrameStyle
+import com.lastwave.app.data.living.CoverPalette
+import com.lastwave.app.data.living.CoverPaletteMath
+import com.lastwave.app.data.living.EnergyRibbonEngine
 import com.lastwave.app.data.living.FermentationEngine
 import com.lastwave.app.data.living.JanitorAuditEngine
 import com.lastwave.app.data.living.JanitorAuditReport
@@ -282,4 +286,64 @@ class LivingStudioViewModel @Inject constructor(
 
     fun playStats(tracks: List<TrackStat>, label: String) = controller.playTracks(tracks, label)
     fun playGenerated(tracks: List<GeneratedTrack>, label: String) = controller.playGeneratedTracks(tracks, label)
+
+    fun addStatsToQueue(tracks: List<TrackStat>) {
+        tracks.forEach { stat ->
+            player.addToQueue(
+                PlayableTrack(
+                    title = stat.title,
+                    artist = stat.artist,
+                    album = stat.album.takeIf(String::isNotBlank),
+                )
+            )
+        }
+        controller.emitBurst(ParticleKind.SLEEVE_RACK, 0.5f, 0.8f)
+        _status.value = "Queued ${tracks.size} track(s)."
+    }
+
+    fun setCoverFrameStyle(style: CoverFrameStyle) {
+        updatePrefs { it.copy(coverFrameStyle = style.id) }
+    }
+
+    fun setCoverCornerDp(dp: Int) {
+        updatePrefs { it.copy(coverCornerDp = dp.coerceIn(4, 36)) }
+    }
+
+    fun setCoverBleedStrength(strength: Float) {
+        updatePrefs { it.copy(coverBleedStrength = strength.coerceIn(0f, 1f)) }
+    }
+
+    fun setCoverWallSort(sortId: String) {
+        updatePrefs { it.copy(coverWallSort = sortId) }
+    }
+
+    fun smoothQueueEnergy() {
+        val state = player.state.value
+        val queue = state.queue
+        if (queue.size <= 2) return
+        val curIdx = state.currentIndex.coerceIn(0, queue.lastIndex)
+        val features = _taste.value?.features.orEmpty()
+        val points = EnergyRibbonEngine.analyze(queue.map { it.title to it.artist }, features)
+        val desiredOrder = EnergyRibbonEngine.smoothUpcomingIndices(points, curIdx)
+        val working = queue.indices.toMutableList()
+        var moved = 0
+        for (targetSlot in (curIdx + 1)..desiredOrder.lastIndex) {
+            val wantedOriginal = desiredOrder[targetSlot]
+            val fromSlot = working.indexOf(wantedOriginal)
+            if (fromSlot >= 0 && fromSlot != targetSlot) {
+                player.moveQueueItem(fromSlot, targetSlot)
+                val item = working.removeAt(fromSlot)
+                working.add(targetSlot, item)
+                moved++
+            }
+        }
+        _status.value = if (moved > 0) "Smoothed $moved queue transition(s)." else "Queue flow already smooth."
+    }
+
+    suspend fun resolveCoverPalette(artworkUrl: String?, title: String, artist: String): CoverPalette {
+        val seed = artworkUrl?.takeIf(String::isNotBlank)?.let { url ->
+            controller.extractPaletteHex(url)
+        } ?: CoverPaletteMath.fallbackSeedHex(title, artist)
+        return CoverPaletteMath.buildFromSeed(seed)
+    }
 }

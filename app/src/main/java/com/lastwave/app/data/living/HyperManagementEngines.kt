@@ -216,6 +216,27 @@ object EnergyRibbonEngine {
     fun bestSmoothingInsertionIndex(points: List<EnergyRibbonPoint>): Int =
         points.firstOrNull { it.isDip }?.index ?: (points.size / 2).coerceAtLeast(0)
 
+    /**
+     * Produces a smoothed ordering for upcoming tracks after [currentIndex] using
+     * nearest-energy chaining (eliminating sudden dips/spikes in listening flow).
+     */
+    fun smoothUpcomingIndices(points: List<EnergyRibbonPoint>, currentIndex: Int): List<Int> {
+        if (points.size <= 2) return points.map { it.index }
+        val start = (currentIndex + 1).coerceIn(0, points.size)
+        val head = points.subList(0, start).map { it.index }
+        val pool = points.subList(start, points.size).toMutableList()
+        if (pool.size <= 1) return points.map { it.index }
+        var curEnergy = points.getOrNull(currentIndex.coerceAtLeast(0))?.intensity ?: pool.first().intensity
+        val smoothed = ArrayList<Int>(pool.size)
+        while (pool.isNotEmpty()) {
+            val nextIdx = pool.indices.minByOrNull { abs(pool[it].intensity - curEnergy) } ?: 0
+            val chosen = pool.removeAt(nextIdx)
+            smoothed += chosen.index
+            curEnergy = chosen.intensity
+        }
+        return head + smoothed
+    }
+
     private fun deterministicFallbackEnergy(title: String, artist: String): Float {
         val h = ((title.hashCode() * 31) xor artist.hashCode()) and 0x7fffffff
         return 0.28f + (h % 60) / 100f

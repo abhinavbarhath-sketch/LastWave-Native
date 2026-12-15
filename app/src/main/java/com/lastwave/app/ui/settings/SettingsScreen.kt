@@ -1855,7 +1855,7 @@ fun SettingsScreen(
                         item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SectionLabel(stringResource(R.string.settings_section_customization))
-                    SettingsGroup(rowCount = 2) { index, position ->
+                    SettingsGroup(rowCount = 3) { index, position ->
                         when (index) {
                             0 -> SettingsActionCard(
                                 icon = Icons.Rounded.Lyrics,
@@ -1866,13 +1866,22 @@ fun SettingsScreen(
                                 onClick = { activeTab = SettingsTab.LYRICS },
                                 position = position,
                             )
-                            else -> SettingsActionCard(
+                            1 -> SettingsActionCard(
                                 icon = Icons.Rounded.PlayCircle,
                                 iconContainer = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 title = stringResource(R.string.settings_now_playing_title),
                                 subtitle = stringResource(R.string.settings_now_playing_player_sub),
                                 onClick = { activeTab = SettingsTab.NOW_PLAYING },
+                                position = position,
+                            )
+                            else -> SettingsActionCard(
+                                icon = Icons.Rounded.Palette,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Artwork & Living Studio",
+                                subtitle = "Sleeve frames, 4-tone cover swatches, Cover-Wall & Constellation Sky",
+                                onClick = onOpenLivingStudio,
                                 position = position,
                             )
                         }

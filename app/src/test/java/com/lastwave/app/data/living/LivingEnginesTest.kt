@@ -371,4 +371,39 @@ class LivingEnginesTest {
         val bottles = FermentationEngine.classify(stats, features, now)
         assertThat(bottles.map { it.tier }).containsExactly(CellarTier.FRESH, CellarTier.CELLAR, CellarTier.VINTAGE).inOrder()
     }
+
+    // ─── Artwork & Appearance Suite ──────────────────────────────────────────
+
+    @Test
+    fun `cover palette math builds cohesive 4-tone swatches and mood filters`() {
+        val seed = CoverPaletteMath.fallbackSeedHex("Midnight City", "M83")
+        assertThat(seed).startsWith("#")
+        assertThat(seed).hasLength(7)
+
+        val palette = CoverPaletteMath.buildFromSeed("#FF5500")
+        assertThat(palette.vibrantHex).hasLength(7)
+        assertThat(palette.deepHex).hasLength(7)
+        assertThat(palette.mutedHex).hasLength(7)
+        assertThat(palette.rimGlowHex).hasLength(7)
+        assertThat(CoverPaletteMath.matchesMood(hueDeg = 35f, intensity = 0.5f, filter = CoverMoodFilter.GOLDEN)).isTrue()
+        assertThat(CoverPaletteMath.matchesMood(hueDeg = 200f, intensity = 0.4f, filter = CoverMoodFilter.MONSOON)).isTrue()
+        assertThat(CoverPaletteMath.matchesMood(hueDeg = 120f, intensity = 0.4f, filter = CoverMoodFilter.ALL)).isTrue()
+        assertThat(CoverFrameStyle.fromId("vinyl_peek")).isEqualTo(CoverFrameStyle.VINYL_PEEK)
+        assertThat(CoverFrameStyle.fromId("unknown")).isEqualTo(CoverFrameStyle.CLEAN_GLASS)
+    }
+
+    @Test
+    fun `energy ribbon smoothUpcomingIndices removes sudden transitions after current index`() {
+        val tracks = listOf("High0" to "A", "Drop1" to "B", "High2" to "C", "Mid3" to "D")
+        val features = mapOf(
+            "high0|a" to TasteFeatures("high0|a", 0.9f, 0.9f, 0.92f, 0f, 100),
+            "drop1|b" to TasteFeatures("drop1|b", 0.2f, 0.2f, 0.15f, 0f, 100),
+            "high2|c" to TasteFeatures("high2|c", 0.8f, 0.8f, 0.88f, 0f, 100),
+            "mid3|d" to TasteFeatures("mid3|d", 0.5f, 0.5f, 0.52f, 0f, 100),
+        )
+        val points = EnergyRibbonEngine.analyze(tracks, features)
+        val smoothed = EnergyRibbonEngine.smoothUpcomingIndices(points, currentIndex = 0)
+        // Starting from High0 (0.92), nearest next must be High2 (0.88), then Mid3 (0.52), then Drop1 (0.15)
+        assertThat(smoothed).containsExactly(0, 2, 3, 1).inOrder()
+    }
 }

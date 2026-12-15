@@ -1,9 +1,11 @@
 package com.lastwave.app.ui.living
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,11 +13,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lastwave.app.data.living.EraWorldKind
@@ -62,7 +68,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #6 Era Worlds — Procedural animated Canvas scenes from playlist metadata
+// #6 Era Worlds — Atmospheric Canvas Art from Playlist Metadata
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
@@ -93,51 +99,86 @@ fun EraWorldCanvas(
             EraWorldKind.EIGHTIES_NEON -> {
                 drawRect(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF0E0524), Color(0xFF280B4A), Color(0xFF070212)),
+                        listOf(Color(0xFF0E0521), Color(0xFF2B0E4A), Color(0xFF140928)),
                     ),
                 )
-                val sunCenter = Offset(w * 0.5f, h * 0.48f)
+                val sunCenter = Offset(w * 0.5f, h * 0.44f)
                 val sunR = minOf(w, h) * 0.24f
                 drawCircle(
-                    Brush.verticalGradient(listOf(Color(0xFFFFD54F), Color(0xFFFF2E93))),
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFFFFB74D).copy(alpha = 0.55f), Color(0xFFFF3D8B).copy(alpha = 0.22f), Color.Transparent),
+                        center = sunCenter,
+                        radius = sunR * 2.1f,
+                    ),
+                    radius = sunR * 2.1f,
+                    center = sunCenter,
+                )
+                drawCircle(
+                    brush = Brush.verticalGradient(listOf(Color(0xFFFFD180), Color(0xFFFF3D8B), Color(0xFF7B1FA2))),
                     radius = sunR,
                     center = sunCenter,
                 )
-                // Horizontal scanline cutouts across the synthwave sun
-                for (i in 0 until 6) {
-                    val sy = sunCenter.y + sunR * (0.12f + i * 0.15f)
-                    drawRect(Color(0xFF1F083A), Offset(sunCenter.x - sunR, sy), Size(sunR * 2f, 3.5f + i))
+                // Soft horizon glow + perspective grid
+                val horizonY = h * 0.56f
+                drawLine(Color(0xFFFF59B4).copy(alpha = 0.65f), Offset(0f, horizonY), Offset(w, horizonY), strokeWidth = 2f)
+                val scroll = (time * 0.35f) % 1f
+                for (i in 0..7) {
+                    val f = (i + scroll) / 8f
+                    val y = horizonY + (f * f) * (h - horizonY)
+                    drawLine(
+                        Color(0xFF3DF5FF).copy(alpha = (0.12f + f * 0.30f)),
+                        Offset(0f, y),
+                        Offset(w, y),
+                        strokeWidth = 1.4f,
+                    )
                 }
-                val horizonY = h * 0.54f
-                val neon = Color(0xFF00F0FF).copy(alpha = 0.45f)
-                // Perspective grid
-                for (i in -6..6) {
-                    drawLine(neon, Offset(w * 0.5f + i * (w * 0.03f), horizonY), Offset(w * 0.5f + i * (w * 0.16f), h), 1.5f)
-                }
-                val scroll = (time * 0.55f) % 1f
-                for (r in 0..7) {
-                    val t = ((r + scroll) / 8f)
-                    val y = horizonY + t * t * (h - horizonY)
-                    drawLine(neon, Offset(0f, y), Offset(w, y), 1.5f)
+                for (c in -4..4) {
+                    drawLine(
+                        Color(0xFF3DF5FF).copy(alpha = 0.22f),
+                        Offset(w * 0.5f + c * w * 0.055f, horizonY),
+                        Offset(w * 0.5f + c * w * 0.32f, h),
+                        strokeWidth = 1.3f,
+                    )
                 }
             }
 
             EraWorldKind.RAIN_ON_GLASS -> {
                 drawRect(
-                    Brush.verticalGradient(listOf(Color(0xFF0B1422), Color(0xFF132238), Color(0xFF090F18))),
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF0C1726), Color(0xFF172B40), Color(0xFF0A121C)),
+                    ),
                 )
-                // Soft city bokeh blurred through wet glass
-                drawCircle(Color(0xFF4FC3F7).copy(alpha = 0.14f), w * 0.22f, Offset(w * 0.25f, h * 0.35f))
-                drawCircle(Color(0xFFFFAB91).copy(alpha = 0.10f), w * 0.18f, Offset(w * 0.72f, h * 0.42f))
-                for (i in 0 until 32) {
-                    val x = ((i * 53.7f + (spec.seed and 0xFF)) % w)
-                    val speed = 170f + (i % 5) * 45f
-                    val y = ((time * speed + i * 71f) % (h + 60f)) - 30f
+                // Warm city bokeh spheres behind glass
+                val bokehColors = listOf(Color(0xFF64B5F6), Color(0xFFFFCC80), Color(0xFF80CBC4))
+                for (b in 0 until 6) {
+                    val bx = ((b * 197 + 40) % 100) / 100f * w
+                    val by = ((b * 131 + 25) % 85) / 100f * h
+                    val br = minOf(w, h) * (0.08f + (b % 3) * 0.045f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(bokehColors[b % bokehColors.size].copy(alpha = 0.22f), Color.Transparent),
+                            center = Offset(bx, by),
+                            radius = br * 1.4f,
+                        ),
+                        radius = br * 1.4f,
+                        center = Offset(bx, by),
+                    )
+                }
+                val rnd = kotlin.random.Random(spec.seed)
+                for (i in 0 until 28) {
+                    val x = (rnd.nextFloat() * w + time * 14f) % w
+                    val speed = 80f + rnd.nextFloat() * 140f
+                    val y = (rnd.nextFloat() * h + time * speed) % (h + 60f) - 30f
+                    val len = 18f + rnd.nextFloat() * 30f
                     drawLine(
-                        Color(0xFF90CAF9).copy(alpha = 0.34f),
-                        Offset(x, y),
-                        Offset(x - 6f, y + 26f + (i % 3) * 8f),
-                        strokeWidth = 1.8f,
+                        brush = Brush.linearGradient(
+                            listOf(Color.Transparent, Color(0xFFBAE6FD).copy(alpha = 0.42f)),
+                            start = Offset(x + 4f, y - len),
+                            end = Offset(x, y),
+                        ),
+                        start = Offset(x + 4f, y - len),
+                        end = Offset(x, y),
+                        strokeWidth = 1.6f,
                         cap = StrokeCap.Round,
                     )
                 }
@@ -145,61 +186,80 @@ fun EraWorldCanvas(
 
             EraWorldKind.KINETIC_SUN -> {
                 drawRect(
-                    Brush.verticalGradient(listOf(Color(0xFF280802), Color(0xFF5A1604), Color(0xFF140401))),
+                    Brush.radialGradient(
+                        listOf(Color(0xFF4A1905), Color(0xFF210903), Color(0xFF0E0504)),
+                        center = Offset(w * 0.5f, h * 0.45f),
+                        radius = maxOf(w, h) * 0.85f,
+                    ),
                 )
-                val cx = w * 0.5f
-                val cy = h * 0.46f
-                val maxR = minOf(w, h) * 0.42f
-                val pulse = 1f + 0.08f * sin(time * 3.2f)
-                for (ring in 4 downTo 1) {
-                    val r = maxR * (ring / 4f) * pulse
+                val c = Offset(w * 0.5f, h * 0.45f)
+                val baseR = minOf(w, h) * 0.20f
+                for (ring in 1..4) {
+                    val phase = ((time * 0.42f + ring * 0.25f) % 1f)
+                    val radius = baseR * (1f + phase * 1.9f)
                     drawCircle(
-                        Color(0xFFFF9100).copy(alpha = 0.12f + (5 - ring) * 0.07f),
-                        radius = r,
-                        center = Offset(cx, cy),
+                        color = Color(0xFFFF8A50).copy(alpha = (1f - phase) * 0.34f),
+                        radius = radius,
+                        center = c,
+                        style = Stroke(width = 2.4f),
                     )
                 }
-                for (ray in 0 until 12) {
-                    val ang = (ray * 30f + time * 18f) * (PI / 180.0)
-                    val sx = cx + cos(ang).toFloat() * maxR * 0.35f
-                    val sy = cy + sin(ang).toFloat() * maxR * 0.35f
-                    val ex = cx + cos(ang).toFloat() * maxR * 1.15f
-                    val ey = cy + sin(ang).toFloat() * maxR * 1.15f
-                    drawLine(Color(0xFFFFD180).copy(alpha = 0.25f), Offset(sx, sy), Offset(ex, ey), 2.2f, StrokeCap.Round)
-                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFFFFE082), Color(0xFFFF6D00).copy(alpha = 0.72f), Color.Transparent),
+                        center = c,
+                        radius = baseR * 1.65f,
+                    ),
+                    radius = baseR * 1.65f,
+                    center = c,
+                )
             }
 
             EraWorldKind.NOCTURNE_AURORA -> {
-                drawRect(Brush.verticalGradient(listOf(Color(0xFF040814), Color(0xFF081A24), Color(0xFF04060D))))
-                for (band in 0 until 3) {
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF050A14), Color(0xFF0D1D33), Color(0xFF070B14))))
+                val bands = listOf(Color(0xFF2EE6C5), Color(0xFF9C7DFF), Color(0xFF4FC3F7))
+                for (b in bands.indices) {
                     val path = Path()
-                    val baseY = h * (0.28f + band * 0.15f)
-                    path.moveTo(0f, baseY)
-                    val steps = 16
-                    for (s in 0..steps) {
-                        val xf = s.toFloat() / steps
-                        val y = baseY + sin(xf * 5f + time * (0.6f + band * 0.2f) + band) * h * 0.07f
-                        path.lineTo(xf * w, y)
+                    val yBase = h * (0.28f + b * 0.16f)
+                    path.moveTo(0f, yBase)
+                    var x = 0f
+                    while (x <= w + 24f) {
+                        val y = yBase + sin(x * 0.01f + time * (0.65f + b * 0.2f) + b * 1.6f) * h * 0.085f
+                        path.lineTo(x, y)
+                        x += 24f
                     }
-                    val color = when (band) {
-                        0 -> Color(0xFF26FFBF)
-                        1 -> Color(0xFF53B8FF)
-                        else -> Color(0xFFB388FF)
-                    }.copy(alpha = 0.22f)
-                    drawPath(path, color = color, style = Stroke(width = h * 0.09f, cap = StrokeCap.Round))
+                    drawPath(
+                        path = path,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                bands[b].copy(alpha = 0.08f),
+                                bands[b].copy(alpha = 0.34f),
+                                bands[(b + 1) % bands.size].copy(alpha = 0.28f),
+                            ),
+                        ),
+                        style = Stroke(width = h * 0.14f, cap = StrokeCap.Round),
+                    )
                 }
             }
 
             EraWorldKind.GOLDEN_ARCHIVE -> {
-                drawRect(Brush.verticalGradient(listOf(Color(0xFF261708), Color(0xFF472A0E), Color(0xFF140B03))))
-                val cx = w * 0.5f
-                val cy = h * 0.5f
-                for (r in 1..6) {
-                    val rad = minOf(w, h) * 0.08f * r + sin(time * 0.8f + r) * 3f
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF1F160E), Color(0xFF2D1E13), Color(0xFF140D08))))
+                val center = Offset(w * 0.5f, h * 0.45f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFFFFD08B).copy(alpha = 0.28f), Color.Transparent),
+                        center = center,
+                        radius = minOf(w, h) * 0.65f,
+                    ),
+                    radius = minOf(w, h) * 0.65f,
+                    center = center,
+                )
+                for (r in 1..4) {
+                    val rr = minOf(w, h) * (0.14f + r * 0.09f)
                     drawCircle(
-                        Color(0xFFFFCC80).copy(alpha = 0.14f),
-                        radius = rad,
-                        center = Offset(cx, cy),
+                        color = Color(0xFFE0B473).copy(alpha = 0.14f),
+                        radius = rr,
+                        center = center,
                         style = Stroke(width = 1.6f),
                     )
                 }
@@ -209,7 +269,7 @@ fun EraWorldCanvas(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #10 Era-Correct Player Hardware — Canvas-drawn skeuomorphic skins
+// #10 Era-Correct Player Hardware — Unobstructed cover + analog deck strip
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
@@ -220,168 +280,139 @@ fun PlayerHardwareChassis(
     bassEnergy: Float,
     vocalEnergy: Float,
     highEnergy: Float,
+    cornerDp: Dp = 22.dp,
     modifier: Modifier = Modifier,
-    artworkContent: @Composable () -> Unit,
+    content: @Composable () -> Unit,
 ) {
     if (skin == PlayerHardwareSkin.NONE) {
-        Box(modifier) { artworkContent() }
+        Box(modifier = modifier) { content() }
         return
     }
-    var tapeAngle by remember { mutableFloatStateOf(0f) }
-    val active = LocalAmbientAnimationsActive.current && !rememberPlayerReduceMotion() && isPlaying
-    LaunchedEffect(active, skin) {
-        if (!active) return@LaunchedEffect
-        while (true) {
-            delay(33L)
-            tapeAngle = (tapeAngle + 4.5f) % 360f
-        }
+
+    val panelBg = when (skin) {
+        PlayerHardwareSkin.SEVENTIES_RECEIVER -> Color(0xFF252422)
+        PlayerHardwareSkin.NINETIES_BOOMBOX -> Color(0xFF191C22)
+        PlayerHardwareSkin.BRUSHED_WALKMAN -> Color(0xFF1F242D)
+        PlayerHardwareSkin.NONE -> Color.Transparent
     }
-    val needleL by animateFloatAsState(
-        targetValue = if (isPlaying) PlayerHardwareEngine.vuNeedleFraction(bassEnergy * 0.7f + vocalEnergy * 0.3f) else 0f,
-        animationSpec = tween(90),
-        label = "vuLeft",
-    )
-    val needleR by animateFloatAsState(
-        targetValue = if (isPlaying) PlayerHardwareEngine.vuNeedleFraction(vocalEnergy * 0.6f + highEnergy * 0.4f) else 0f,
-        animationSpec = tween(90),
-        label = "vuRight",
-    )
+    val metalRim = when (skin) {
+        PlayerHardwareSkin.SEVENTIES_RECEIVER -> Color(0xFFD5C6A5)
+        PlayerHardwareSkin.NINETIES_BOOMBOX -> Color(0xFF5EEAD4)
+        PlayerHardwareSkin.BRUSHED_WALKMAN -> Color(0xFFB8C7E0)
+        PlayerHardwareSkin.NONE -> Color.Transparent
+    }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = when (skin) {
-            PlayerHardwareSkin.SEVENTIES_RECEIVER -> Color(0xFF2B2622)
-            PlayerHardwareSkin.NINETIES_BOOMBOX -> Color(0xFF191B20)
-            PlayerHardwareSkin.BRUSHED_WALKMAN -> Color(0xFF2C313A)
-            PlayerHardwareSkin.NONE -> Color.Transparent
-        },
-        tonalElevation = 8.dp,
-        shadowElevation = 18.dp,
         modifier = modifier,
+        shape = RoundedCornerShape(cornerDp),
+        color = panelBg,
+        tonalElevation = 4.dp,
+        shadowElevation = 18.dp,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(12.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxSize()
+                .border(1.dp, metalRim.copy(alpha = 0.28f), RoundedCornerShape(cornerDp))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top hardware faceplate bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape((cornerDp - 6.dp).coerceAtLeast(10.dp))),
+            ) {
+                content()
+            }
+
+            // Sleek integrated hardware deck strip beneath the crisp cover
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.40f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
                     text = when (skin) {
-                        PlayerHardwareSkin.SEVENTIES_RECEIVER -> "LW-77 STEREO RECEIVER"
-                        PlayerHardwareSkin.NINETIES_BOOMBOX -> "LW-94 MEGA BASS"
-                        PlayerHardwareSkin.BRUSHED_WALKMAN -> "WALKMAN AUTO-REV"
+                        PlayerHardwareSkin.SEVENTIES_RECEIVER -> "STEREO · 70s"
+                        PlayerHardwareSkin.NINETIES_BOOMBOX -> "MEGA BASS · 90s"
+                        PlayerHardwareSkin.BRUSHED_WALKMAN -> "TAPE · CHROME"
                         PlayerHardwareSkin.NONE -> ""
                     },
-                    color = Color(0xFFE0D7C6),
-                    fontSize = 10.sp,
+                    color = metalRim.copy(alpha = 0.85f),
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.1.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = if (isPlaying) "ON AIR" else "STANDBY",
-                    color = if (isPlaying) Color(0xFFFFB74D) else Color(0xFF8C8C8C),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-
-            // Center artwork + hardware window
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp)
-                    .clip(RoundedCornerShape(14.dp)),
-            ) {
-                artworkContent()
-                if (skin == PlayerHardwareSkin.BRUSHED_WALKMAN) {
-                    // Cassette tape window overlay
-                    Canvas(Modifier.fillMaxSize()) {
-                        drawRect(Color.Black.copy(alpha = 0.24f))
-                        val cy = size.height * 0.5f
-                        val r = minOf(size.width, size.height) * 0.16f
-                        for (cx in listOf(size.width * 0.30f, size.width * 0.70f)) {
-                            drawCircle(Color(0xFF1A1D22).copy(alpha = 0.85f), radius = r, center = Offset(cx, cy))
-                            drawCircle(Color(0xFFD0D5DD), radius = r, center = Offset(cx, cy), style = Stroke(2.5f))
-                            for (spoke in 0 until 3) {
-                                val ang = (tapeAngle + spoke * 120f) * (PI / 180.0)
+                Canvas(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    val w = size.width
+                    val h = size.height
+                    val left = PlayerHardwareEngine.vuNeedleFraction(if (isPlaying) bassEnergy else 0f)
+                    val right = PlayerHardwareEngine.vuNeedleFraction(if (isPlaying) (vocalEnergy * 0.7f + highEnergy * 0.3f) else 0f)
+                    when (skin) {
+                        PlayerHardwareSkin.SEVENTIES_RECEIVER -> {
+                            // Dual warm amber analog VU bars + needles
+                            val half = w * 0.46f
+                            for (idx in 0..1) {
+                                val ox = if (idx == 0) 0f else w - half
+                                val lvl = if (idx == 0) left else right
+                                drawRoundRect(
+                                    Color(0xFFFFD580).copy(alpha = 0.16f),
+                                    topLeft = Offset(ox, 2f),
+                                    size = Size(half, h - 4f),
+                                    cornerRadius = CornerRadius(6f),
+                                )
+                                val pivot = Offset(ox + half * 0.5f, h - 2f)
+                                val ang = (-38f + lvl * 76f) * (PI.toFloat() / 180f)
                                 drawLine(
-                                    Color.White,
-                                    Offset(cx, cy),
-                                    Offset(cx + cos(ang).toFloat() * r * 0.72f, cy + sin(ang).toFloat() * r * 0.72f),
-                                    strokeWidth = 3f,
+                                    color = if (lvl > 0.82f) Color(0xFFFF6B57) else Color(0xFFFFCA68),
+                                    start = pivot,
+                                    end = Offset(pivot.x + sin(ang) * h * 0.78f, pivot.y - cos(ang) * h * 0.78f),
+                                    strokeWidth = 2.2f,
                                     cap = StrokeCap.Round,
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            // Bottom meters / speakers
-            Canvas(modifier = Modifier.fillMaxWidth().height(54.dp)) {
-                val w = size.width
-                val h = size.height
-                when (skin) {
-                    PlayerHardwareSkin.SEVENTIES_RECEIVER -> {
-                        val halfW = (w - 10f) / 2f
-                        listOf(0f to needleL, (halfW + 10f) to needleR).forEach { (ox, level) ->
-                            drawRoundRect(
-                                color = Color(0xFFFFE0A3).copy(alpha = 0.88f),
-                                topLeft = Offset(ox, 0f),
-                                size = Size(halfW, h),
-                                cornerRadius = CornerRadius(10f, 10f),
-                            )
-                            val pivot = Offset(ox + halfW / 2f, h * 0.92f)
-                            val deg = -48f + level * 96f
-                            val rad = (deg - 90f) * (PI / 180.0)
-                            drawArc(
-                                color = Color(0xFF4A3620).copy(alpha = 0.45f),
-                                startAngle = 220f,
-                                sweepAngle = 100f,
-                                useCenter = false,
-                                topLeft = Offset(ox + 10f, 6f),
-                                size = Size(halfW - 20f, h * 1.3f),
-                                style = Stroke(2.5f),
-                            )
-                            drawLine(
-                                color = if (level > 0.78f) Color(0xFFD32F2F) else Color(0xFF21170E),
-                                start = pivot,
-                                end = Offset(pivot.x + cos(rad).toFloat() * h * 0.74f, pivot.y + sin(rad).toFloat() * h * 0.74f),
-                                strokeWidth = 3f,
-                                cap = StrokeCap.Round,
-                            )
+                        PlayerHardwareSkin.NINETIES_BOOMBOX -> {
+                            val bars = 12
+                            val gap = 3f
+                            val bw = (w - gap * (bars - 1)) / bars
+                            for (i in 0 until bars) {
+                                val energy = if (i % 3 == 0) left else right
+                                val frac = (energy * (1f - (i % 4) * 0.14f)).coerceIn(0.1f, 1f)
+                                val bh = (h - 4f) * frac
+                                val col = when {
+                                    i >= bars - 2 -> Color(0xFFFB7185)
+                                    i >= bars - 5 -> Color(0xFFFBBF24)
+                                    else -> Color(0xFF34D399)
+                                }
+                                drawRoundRect(
+                                    col,
+                                    topLeft = Offset(i * (bw + gap), h - 2f - bh),
+                                    size = Size(bw, bh),
+                                    cornerRadius = CornerRadius(3f),
+                                )
+                            }
                         }
-                    }
-
-                    PlayerHardwareSkin.NINETIES_BOOMBOX -> {
-                        val bars = 12
-                        val segW = (w - (bars - 1) * 4f) / bars
-                        val activeBars = ((needleL + needleR) * 0.5f * bars).toInt()
-                        for (i in 0 until bars) {
-                            val on = i < activeBars
-                            val c = when {
-                                i >= 10 -> Color(0xFFFF5252)
-                                i >= 7 -> Color(0xFFFFD740)
-                                else -> Color(0xFF69F0AE)
-                            }.copy(alpha = if (on) 0.95f else 0.16f)
-                            drawRoundRect(c, Offset(i * (segW + 4f), 8f), Size(segW, h - 16f), CornerRadius(4f, 4f))
+                        PlayerHardwareSkin.BRUSHED_WALKMAN -> {
+                            // Two mini spools spinning smoothly along tape window
+                            val c1 = Offset(w * 0.25f, h * 0.5f)
+                            val c2 = Offset(w * 0.75f, h * 0.5f)
+                            val r = minOf(h * 0.38f, 11f)
+                            drawLine(Color(0xFF93C5FD).copy(alpha = 0.45f), c1, c2, strokeWidth = 2f)
+                            drawCircle(metalRim.copy(alpha = 0.75f), r, c1, style = Stroke(2.2f))
+                            drawCircle(metalRim.copy(alpha = 0.75f), r, c2, style = Stroke(2.2f))
+                            drawCircle(Color(0xFF60A5FA), r * (0.35f + left * 0.25f), c1)
+                            drawCircle(Color(0xFF60A5FA), r * (0.35f + right * 0.25f), c2)
                         }
+                        PlayerHardwareSkin.NONE -> Unit
                     }
-
-                    PlayerHardwareSkin.BRUSHED_WALKMAN -> {
-                        drawRoundRect(Color(0xFF3E4552), Offset.Zero, Size(w, h), CornerRadius(10f, 10f))
-                        val barW = w * 0.7f * needleL
-                        drawRoundRect(Color(0xFF4DD0E1), Offset(16f, h / 2f - 4f), Size(barW, 8f), CornerRadius(4f, 4f))
-                    }
-
-                    PlayerHardwareSkin.NONE -> Unit
                 }
             }
         }
@@ -389,7 +420,7 @@ fun PlayerHardwareChassis(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #25 Vinyl Ritual Skin — Spinning disc, lowering tonearm, true format label
+// #25 Vinyl Ritual Skin — Vinyl Peek (disc glides out behind real full cover art)
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
@@ -400,6 +431,7 @@ fun VinylRitualArtwork(
     specLabel: String,
     bassEnergy: Float,
     onTogglePlay: () -> Unit,
+    cornerDp: Dp = 20.dp,
     modifier: Modifier = Modifier,
 ) {
     val active = LocalAmbientAnimationsActive.current && !rememberPlayerReduceMotion() && isPlaying
@@ -412,131 +444,133 @@ fun VinylRitualArtwork(
             val now = withFrameNanos { it }
             val dt = ((now - last) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
             last = now
-            // 33 1/3 RPM = 200 deg/sec; toned to a calm 90 deg/sec for legible label
-            spinDeg = (spinDeg + dt * 90f) % 360f
+            spinDeg = (spinDeg + dt * 68f) % 360f
         }
     }
+    val peekFraction by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.16f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
+        label = "vinylPeekSlide",
+    )
     val tonearmDeg by animateFloatAsState(
         targetValue = VinylRitualEngine.tonearmAngleDeg(isPlaying, progressFraction),
-        animationSpec = tween(520),
+        animationSpec = tween(550),
         label = "tonearmDeg",
     )
 
     Box(
-        modifier = modifier
-            .aspectRatio(1f)
-            .clickable(onClick = onTogglePlay),
-        contentAlignment = Alignment.Center,
+        modifier = modifier.clickable(onClick = onTogglePlay),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        // Spinning vinyl record + grooves + runout crackle warmth
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp)
-                .graphicsLayer { rotationZ = spinDeg },
-        ) {
-            val r = size.minDimension / 2f
-            val center = Offset(size.width / 2f, size.height / 2f)
-            drawCircle(Color(0xFF101014), radius = r, center = center)
-            // Specular highlight sheen
-            drawCircle(
-                Brush.sweepGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.02f),
-                        Color.White.copy(alpha = 0.14f),
-                        Color.White.copy(alpha = 0.02f),
-                        Color.White.copy(alpha = 0.12f),
-                        Color.White.copy(alpha = 0.02f),
-                    ),
-                    center = center,
-                ),
-                radius = r,
-                center = center,
-            )
-            // Concentric microgrooves
-            for (g in 4..16) {
-                val gr = r * (0.42f + g * 0.034f)
-                drawCircle(
-                    color = Color.White.copy(alpha = if (g % 4 == 0) 0.11f else 0.045f),
-                    radius = gr,
-                    center = center,
-                    style = Stroke(width = 1.1f),
-                )
-            }
-            // Runout crackle warmth visualizer ring
-            val runoutR = r * 0.39f
-            val warmthAlpha = (0.15f + bassEnergy * 0.55f).coerceIn(0.15f, 0.75f)
-            drawCircle(
-                color = Color(0xFFFFB74D).copy(alpha = warmthAlpha),
-                radius = runoutR,
-                center = center,
-                style = Stroke(width = 2.5f + bassEnergy * 3f),
-            )
-        }
-
-        // Center record label with artwork + true format/bit-depth badge
+        // Spinning grooved vinyl record sliding out smoothly behind the square sleeve
         Box(
             modifier = Modifier
-                .fillMaxSize(0.42f)
-                .graphicsLayer { rotationZ = spinDeg }
-                .clip(CircleShape)
-                .background(Color(0xFF1E1B18)),
+                .fillMaxHeight(0.86f)
+                .aspectRatio(1f)
+                .align(Alignment.CenterEnd)
+                .graphicsLayer {
+                    translationX = size.width * 0.10f * peekFraction
+                    rotationZ = spinDeg
+                },
             contentAlignment = Alignment.Center,
         ) {
-            ArtworkImage(
-                name = track.title,
-                artist = track.artist,
-                embeddedUrl = track.artworkUrl,
-                fallbackIcon = Icons.Rounded.Album,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.42f)),
-            )
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            ) {
-                Text(
-                    text = specLabel,
-                    color = Color(0xFFFFE0B2),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val r = minOf(size.width, size.height) / 2f
+                val c = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFF1F1F24), Color(0xFF0A0A0D), Color(0xFF1A1A20)),
+                        center = c,
+                        radius = r,
+                    ),
+                    radius = r,
+                    center = c,
                 )
-                Spacer(Modifier.height(6.dp))
-                Box(
-                    Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF0A0A0D)),
+                // Glossy light sweep across grooves
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.16f),
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.10f),
+                            Color.Transparent,
+                        ),
+                        center = c,
+                    ),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = true,
                 )
+                for (g in 4..10) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.06f + (if (g == 4) bassEnergy * 0.06f else 0f)),
+                        radius = r * (0.48f + g * 0.047f),
+                        center = c,
+                        style = Stroke(width = 1f),
+                    )
+                }
+                drawCircle(Color(0xFFE0B473).copy(alpha = 0.85f), radius = r * 0.25f, center = c)
+                drawCircle(Color(0xFF0A0A0D), radius = r * 0.055f, center = c)
             }
         }
 
-        // Pivoting tonearm (top-right corner)
+        // Unobstructed square cover sleeve in front (76% width so full vinyl disc peeks cleanly right)
+        Surface(
+            shape = RoundedCornerShape(cornerDp),
+            shadowElevation = 20.dp,
+            tonalElevation = 4.dp,
+            modifier = Modifier
+                .fillMaxHeight(0.90f)
+                .fillMaxWidth(0.76f)
+                .align(Alignment.CenterStart),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                ArtworkImage(
+                    name = track.title,
+                    artist = track.artist,
+                    embeddedUrl = track.artworkUrl,
+                    fallbackIcon = Icons.Rounded.Album,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Subtle bottom-left technical label pill on sleeve
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.62f),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = specLabel,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+
+        // Sleek brushed metallic tonearm top-right
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val pivot = Offset(size.width * 0.88f, size.height * 0.12f)
-            drawCircle(Color(0xFFB0B5BD), radius = 14f, center = pivot)
-            drawCircle(Color(0xFF343840), radius = 7f, center = pivot)
+            val pivot = Offset(size.width * 0.94f, size.height * 0.14f)
             rotate(degrees = tonearmDeg, pivot = pivot) {
-                val armEnd = Offset(pivot.x - size.width * 0.18f, pivot.y + size.height * 0.52f)
+                drawCircle(Color(0xFFD1D5DB), radius = 8f, center = pivot)
                 drawLine(
-                    color = Color(0xFFD5DAE0),
+                    color = Color(0xFFE5E7EB),
                     start = pivot,
-                    end = armEnd,
-                    strokeWidth = 6f,
+                    end = Offset(pivot.x - size.width * 0.09f, pivot.y + size.height * 0.40f),
+                    strokeWidth = 4.2f,
                     cap = StrokeCap.Round,
                 )
-                // Headshell cartridge
                 drawRoundRect(
-                    color = Color(0xFF22252B),
-                    topLeft = Offset(armEnd.x - 10f, armEnd.y - 4f),
-                    size = Size(20f, 24f),
-                    cornerRadius = CornerRadius(4f, 4f),
+                    color = Color(0xFF1F2937),
+                    topLeft = Offset(pivot.x - size.width * 0.115f, pivot.y + size.height * 0.39f),
+                    size = Size(16f, 22f),
+                    cornerRadius = CornerRadius(4f),
                 )
             }
         }

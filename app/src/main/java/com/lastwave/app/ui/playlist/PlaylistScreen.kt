@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -271,6 +272,16 @@ fun PlaylistScreen(
                             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.pl_clear_selection_cd))
                         }
                     } else {
+                        val routeNav = hiltViewModel<com.lastwave.app.ui.navigation.AppRouteNavBridge>().routeNavigator
+                        IconButton(
+                            onClick = { routeNav.navigateTo(com.lastwave.app.ui.navigation.Screen.CoverWall.route) },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ViewCarousel,
+                                contentDescription = "Cover-Wall Gallery",
+                            )
+                        }
                         IconButton(
                             onClick = { showCrystals = !showCrystals },
                             modifier = Modifier.size(40.dp),
