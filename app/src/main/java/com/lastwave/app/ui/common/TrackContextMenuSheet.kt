@@ -3,6 +3,7 @@ package com.lastwave.app.ui.common
 import android.widget.Toast
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.ui.draw.alpha
