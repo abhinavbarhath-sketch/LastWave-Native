@@ -11,14 +11,7 @@ import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
@@ -183,9 +176,6 @@ fun LastWaveTheme(
             ) {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
                     content()
-                    if (themeState.isSleepCandleActive) {
-                        SleepCandleFlickerOverlay()
-                    }
                 }
             }
         }
@@ -194,32 +184,6 @@ fun LastWaveTheme(
 
 private const val MAX_FONT_SCALE = 1.3f
 private const val MIN_LAYOUT_WIDTH_DP = 360f
-
-/** Warm candle-flicker wash shown while Sleep Descent plays (#7 Living Themes). */
-@Composable
-private fun SleepCandleFlickerOverlay() {
-    val active = com.lastwave.app.ui.common.LocalAmbientAnimationsActive.current
-    val flicker by if (active) {
-        rememberInfiniteTransition(label = "candle").animateFloat(
-            initialValue = 0.035f,
-            targetValue = 0.085f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1850),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "candleAlpha",
-        )
-    } else {
-        remember { mutableFloatStateOf(0.05f) }
-    }
-    androidx.compose.foundation.layout.Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawBehind {
-                drawRect(Color(0xFFFFB057), alpha = flicker)
-            },
-    )
-}
 
 /**
  * Layouts use fixed dp boxes, so huge system font or a very narrow screen

@@ -595,44 +595,7 @@ fun PlayerHost(
                     }
                 }
             }
-            val livingVisual = com.lastwave.app.ui.living.LocalLivingVisualState.current
-            if (miniPlayerInUse && showMiniPlayer && livingVisual.pocketUniverseMini) {
-                var pocketCastBtn by remember { mutableStateOf<androidx.mediarouter.app.MediaRouteButton?>(null) }
-                var castReady by remember(viewModel.player) { mutableStateOf(viewModel.player.isCastInitialized) }
-                LaunchedEffect(viewModel.player) {
-                    if (!castReady) castReady = viewModel.player.initializeCastAsync()
-                }
-                if (castReady) {
-                    androidx.compose.ui.viewinterop.AndroidView(
-                        modifier = Modifier.size(1.dp).graphicsLayer { alpha = 0f },
-                        factory = { ctx ->
-                            androidx.mediarouter.app.MediaRouteButton(ctx).also { btn ->
-                                runCatching { com.google.android.gms.cast.framework.CastButtonFactory.setUpMediaRouteButton(ctx, btn) }
-                                pocketCastBtn = btn
-                            }
-                        },
-                    )
-                }
-                com.lastwave.app.ui.living.PocketUniverseMiniOrb(
-                    state = state,
-                    onExpand = expandPlayer,
-                    onTogglePlay = viewModel.player::togglePlayPause,
-                    onLike = { state.current?.let(viewModel::toggleLiked) },
-                    onCast = {
-                        if (castReady) pocketCastBtn?.performClick()
-                        else android.widget.Toast.makeText(context, context.getString(com.lastwave.app.R.string.cast_unavailable), android.widget.Toast.LENGTH_SHORT).show()
-                    },
-                    onOpenQueue = {
-                        currentTab = FullPlayerTab.QUEUE
-                        expandPlayer()
-                    },
-                    onCycleSleep = { viewModel.player.cycleSleepTimer() },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = miniBottomPadding)
-                        .zIndex(2f),
-                )
-            } else if (miniPlayerInUse && showMiniPlayer) {
+            if (miniPlayerInUse && showMiniPlayer) {
                 MiniPlayer(
                     state = state,
                     progressState = viewModel.miniProgressState,

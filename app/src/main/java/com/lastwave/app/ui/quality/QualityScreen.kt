@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
@@ -114,6 +115,7 @@ internal fun QualityScreen(onBack: () -> Unit) {
                     currentTier = tierIdForDownloadRank(
                         qualityRankForTrack(row.formatBadge, row.isLossless, row.bitrateKbps, row.filePath)
                     ),
+                    cutoffHz = row.spectralCutoffHz,
                 )
             },
             targetTier = target,
@@ -168,6 +170,28 @@ internal fun QualityScreen(onBack: () -> Unit) {
                     icon = Icons.Rounded.Shield,
                     checked = prefs.antiFraud320,
                     onCheckedChange = { v -> update { it.copy(antiFraud320 = v) } },
+                )
+            }
+
+            item {
+                OwSection("Sharpest lossless")
+                OwToggleRow(
+                    title = "Verify sources, play the sharpest",
+                    subtitle = "When several sources answer, each is scored on what it really is — measured depth, bandwidth and the same master — and the best plays, not just the fastest. Rejected fakes are logged in diagnostics.",
+                    icon = Icons.Rounded.VerifiedUser,
+                    checked = prefs.verificationAuction,
+                    onCheckedChange = { v -> update { it.copy(verificationAuction = v) } },
+                )
+                OwToggleRow(
+                    title = "Lossless Lock",
+                    subtitle = "Never silently drop below CD quality: if no lossless source answers, playback holds and says so in diagnostics instead of quietly playing a lossy copy.",
+                    icon = Icons.Rounded.Lock,
+                    checked = prefs.losslessLock,
+                    onCheckedChange = { v -> update { it.copy(losslessLock = v) } },
+                )
+                OwNote(
+                    "Every stream is also measured for real bit depth (a 24-bit file holding 16-bit audio is labelled padded), " +
+                        "and Signal Path now shows an Integrity grade: 100 minus named penalties for resampling, volume scaling, DSP and underruns.",
                 )
             }
 

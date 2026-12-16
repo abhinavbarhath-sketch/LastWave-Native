@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lastwave.app.ui.common.ArtworkImage
-import com.lastwave.app.ui.living.gravityShelf
 
 /** Modifier that adds the shared press-scale + haptic + click/long-click. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -58,7 +57,6 @@ internal fun Modifier.cardPressable(
         label = "cardPressScale",
     )
     return this
-        .gravityShelf(depth = 0.75f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
@@ -106,7 +104,7 @@ internal fun CardArtwork(
                 fallbackIcon = fallbackIcon,
                 decodeSizePx = decodeSizePx,
                 onAspect = onAspect,
-                modifier = Modifier.fillMaxSize().gravityShelf(depth = 1.25f),
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }

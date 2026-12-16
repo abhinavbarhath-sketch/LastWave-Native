@@ -54,6 +54,10 @@ data class QualityPrefs(
     val upgradeRadar: Boolean = true,
     /** Honour per-playlist quality ceilings/floors (18). */
     val playlistPolicy: Boolean = true,
+    /** Lossless Lock: never silently fall back below CD quality in the resolver (Sharpest #4). */
+    val losslessLock: Boolean = false,
+    /** Verify racing sources and play the best measured one, not the first (Sharpest #1). */
+    val verificationAuction: Boolean = true,
     /** `playlistId -> PlaylistQualityPolicy` encoded by [DownloadTruth]. */
     val playlistPoliciesJson: String = "",
 ) {

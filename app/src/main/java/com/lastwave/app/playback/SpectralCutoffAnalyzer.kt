@@ -18,6 +18,8 @@ data class SpectralCutoffReport(
     val ultra20kDb: Float,
     val estimatedCutoffHz: Int,
     val isLikelyUpsampledTranscode: Boolean,
+    /** Measured effective depth of the decoded probe; null = unmeasured/silence. */
+    val effectiveBits: Int? = null,
 )
 
 /**
@@ -40,9 +42,13 @@ object SpectralCutoffAnalyzer {
         val high16Db = averageBandDb(samples, sampleRateHz, BAND_16K_FREQS)
         val ultra20Db = averageBandDb(samples, sampleRateHz, BAND_20K_FREQS)
 
+        val effectiveBits = com.lastwave.app.data.quality.EffectiveBits.fromFloats(samples)
         // Quiet silence / ambient outro cannot diagnose codec shelf safely.
         if (midDb < -52f) {
-            return SpectralCutoffReport(midDb, high16Db, ultra20Db, sampleRateHz / 2, isLikelyUpsampledTranscode = false)
+            return SpectralCutoffReport(
+                midDb, high16Db, ultra20Db, sampleRateHz / 2,
+                isLikelyUpsampledTranscode = false, effectiveBits = effectiveBits,
+            )
         }
 
         val dropAt16k = midDb - high16Db
@@ -58,6 +64,7 @@ object SpectralCutoffAnalyzer {
             ultra20kDb = ultra20Db,
             estimatedCutoffHz = cutoffHz,
             isLikelyUpsampledTranscode = cutoffHz <= 16_000,
+            effectiveBits = effectiveBits,
         )
     }
 

@@ -53,7 +53,7 @@ class DeafBandController @Inject constructor() : BandListener {
         applyEnabled()
     }
 
-    /** Multi-owner source gate so Otherworldly and Living UI never overwrite each other. */
+    /** Multi-owner source gate so callers never overwrite each other. */
     fun setSourceEnabled(source: String, on: Boolean) {
         synchronized(activeSources) {
             if (on) activeSources.add(source) else activeSources.remove(source)

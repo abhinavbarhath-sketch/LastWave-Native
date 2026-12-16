@@ -34,6 +34,9 @@ data class RadarSnapshot(
     val durationMs: Long,
     val currentFileSizeBytes: Long,
     val currentTier: Int,
+    /** Measured bandwidth when known (Sharpest ranking); null = unmeasured. */
+    val cutoffHz: Int? = null,
+    val drDb: Int? = null,
 )
 
 data class RadarCandidate(
@@ -46,6 +49,8 @@ data class RadarCandidate(
     val estimatedSizeBytes: Long?,
     /** estimatedSize - current size (usually positive: better usually bigger). */
     val estimatedDeltaBytes: Long?,
+    /** Sharpness of the *current* copy (measured); the more urgent upgrades rank first. */
+    val currentSharpness: Int = 0,
 )
 
 /**
@@ -175,9 +180,11 @@ object DownloadTruth {
                     targetTier = targetTier,
                     estimatedSizeBytes = estimate,
                     estimatedDeltaBytes = estimate?.let { it - s.currentFileSizeBytes },
+                    // Sharpest first: the dullest measured copies need the upgrade most.
+                    currentSharpness = SharpnessRank.score(s.currentTier, cutoffHz = s.cutoffHz, drDb = s.drDb),
                 )
             }
-            .sortedByDescending { it.estimatedDeltaBytes ?: Long.MIN_VALUE }
+            .sortedBy { it.currentSharpness }
 
     /** Compact `playlistId=value;...` encoding for one DataStore string. */
     fun encodePlaylistPolicies(policies: Map<String, PlaylistQualityPolicy>): String =

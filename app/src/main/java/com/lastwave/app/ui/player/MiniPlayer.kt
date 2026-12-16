@@ -23,8 +23,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.lastwave.app.ui.common.PredictiveBackScreen
-import com.lastwave.app.ui.living.LocalLivingVisualState
-import com.lastwave.app.ui.living.glitchCutArtwork
 import com.lastwave.app.playback.haptics.MusicHapticsConfig
 import com.lastwave.app.playback.haptics.MusicHapticsEngineMode
 import com.lastwave.app.playback.haptics.MusicHapticsIntensity
@@ -502,7 +500,6 @@ internal fun MiniPlayer(
             .widthIn(max = 680.dp)
             .fillMaxWidth()
     }
-    val livingVisual = LocalLivingVisualState.current
     Box(
         modifier = positionedModifier
             .then(
@@ -593,13 +590,10 @@ internal fun MiniPlayer(
                 }
             }
             .graphicsLayer {
-                val breathScale = if (livingVisual.breathingEnabled) {
-                    com.lastwave.app.data.living.BreathingMath.spacingScale(livingVisual.breathingPulse)
-                } else 1f
                 translationX = dragX.value
                 translationY = dragY.value.coerceAtLeast(0f)
-                scaleX = breathScale
-                scaleY = breathScale
+                scaleX = 1f
+                scaleY = 1f
                 val xProgress = abs(dragX.value) / (swipeThresholds.actionDistancePx * 4f)
                 val yProgress = dragY.value.coerceAtLeast(0f) / (swipeThresholds.dismissDistancePx * 4f)
                 alpha = (1f - xProgress - yProgress).coerceIn(0.55f, 1f)
@@ -639,14 +633,7 @@ internal fun MiniPlayer(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 tonalElevation = 2.dp,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .glitchCutArtwork(
-                                        trackKey = track.videoId ?: "${track.title}|${track.artist}",
-                                        positionMs = 0L,
-                                        isAutomixBlending = state.deckBlendTelemetry.isBlendingActive,
-                                        blendProgress = state.deckBlendTelemetry.blendProgress,
-                                    ),
+                                modifier = Modifier.fillMaxSize(),
                             ) {
                                 PlayerArtwork(
                                     track = track,

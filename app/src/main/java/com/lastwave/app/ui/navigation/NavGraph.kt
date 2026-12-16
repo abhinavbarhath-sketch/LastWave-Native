@@ -453,7 +453,6 @@ private fun RootNavHost(navController: NavHostController) {
                     onOpenJam = { navController.navigate(Screen.Jam.createRoute()) },
                     onOpenCompanion = { navController.navigate(Screen.DesktopRemote.route) },
                     onOpenOtherworldly = { navController.navigate(Screen.Otherworldly.route) },
-                    onOpenLivingStudio = { navController.navigate(Screen.LivingStudio.route) },
                     onOpenSoundQuality = { navController.navigate(Screen.SoundQuality.route) },
                 )
             }
@@ -466,86 +465,7 @@ private fun RootNavHost(navController: NavHostController) {
                     onOpenTaste = { navController.navigate(Screen.OtherworldlyTaste.route) },
                     onOpenSenses = { navController.navigate(Screen.OtherworldlySenses.route) },
                     onOpenJam = { navController.navigate(Screen.Jam.createRoute()) },
-                    onOpenLivingStudio = { navController.navigate(Screen.LivingStudio.route) },
                 )
-            }
-        }
-
-        composable(Screen.LivingStudio.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.living.LivingStudioScreen(
-                    onBack = { navController.safePopBackStack(backStackEntry) },
-                    onOpenAlchemyLab = { navController.navigate(Screen.ThemeAlchemyLab.createRoute()) },
-                    onOpenCoverWall = { navController.navigate(Screen.CoverWall.route) },
-                    onOpenConstellation = { navController.navigate(Screen.ConstellationHome.route) },
-                    onOpenGravityBuilder = { navController.navigate(Screen.GravityPlaylistBuilder.route) },
-                    onOpenPlaylistGraph = { navController.navigate(Screen.PlaylistGraph.route) },
-                    onOpenTimeRiver = { navController.navigate(Screen.TimeRiver.route) },
-                    onOpenVaultDoors = { navController.navigate(Screen.VaultDoorCapsules.route) },
-                    onOpenCellar = { navController.navigate(Screen.FermentationCellar.route) },
-                    onOpenDownloads = { navController.navigate(Screen.Downloads.route) },
-                )
-            }
-        }
-
-        composable(
-            route = Screen.ThemeAlchemyLab.route,
-            arguments = listOf(
-                androidx.navigation.navArgument("title") { type = androidx.navigation.NavType.StringType; defaultValue = "" },
-                androidx.navigation.navArgument("artist") { type = androidx.navigation.NavType.StringType; defaultValue = "" },
-                androidx.navigation.navArgument("artwork") { type = androidx.navigation.NavType.StringType; defaultValue = "" },
-            ),
-        ) { backStackEntry ->
-            val args = backStackEntry.arguments
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.living.ThemeAlchemyLabScreen(
-                    onBack = { navController.safePopBackStack(backStackEntry) },
-                    initialTitle = args?.getString("title").orEmpty(),
-                    initialArtist = args?.getString("artist").orEmpty(),
-                    initialArtworkUrl = args?.getString("artwork").orEmpty(),
-                )
-            }
-        }
-
-        composable(Screen.CoverWall.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.living.CoverWallScreen(onBack = { navController.safePopBackStack(backStackEntry) })
-            }
-        }
-
-        composable(Screen.ConstellationHome.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.living.ConstellationHomeScreen(onBack = { navController.safePopBackStack(backStackEntry) })
-            }
-        }
-
-        composable(Screen.GravityPlaylistBuilder.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.living.GravityPlaylistBuilderScreen(onBack = { navController.safePopBackStack(backStackEntry) })
-            }
-        }
-
-        composable(Screen.PlaylistGraph.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.living.PlaylistGraphScreen(onBack = { navController.safePopBackStack(backStackEntry) })
-            }
-        }
-
-        composable(Screen.TimeRiver.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.living.TimeRiverScreen(onBack = { navController.safePopBackStack(backStackEntry) })
-            }
-        }
-
-        composable(Screen.VaultDoorCapsules.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.living.VaultDoorCapsulesScreen(onBack = { navController.safePopBackStack(backStackEntry) })
-            }
-        }
-
-        composable(Screen.FermentationCellar.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.living.FermentationCellarScreen(onBack = { navController.safePopBackStack(backStackEntry) })
             }
         }
 

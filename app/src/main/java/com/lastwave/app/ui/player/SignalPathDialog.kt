@@ -366,6 +366,12 @@ fun SignalPathDialog(
                                 fontWeight = FontWeight.Black,
                                 color = if (report.bitPerfect) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             )
+                            Text(
+                                "Integrity ${report.integrityGrade} \u00b7 ${report.integrityScore}" +
+                                    report.integrityPenalties.joinToString("") { "\n\u2212 $it" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {

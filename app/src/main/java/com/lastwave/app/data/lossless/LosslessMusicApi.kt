@@ -9,8 +9,11 @@ import com.lastwave.app.data.addon.AddonTrack
 import com.lastwave.app.data.addon.AddonStream
 import com.lastwave.app.data.addon.HybridMediaServer
 import com.lastwave.app.data.local.SettingsPreferences
+import com.lastwave.app.data.quality.AuctionCandidate
+import com.lastwave.app.data.quality.MasterGuard
 import com.lastwave.app.data.quality.QualityRuntime
 import com.lastwave.app.data.quality.SourceHealthMemory
+import com.lastwave.app.data.quality.VerificationAuction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -873,7 +876,7 @@ class LosslessMusicApi @Inject constructor(
         // Hedged racing (feature 6): with several mirrors, ask them all and
         // keep the first answer instead of waiting out each in turn.
         val winner = if (orderedCreds.size > 1 && (settingsPreferences.addonRace.value || QualityRuntime.current.hedgedRacing)) {
-            raceAddons(orderedCreds) { from(it) }
+            raceAddons(orderedCreds, expectedDurationSeconds) { from(it) }
         } else {
             addonsInOrder(orderedCreds) { from(it) }
         }
@@ -939,6 +942,7 @@ class LosslessMusicApi @Inject constructor(
      */
     private suspend fun raceAddons(
         allCreds: List<BackendCredentials>,
+        expectedDurationSeconds: Int? = null,
         resolve: suspend (BackendCredentials) -> LosslessAudioStream?,
     ): LosslessAudioStream? {
         val raceAttempt = raceAttemptIds.incrementAndGet()
@@ -970,13 +974,64 @@ class LosslessMusicApi @Inject constructor(
                 }
             }
             var first: LosslessAudioStream? = null
-            repeat(allCreds.size) {
-                if (first == null) {
-                    val (providerIndex, resolved) = results.receive()
-                    first = resolved
+            if (QualityRuntime.current.verificationAuction) {
+                // Sharpest auction: rival sources get a short grace window after
+                // the first answer, then every answer is scored on its measured
+                // claims and the best plays — not merely the fastest. The outer
+                // resolve budget (30s) still bounds the total wait.
+                val collected = LinkedHashMap<Int, LosslessAudioStream>()
+                var receivedCount = 0
+                var graceDeadlineMs = 0L
+                while (receivedCount < allCreds.size) {
+                    val received: Pair<Int, LosslessAudioStream?>? = if (graceDeadlineMs == 0L) {
+                        results.receive()
+                    } else {
+                        val remaining = graceDeadlineMs - SystemClock.elapsedRealtime()
+                        if (remaining <= 0L) null else withTimeoutOrNull(remaining) { results.receive() }
+                    } ?: break
+                    receivedCount++
+                    val (providerIndex, resolved) = received
                     if (resolved != null) {
-                        winnerSelectedAt = SystemClock.elapsedRealtime()
-                        Log.i("LastWaveAddonRace", "event=winner_selected attempt=$raceAttempt providerIndex=$providerIndex elapsedMs=${winnerSelectedAt - raceStartedAt}")
+                        if (collected.isEmpty()) {
+                            graceDeadlineMs = SystemClock.elapsedRealtime() + 2_500L
+                            winnerSelectedAt = SystemClock.elapsedRealtime()
+                            Log.i("LastWaveAddonRace", "event=winner_selected attempt=$raceAttempt providerIndex=$providerIndex elapsedMs=${winnerSelectedAt - raceStartedAt}")
+                        }
+                        collected[providerIndex] = resolved
+                    }
+                }
+                if (collected.isNotEmpty()) {
+                    val expectedMs = expectedDurationSeconds?.toLong()?.times(1000)
+                    val auction = VerificationAuction.run(collected.entries.map { (idx, stream) ->
+                        AuctionCandidate(
+                            sourceName = "provider$idx",
+                            tier = stream.formatId,
+                            claimedBits = stream.bitDepth,
+                            claimedRateHz = if (stream.samplingRate > 1000.0) stream.samplingRate.toInt()
+                            else (stream.samplingRate * 1000).toInt(),
+                            durationMs = stream.durationSeconds.toLong() * 1000,
+                            expectedDurationMs = expectedMs,
+                            masterMatch = MasterGuard.matches(
+                                expectedDurationMs = expectedMs,
+                                candidateDurationMs = stream.durationSeconds.toLong() * 1000,
+                            ),
+                            isLosslessContainer = stream.formatId !in
+                                setOf(QUALITY_YOUTUBE, QUALITY_MP3_320, QUALITY_DATA_SAVER),
+                        )
+                    })
+                    Log.i("LastWaveAddonRace", "event=auction attempt=$raceAttempt ${auction.summary}")
+                    val winnerIndex = auction.winner?.sourceName?.removePrefix("provider")?.toIntOrNull()
+                    first = collected[winnerIndex] ?: collected.values.first()
+                }
+            } else {
+                repeat(allCreds.size) {
+                    if (first == null) {
+                        val (providerIndex, resolved) = results.receive()
+                        first = resolved
+                        if (resolved != null) {
+                            winnerSelectedAt = SystemClock.elapsedRealtime()
+                            Log.i("LastWaveAddonRace", "event=winner_selected attempt=$raceAttempt providerIndex=$providerIndex elapsedMs=${winnerSelectedAt - raceStartedAt}")
+                        }
                     }
                 }
             }

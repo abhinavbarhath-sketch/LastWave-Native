@@ -282,15 +282,6 @@ fun PlaylistDetailScreen(
         playbackState.sourceLabel == playlist.title
 
     var coverEditorOpen by remember { mutableStateOf(false) }
-    var eraWorldImmersiveOpen by remember { mutableStateOf(false) }
-    val eraSpec = remember(playlist.id, playlist.title, playlist.subtitle, playlist.mode, playlist.createdAtMillis) {
-        com.lastwave.app.data.living.EraWorldEngine.classify(
-            title = playlist.title,
-            subtitle = playlist.subtitle,
-            mode = playlist.mode,
-            createdAtMillis = playlist.createdAtMillis,
-        )
-    }
     var qualityPolicyOpen by remember { mutableStateOf(false) }
     val qualityStore = remember(context) {
         com.lastwave.app.data.quality.QualityStore(context.applicationContext)
@@ -479,8 +470,7 @@ fun PlaylistDetailScreen(
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = 0.dp,
             )
-            // Multi-stop cinematic dark gradient + soft era-hue atmospheric bottom tint (never muddying the cover)
-            val eraAura = Color.hsl(eraSpec.primaryHue, 0.70f, 0.45f)
+            // Multi-stop cinematic dark gradient (never muddying the cover)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -489,7 +479,7 @@ fun PlaylistDetailScreen(
                             colorStops = arrayOf(
                                 0.0f to Color.Black.copy(alpha = 0.46f),
                                 0.35f to Color.Transparent,
-                                0.65f to eraAura.copy(alpha = 0.22f),
+                                0.65f to Color.Transparent,
                                 0.86f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
                                 1.0f to MaterialTheme.colorScheme.background,
                             ),
@@ -549,19 +539,6 @@ fun PlaylistDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        Surface(
-                            onClick = { eraWorldImmersiveOpen = true },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
-                        ) {
-                            Text(
-                                text = eraSpec.kind.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
                     }
 
                     Spacer(Modifier.height(18.dp))
@@ -1736,32 +1713,6 @@ fun PlaylistDetailScreen(
         )
     }
 
-    if (eraWorldImmersiveOpen) {
-        AlertDialog(
-            onDismissRequest = { eraWorldImmersiveOpen = false },
-            title = { Text("${playlist.title} — ${eraSpec.kind.label}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(eraSpec.kind.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .clip(RoundedCornerShape(20.dp)),
-                    ) {
-                        com.lastwave.app.ui.living.EraWorldCanvas(
-                            spec = eraSpec,
-                            isPlaying = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { eraWorldImmersiveOpen = false }) { Text("Close") }
-            },
-        )
-    }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)

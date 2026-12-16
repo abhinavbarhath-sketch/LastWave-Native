@@ -33,6 +33,9 @@ data class CachedLoudness(
     val integratedLufs: Float,
     val truePeakLinear: Float,
     val scannedAtMs: Long,
+    /** Measured dynamic-range estimate from the same decode (Sharpest #5); null = unscanned/unmeasured. */
+    val drDb: Int? = null,
+    val crestDb: Float? = null,
 )
 
 /**
@@ -102,11 +105,14 @@ object OfflineLoudnessScanner {
             val target = track.mediaStoreUri?.takeIf(String::isNotBlank) ?: track.filePath
             val measured = measureFile(context, target)
             if (measured != null) {
-                val (lufs, peak) = measured
+                val (lufs, peak, dr) = measured
                 LoudnessCacheStore.put(
                     context,
                     LoudnessCacheStore.cacheKey(track.trackKey, track.fileSizeBytes),
-                    CachedLoudness(lufs, peak, System.currentTimeMillis()),
+                    CachedLoudness(
+                        lufs, peak, System.currentTimeMillis(),
+                        drDb = dr?.drEstimateDb, crestDb = dr?.crestDb?.toFloat(),
+                    ),
                 )
                 scannedCount++
             }
@@ -115,7 +121,7 @@ object OfflineLoudnessScanner {
         return scannedCount
     }
 
-    private fun measureFile(context: Context, targetUrl: String): Pair<Float, Float>? {
+    private fun measureFile(context: Context, targetUrl: String): Triple<Float, Float, com.lastwave.app.data.quality.DrResult?>? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         return try {
@@ -155,6 +161,9 @@ object OfflineLoudnessScanner {
             // Cap decode frames (~45s of audio) per file to stay fast on big albums while covering chorus/verse energy.
             val maxFrames = sampleRate * 45
             var totalFrames = 0
+            // Mono copy for the DR estimate: collect during the same single decode.
+            val drSamples = FloatArray(maxFrames)
+            var drCount = 0
             while (totalFrames < maxFrames && steps++ < 4_000) {
                 if (!eos) {
                     val inIdx = dec.dequeueInputBuffer(3_000L)
@@ -195,6 +204,12 @@ object OfflineLoudnessScanner {
                                 }
                                 val fb = java.nio.FloatBuffer.wrap(floatScratch, 0, frames * channels)
                                 meter.measure(fb, channels, sampleRate)
+                                for (f in 0 until frames) {
+                                    if (drCount >= drSamples.size) break
+                                    var mono = 0f
+                                    for (ch in 0 until channels) mono += floatScratch[f * channels + ch]
+                                    drSamples[drCount++] = mono / channels
+                                }
                                 totalFrames += frames
                             }
                         }
@@ -204,7 +219,10 @@ object OfflineLoudnessScanner {
                 }
             }
             val lufs = meter.integratedLufs ?: return null
-            lufs to truePeak.coerceIn(0.001f, 2.0f)
+            val dr = if (drCount >= 4096) {
+                com.lastwave.app.data.quality.DynamicRange.analyze(drSamples.copyOf(drCount), sampleRate)
+            } else null
+            Triple(lufs, truePeak.coerceIn(0.001f, 2.0f), dr)
         } catch (_: Exception) {
             null
         } finally {

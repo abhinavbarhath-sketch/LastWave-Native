@@ -48,28 +48,12 @@ internal fun KaraokeVocal(
     motionScale: Float = 1f,
 ) {
     val playerForeground = LocalPlayerForeground.current
-    val living = com.lastwave.app.ui.living.LocalLivingVisualState.current
-    val singingActive = living.singingTypographyEnabled && lit && !vocal.text.hasNonLatinScript() && themeSpec?.fontFamily == null
-    val singingAxes = remember(singingActive, living.vocalEnergy) {
-        com.lastwave.app.data.living.SingingTypeMath.axesFor(
-            vocalEnergy = living.vocalEnergy,
-            syllableProgress = 0.5f,
-            isActive = singingActive,
-            baseWeight = 760,
-        )
-    }
     // The bundled Latin font's fallback does not honour bold in Hindi/CJK/Arabic.
-    val resolvedStyle = remember(style, vocal.text, themeSpec, singingActive, singingAxes) {
-        when {
-            themeSpec?.fontFamily == null && vocal.text.hasNonLatinScript() -> style.copy(fontFamily = FontFamily.Default)
-            singingActive -> style.copy(
-                fontFamily = com.lastwave.app.ui.living.SingingFontPool.pick(
-                    singingAxes.weight,
-                    singingAxes.width,
-                    singingAxes.slant,
-                ),
-            )
-            else -> style
+    val resolvedStyle = remember(style, vocal.text, themeSpec) {
+        if (themeSpec?.fontFamily == null && vocal.text.hasNonLatinScript()) {
+            style.copy(fontFamily = FontFamily.Default)
+        } else {
+            style
         }
     }
     val direction = if (vocal.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr

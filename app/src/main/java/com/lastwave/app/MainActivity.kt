@@ -253,15 +253,13 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
                             appIcon = launchIcon,
                             hasHeader = currentRoute == Screen.MainShell.route,
                         ) {
-                            com.lastwave.app.ui.living.LivingVisualHost {
-                                PlayerHost(
-                                    hasBottomNavigation = hasBottomNavigation,
-                                    material3NavigationEnabled = themeState.md3NavBar,
-                                    hideMiniPlayer = isJamScreen || isWrappedScreen || currentRoute == Screen.DesktopRemote.route,
-                                    webContentScreen = isWebLoginScreen,
-                                ) {
-                                    LastWaveNavHost(navController)
-                                }
+                            PlayerHost(
+                                hasBottomNavigation = hasBottomNavigation,
+                                material3NavigationEnabled = themeState.md3NavBar,
+                                hideMiniPlayer = isJamScreen || isWrappedScreen || currentRoute == Screen.DesktopRemote.route,
+                                webContentScreen = isWebLoginScreen,
+                            ) {
+                                LastWaveNavHost(navController)
                             }
                             // Dialog windows would cover the splash even above the overlay.
                             if (!launchBrandVisible()) {

@@ -95,6 +95,8 @@ import com.lastwave.app.data.music.YOUTUBE_WEB_USER_AGENT
 import com.lastwave.app.data.lossless.AddonTrackMatched
 import com.lastwave.app.data.lossless.LosslessAudioStream
 import com.lastwave.app.data.lossless.LosslessMusicApi
+import com.lastwave.app.data.quality.LockAction
+import com.lastwave.app.data.quality.LosslessLock
 import com.lastwave.app.data.quality.OutputCeiling
 import com.lastwave.app.data.quality.OutputCeilingPolicy
 import com.lastwave.app.data.quality.PreloadPolicy
@@ -7726,6 +7728,21 @@ class MusicPlayer @Inject constructor(
             )
         }
         if (stream == null && effectiveQuality != LosslessMusicApi.QUALITY_YOUTUBE) {
+            // Lossless Lock (Sharpest #4): with the lock on, a lossless request
+            // never silently degrades to a lossy fallback — hold instead.
+            val lock = LosslessLock.decide(
+                lockOn = QualityRuntime.current.losslessLock,
+                requestedTier = effectiveQuality,
+                resolvedTier = LosslessMusicApi.QUALITY_YOUTUBE,
+                retriesExhausted = true,
+            )
+            if (lock == LockAction.PLAY_AMBER || lock == LockAction.HOLD_AND_RERESOLVE) {
+                android.util.Log.i(
+                    "MusicPlayer",
+                    "[LOSSLESS-LOCK] no lossless source for '${track.title}'; holding instead of lossy fallback",
+                )
+                return null
+            }
             resolveNativeSaavn()?.let { return it }
         }
         stream = stream ?: return null
@@ -8028,6 +8045,7 @@ class MusicPlayer @Inject constructor(
                 estimatedCutoffHz = report.estimatedCutoffHz,
                 isLikelyUpsampledTranscode = report.isLikelyUpsampledTranscode,
                 claimedSampleRateHz = decoded.sampleRateHz,
+                effectiveBits = report.effectiveBits,
             )
             spectralVerdicts[key] = judgement
             val badgeText = judgement.badge?.takeIf {

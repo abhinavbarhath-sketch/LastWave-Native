@@ -357,7 +357,6 @@ internal fun AudioControlsSheet(
     onDismiss: () -> Unit,
     onOpenEqualizer: () -> Unit = {},
     onOpenAutoEq: () -> Unit = {},
-    onOpenArtworkStory: (() -> Unit)? = null,
 ) {
     val textContext = LocalContext.current
 
@@ -481,19 +480,6 @@ internal fun AudioControlsSheet(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (onOpenArtworkStory != null) {
-                        IconButton(
-                            onClick = onOpenArtworkStory,
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Palette,
-                                contentDescription = "Artwork & Sleeve Studio",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier.size(36.dp),

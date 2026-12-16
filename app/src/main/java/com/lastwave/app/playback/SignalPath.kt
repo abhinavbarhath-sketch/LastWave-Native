@@ -164,6 +164,10 @@ data class SignalPathReport(
     val underrunCount: Long = 0L,
     val lossyBtGuardActive: Boolean = false,
     val truePeakHeadroomDb: Float? = null,
+    /** Sharpest integer-path ledger: 100 minus named penalties (SRC, scaling, xruns…). */
+    val integrityScore: Int = 100,
+    val integrityGrade: String = "A",
+    val integrityPenalties: List<String> = emptyList(),
 ) {
     companion object {
         fun initial() = SignalPathReport(
@@ -680,6 +684,21 @@ private fun finishReport(
         !i.usbExclusiveActive &&
         internal == null
 
+    // Sharpest ledger: every point lost names the blur that caused it.
+    val integrity = com.lastwave.app.data.quality.IntegrityLedger.evaluate(
+        com.lastwave.app.data.quality.IntegrityInput(
+            resampled = src != null && app != null && src != app,
+            clockFallbackResampled = i.clockFallbackResampled || internal?.resampled == true,
+            appVolumeScaled = i.appVolume != 1f,
+            systemVolumeScaled = !i.systemVolumeFixed &&
+                !(i.usbExclusiveActive && i.exclusiveHardwareVolume) &&
+                i.systemVolumeMax > 0 && i.systemVolume < i.systemVolumeMax,
+            dspActive = !i.dspBypassEnabled || i.crossfadeMixing || i.parametricEqActive,
+            underruns = i.underrunCount,
+            checksFailed = checks.count { !it.passed },
+        ),
+    )
+
     return SignalPathReport(
         checks = checks,
         bitPerfect = isBp,
@@ -717,6 +736,9 @@ private fun finishReport(
         underrunCount = i.underrunCount,
         lossyBtGuardActive = i.lossyBtGuardActive,
         truePeakHeadroomDb = i.truePeakHeadroomDb,
+        integrityScore = integrity.score,
+        integrityGrade = integrity.grade,
+        integrityPenalties = integrity.penalties,
     )
 }
 

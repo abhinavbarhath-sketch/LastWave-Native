@@ -500,7 +500,6 @@ fun SettingsScreen(
     onOpenJam: () -> Unit = {},
     onOpenCompanion: () -> Unit = {},
     onOpenOtherworldly: () -> Unit = {},
-    onOpenLivingStudio: () -> Unit = {},
     onOpenSoundQuality: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
@@ -828,7 +827,7 @@ fun SettingsScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SectionLabel(textContext.getString(R.string.set_collaboration_and_social))
-                                SettingsGroup(rowCount = 4) { index, position ->
+                                SettingsGroup(rowCount = 3) { index, position ->
                                     when (index) {
                                         0 -> SettingsActionCard(
                                             icon = Icons.Rounded.Group,
@@ -859,15 +858,6 @@ fun SettingsScreen(
                                             title = stringResource(R.string.settings_otherworldly_title),
                                             subtitle = stringResource(R.string.settings_otherworldly_sub),
                                             onClick = onOpenOtherworldly,
-                                            position = position,
-                                        )
-                                        else -> SettingsActionCard(
-                                            icon = Icons.Rounded.AutoAwesome,
-                                            iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            title = "Living Studio (Worlds A–E)",
-                                            subtitle = "Breathing shell, acoustic glass, Alchemy Lab, Aquarium, Vaults & Cellar",
-                                            onClick = onOpenLivingStudio,
                                             position = position,
                                         )
                                     }
@@ -1855,7 +1845,7 @@ fun SettingsScreen(
                         item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SectionLabel(stringResource(R.string.settings_section_customization))
-                    SettingsGroup(rowCount = 3) { index, position ->
+                    SettingsGroup(rowCount = 2) { index, position ->
                         when (index) {
                             0 -> SettingsActionCard(
                                 icon = Icons.Rounded.Lyrics,
@@ -1873,15 +1863,6 @@ fun SettingsScreen(
                                 title = stringResource(R.string.settings_now_playing_title),
                                 subtitle = stringResource(R.string.settings_now_playing_player_sub),
                                 onClick = { activeTab = SettingsTab.NOW_PLAYING },
-                                position = position,
-                            )
-                            else -> SettingsActionCard(
-                                icon = Icons.Rounded.Palette,
-                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                title = "Artwork & Living Studio",
-                                subtitle = "Sleeve frames, 4-tone cover swatches, Cover-Wall & Constellation Sky",
-                                onClick = onOpenLivingStudio,
                                 position = position,
                             )
                         }

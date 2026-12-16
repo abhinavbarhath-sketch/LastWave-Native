@@ -24,6 +24,8 @@ data class SpectralJudgement(
     val detail: String,
     /** Estimated data saved by honouring [effectiveTier] instead of the claim. */
     val savingPercent: Int,
+    /** Measured effective depth from the probe; null = unmeasured (Sharpest #2). */
+    val effectiveBits: Int? = null,
 ) {
     val steppedDown: Boolean get() = QualityTiers.rank(effectiveTier) < QualityTiers.rank(claimedTier)
 }
@@ -40,6 +42,7 @@ object SpectralTruth {
         isLosslessContainer: Boolean,
         cutoffHz: Int?,
         claimedSampleRateHz: Int? = null,
+        effectiveBits: Int? = null,
     ): SpectralJudgement {
         if (!isLosslessContainer) {
             val effective = QualityTiers.capTo(claimedTier, QualityTiers.MP3_320)
@@ -50,6 +53,7 @@ object SpectralTruth {
                 badge = "Lossy source",
                 detail = "This recording is a lossy encode, so it is labelled and played as one — no fake lossless badge.",
                 savingPercent = QualityTiers.savingPercent(claimedTier, effective),
+                effectiveBits = effectiveBits,
             )
         }
         val honestCap = QualityTiers.maxTierForCutoff(cutoffHz)
@@ -65,6 +69,7 @@ object SpectralTruth {
                     "Measured content reaches about ${formatKHz(cutoffHz)} — the label matches what is really there."
                 },
                 savingPercent = 0,
+                effectiveBits = effectiveBits,
             )
         }
         val effective = QualityTiers.capTo(claimedTier, honestCap)
@@ -82,6 +87,7 @@ object SpectralTruth {
                     "${QualityTiers.savingPercent(claimedTier, effective)}% of the data.")
             },
             savingPercent = QualityTiers.savingPercent(claimedTier, effective),
+            effectiveBits = effectiveBits,
         )
     }
 
@@ -92,14 +98,15 @@ object SpectralTruth {
         estimatedCutoffHz: Int,
         isLikelyUpsampledTranscode: Boolean,
         claimedSampleRateHz: Int? = null,
+        effectiveBits: Int? = null,
     ): SpectralJudgement {
         if (!isLikelyUpsampledTranscode && estimatedCutoffHz > 19_000) {
             // Analyzer reports Nyquist (sr/2) for full-band content.
-            return judge(claimedTier, isLosslessContainer, cutoffHz = null, claimedSampleRateHz)
+            return judge(claimedTier, isLosslessContainer, cutoffHz = null, claimedSampleRateHz, effectiveBits)
                 .copy(verdict = SpectralVerdict.TRUE_TO_CLAIM, badge = "Measured full-band",
                     detail = "Measured content is full-band — the label matches what is really there.")
         }
-        return judge(claimedTier, isLosslessContainer, estimatedCutoffHz, claimedSampleRateHz)
+        return judge(claimedTier, isLosslessContainer, estimatedCutoffHz, claimedSampleRateHz, effectiveBits)
     }
 
     fun formatKHz(hz: Int): String {
