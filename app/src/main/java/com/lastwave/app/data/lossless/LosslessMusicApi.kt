@@ -988,7 +988,8 @@ class LosslessMusicApi @Inject constructor(
                     } else {
                         val remaining = graceDeadlineMs - SystemClock.elapsedRealtime()
                         if (remaining <= 0L) null else withTimeoutOrNull(remaining) { results.receive() }
-                    } ?: break
+                    }
+                    if (received == null) break
                     receivedCount++
                     val (providerIndex, resolved) = received
                     if (resolved != null) {
