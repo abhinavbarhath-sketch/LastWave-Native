@@ -3,6 +3,7 @@ package com.lastwave.app.data.quality
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.sin
 
 /**
@@ -18,7 +19,7 @@ object FftSpectrum {
 
     /** Band centre frequencies, log-spaced. */
     val bandCentersHz: DoubleArray = DoubleArray(BAND_COUNT) { i ->
-        MIN_HZ * (MAX_HZ / MIN_HZ).let { kotlin.math.pow(it, i.toDouble() / (BAND_COUNT - 1)) }
+        MIN_HZ * (MAX_HZ / MIN_HZ).pow(i.toDouble() / (BAND_COUNT - 1))
     }
 
     /**
@@ -60,7 +61,7 @@ object FftSpectrum {
         var j = 0
         for (i in 1 until n) {
             var bit = n shr 1
-            while (j and bit != 0) {
+            while ((j and bit) != 0) {
                 j xor= bit
                 bit = bit shr 1
             }
