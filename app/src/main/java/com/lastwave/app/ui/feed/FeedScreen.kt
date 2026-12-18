@@ -729,6 +729,7 @@ fun FeedScreen(
                 }
 
                 val hasAnyFeedSections = showSynthetic || allContainerKeys.isNotEmpty()
+                val feedBackgroundColor = MaterialTheme.colorScheme.background
 
                 LazyColumn(
                     state = listState,
@@ -750,7 +751,7 @@ fun FeedScreen(
                                 .coerceAtMost((right - left) / 2f)
                                 .coerceAtMost(size.height - top)
                             if (radius <= 0f) return@drawWithContent
-                            val mask = MaterialTheme.colorScheme.background
+                            val mask = feedBackgroundColor
                             drawRect(mask, Offset.Zero, Size(left, top + radius))
                             // No band above `top`: the content there is what the glass
                             // header refracts. Masking it left the glass a flat bar.
