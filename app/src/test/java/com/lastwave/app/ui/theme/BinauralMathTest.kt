@@ -41,6 +41,6 @@ class BinauralMathTest {
     fun backSoundReturnsToZeroInterauralDifference() {
         assertThat(BinauralMath.itdSeconds(PI)).isWithin(1e-9).of(0.0)
         val (leftGain, rightGain) = BinauralMath.ildGains(PI)
-        assertThat(leftGain).isEqualTo(rightGain)
+        assertThat(leftGain).isWithin(1e-9).of(rightGain)
     }
 }
