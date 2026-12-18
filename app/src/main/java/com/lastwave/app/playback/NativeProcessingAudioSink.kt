@@ -1308,12 +1308,21 @@ class NativeProcessingAudioSink(
         if (bitPerfectRequested) return
         loudness?.process(output, outputChannelCount, processor.nativeOutputSampleRate)
         val isLiveDeck = com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink === this
-        spatial8d?.process(
-            buffer = output,
-            channelCount = outputChannelCount,
-            sampleRate = processor.nativeOutputSampleRate,
-            publishAzimuth = isLiveDeck,
-        )
+        if (processor.isAvailable) {
+            // Native Spatial8DNode already ran inside DspProcessor (processed
+            // and converted routes alike); only the UI azimuth publish
+            // remains. If the native handle dies mid-playback, isAvailable
+            // flips and the Kotlin stage below resumes seamlessly — one
+            // spatializer or the other, never both.
+            if (isLiveDeck) spatial8d?.publishAzimuth(processor.spatial8dAzimuthDeg())
+        } else {
+            spatial8d?.process(
+                buffer = output,
+                channelCount = outputChannelCount,
+                sampleRate = processor.nativeOutputSampleRate,
+                publishAzimuth = isLiveDeck,
+            )
+        }
         val mediaUs = presentationTimeUs - streamOffsetUs
         // Before the EQ: a deck coming in with its bass cut still shows its kicks.
         autoMixTaps.kicks.process(output, outputChannelCount, processor.nativeOutputSampleRate, mediaUs)

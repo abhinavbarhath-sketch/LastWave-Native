@@ -21,6 +21,7 @@
 #include "DspProcessor.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <vector>
@@ -251,6 +252,7 @@ void DspProcessor::configure(double sampleRate) noexcept {
     clarityChainActive_ = currentWet_ > 0.0F;
     currentCrossfeedWet_ = targetCrossfeedEnabled_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
     crossfeedChainActive_ = currentCrossfeedWet_ > 0.0F;
+    spatialChainActive_ = spatial8d_.isActive();
     currentStereoWidth_ = std::clamp(targetStereoWidth_.load(std::memory_order_acquire), 0.50F, 1.50F);
     currentBalanceDb_ = std::clamp(targetBalanceDb_.load(std::memory_order_acquire), -6.0F, 6.0F);
     balanceGainL_ = currentBalanceDb_ > 0.001F ? std::pow(10.0F, -currentBalanceDb_ / 20.0F) : 1.0F;
@@ -279,6 +281,7 @@ void DspProcessor::configure(double sampleRate) noexcept {
     voiceAndPan_.configure(sampleRate_);
     dynamicEq_.configure(sampleRate_);
     liveprog_.configure(sampleRate_);
+    spatial8d_.configure(sampleRate_);
     reset();
 }
 
@@ -323,6 +326,7 @@ void DspProcessor::reset() noexcept {
     voiceAndPan_.reset();
     dynamicEq_.reset();
     liveprog_.reset();
+    spatial8d_.reset();
     limiterGain_ = 1.0F;
     nightEnvelope_ = 0.0F;
     prevOutL_.fill(0.0F);
@@ -463,6 +467,55 @@ void DspProcessor::setCrossfeedTopology(int topology) noexcept {
     targetCrossfeedTopology_.store(std::clamp(topology, 0, 3), std::memory_order_release);
 }
 
+void DspProcessor::setSpatial8d(
+    int mode, float azimuthDeg, float speedHz, float intensity,
+    float roomMix, int backend) noexcept {
+    targetSpatialMode_.store(std::clamp(mode, 0, 2), std::memory_order_release);
+    targetSpatialAzimuthDeg_.store(
+        std::isfinite(azimuthDeg) ? std::clamp(azimuthDeg, -180.0F, 180.0F) : 0.0F,
+        std::memory_order_release);
+    targetSpatialSpeedHz_.store(
+        std::isfinite(speedHz) ? std::clamp(speedHz, 0.02F, 0.80F) : 0.15F,
+        std::memory_order_release);
+    targetSpatialIntensity_.store(
+        std::isfinite(intensity) ? std::clamp(intensity, 0.0F, 1.0F) : 0.80F,
+        std::memory_order_release);
+    targetSpatialRoomMix_.store(
+        std::isfinite(roomMix) ? std::clamp(roomMix, 0.0F, 1.0F) : 0.35F,
+        std::memory_order_release);
+    targetSpatialBackend_.store(std::clamp(backend, 0, 1), std::memory_order_release);
+}
+
+void DspProcessor::setSpatial8dHeadYaw(float yawDeg) noexcept {
+    targetSpatialHeadYawDeg_.store(
+        std::isfinite(yawDeg) ? yawDeg : 0.0F, std::memory_order_release);
+}
+
+void DspProcessor::setSpatial8dSourceSpatial(bool spatial) noexcept {
+    targetSpatialSourceSpatial_.store(spatial, std::memory_order_release);
+}
+
+Spatial8DParams DspProcessor::loadSpatialParams(float wetTarget) const noexcept {
+    Spatial8DParams params;
+    params.wetTarget = wetTarget;
+    params.roomMix = targetSpatialRoomMix_.load(std::memory_order_acquire);
+    params.mode = targetSpatialMode_.load(std::memory_order_acquire);
+    params.azimuthDeg = targetSpatialAzimuthDeg_.load(std::memory_order_acquire);
+    params.speedHz = targetSpatialSpeedHz_.load(std::memory_order_acquire);
+    params.headYawDeg = targetSpatialHeadYawDeg_.load(std::memory_order_acquire);
+    return params;
+}
+
+bool DspProcessor::readSpatial8dState(float* out, std::size_t count) noexcept {
+    if (out == nullptr || count < 5) return false;
+    out[0] = spatial8d_.azimuthDeg();
+    out[1] = static_cast<float>(targetSpatialBackend_.load(std::memory_order_acquire));
+    out[2] = spatial8d_.isActive() ? 1.0F : 0.0F;
+    out[3] = spatialLastCpuUs_.load(std::memory_order_relaxed);
+    out[4] = spatial8d_.currentWet();
+    return true;
+}
+
 void DspProcessor::setStereoWidth(float width) noexcept {
     const float safeWidth = std::isfinite(width) ? std::clamp(width, 0.50F, 1.50F) : 1.0F;
     targetStereoWidth_.store(safeWidth, std::memory_order_release);
@@ -529,6 +582,40 @@ void DspProcessor::broadcastCrossfeed(bool enabled, float intensity) {
 
 void DspProcessor::broadcastCrossfeedTopology(int topology) {
     forEachDsp([=](DspProcessor* d) { d->setCrossfeedTopology(topology); });
+}
+
+void DspProcessor::broadcastSpatial8d(
+    int mode, float azimuthDeg, float speedHz, float intensity,
+    float roomMix, int backend) {
+    forEachDsp([=](DspProcessor* d) {
+        d->setSpatial8d(mode, azimuthDeg, speedHz, intensity, roomMix, backend);
+    });
+}
+
+void DspProcessor::broadcastSpatial8dHeadYaw(float yawDeg) {
+    forEachDsp([=](DspProcessor* d) { d->setSpatial8dHeadYaw(yawDeg); });
+}
+
+void DspProcessor::broadcastSpatial8dSourceSpatial(bool spatial) {
+    forEachDsp([=](DspProcessor* d) { d->setSpatial8dSourceSpatial(spatial); });
+}
+
+bool DspProcessor::broadcastReadSpatial8dState(float* out, std::size_t count) {
+    if (out == nullptr || count < 5) return false;
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    DspProcessor* best = nullptr;
+    std::uint64_t bestEpoch = 0U;
+    for (auto* instance : clarityRegistry()) {
+        if (instance == nullptr) continue;
+        instance->telemetryActiveCounter_.store(45, std::memory_order_relaxed);
+        const auto ep = instance->telemetryEpoch_.load(std::memory_order_relaxed);
+        if (best == nullptr || ep > bestEpoch) {
+            best = instance;
+            bestEpoch = ep;
+        }
+    }
+    if (best == nullptr) return false;
+    return best->readSpatial8dState(out, count);
 }
 
 void DspProcessor::broadcastStereoWidth(float width) {
@@ -1098,7 +1185,45 @@ void DspProcessor::process(
             samples[i] = std::isfinite(value) ? std::clamp(value, -1.0F, 1.0F) : 0.0F;
         }
     };
+    // Binaural 8D targets, loaded once per block. The spatial-source veto
+    // (multichannel spatial content belongs to the platform spatializer) and
+    // A/B dry compare both force the wet target to zero; the node ramps down
+    // click-free rather than switching.
+    const int spatialModeNow =
+        std::clamp(targetSpatialMode_.load(std::memory_order_acquire), 0, 2);
+    const bool spatialVetoed =
+        targetSpatialSourceSpatial_.load(std::memory_order_acquire);
+    const float spatialIntensityNow =
+        std::clamp(targetSpatialIntensity_.load(std::memory_order_acquire), 0.0F, 1.0F);
+    const float spatialWetTarget =
+        (spatialModeNow == 0 || spatialVetoed || abBypassTargeted)
+            ? 0.0F
+            : spatialIntensityNow;
+    const bool spatialTargeted = spatialWetTarget > 0.0005F;
+    if (spatialTargeted) spatialChainActive_ = true;
+    const auto runSpatial8d = [&]() noexcept {
+        const auto cpuStart = telemetryRequested
+            ? std::chrono::steady_clock::now()
+            : std::chrono::steady_clock::time_point{};
+        spatial8d_.process(
+            samples, frameCount, channelCount, loadSpatialParams(spatialWetTarget));
+        float cpuUs = 0.0F;
+        if (telemetryRequested) {
+            cpuUs = std::chrono::duration<float, std::micro>(
+                        std::chrono::steady_clock::now() - cpuStart)
+                        .count();
+            spatialLastCpuUs_.store(cpuUs, std::memory_order_relaxed);
+        }
+        graph_.recordNodeMetrics(
+            DspNodeType::kBinauralUpmix, cpuUs, spatial8d_.latencySamples());
+        spatialChainActive_ = spatial8d_.isActive();
+    };
+
     if (bitPerfectEnabled_.load(std::memory_order_acquire)) {
+        // Spatial8D follows the ParametricEq precedent: an explicit user
+        // enable runs even on the bit-perfect compat path (raw direct routes
+        // never reach this processor). Output is still clamped below.
+        if (spatialTargeted || spatialChainActive_) runSpatial8d();
         clampParametricOutput();
         graph_.sanitizeAndMeterOutput(samples, frameCount, channelCount, inputPeakLinear, 0.0F, true);
         if (telemetryRequested) updateTelemetry(samples, frameCount, channelCount, 0.0F);
@@ -1162,7 +1287,8 @@ void DspProcessor::process(
         tubeTarget > 0.001F ||
         channelMode != 0 ||
         polarityInvert ||
-        abDryTarget > 0.0F;
+        abDryTarget > 0.0F ||
+        spatialTargeted;
     const bool enhancementStateActive = currentWet_ > 0.0F ||
         currentCrossfeedWet_ > 0.0F ||
         std::abs(currentStereoWidth_ - 1.0F) >= 0.001F ||
@@ -1176,7 +1302,8 @@ void DspProcessor::process(
         currentAbDryWet_ > 0.0F ||
         activeEqualizerBands_ != 0U ||
         std::abs(currentPreampGain_ - 1.0F) >= 0.00001F ||
-        std::abs(limiterGain_ - 1.0F) >= 0.00001F;
+        std::abs(limiterGain_ - 1.0F) >= 0.00001F ||
+        spatialChainActive_;
     // Peak protection is needed while an enhancement is active or releasing,
     // not on untouched program material. This restores a sample-transparent
     // bypass instead of permanently lowering ordinary 0 dBFS masters to -1 dB.
@@ -1709,6 +1836,9 @@ void DspProcessor::process(
     multibandComp_.process(samples, frameCount, channelCount);
     fetComp_.process(samples, frameCount, channelCount);
     transientShaper_.process(samples, frameCount, channelCount);
+    // Placement transform: runs on the finished tonal balance, before the
+    // world-static room tail (RFC §2.2).
+    if (spatialTargeted || spatialChainActive_) runSpatial8d();
     roomReverb_.process(samples, frameCount, channelCount);
     stereoEcho_.process(samples, frameCount, channelCount);
     voiceAndPan_.process(samples, frameCount, channelCount);

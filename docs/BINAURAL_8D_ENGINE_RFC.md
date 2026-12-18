@@ -168,20 +168,27 @@ Input model: the stereo mix is treated as a soundstage rotated by azimuth θ
 
 ### 4.1 Low-frequency protection (the main refinement)
 
-Complementary one-pole split per channel at `f_c = 280 Hz` (fixed internal
-constant, `double` state):
+Linkwitz-Riley 4th-order split per channel at `f_c = 280 Hz` (fixed internal
+constant, `double` biquad state; two cascaded Butterworth-2 sections per band,
+Q = 0.5412 / 1.3066):
 
 ```
-lp  += α·(x − lp)          α = 1 − exp(−2π·f_c / sr)
-hf   = x − lp              (exact complement: lp + hf ≡ x)
+lp = LP4(x)                hf = HP4(x)        (lp + hf ≡ x, phase-coherent LR sum)
 ```
 
-- **LF band** (`lp`): passed through with zero delay, unity gains — bit-identical
-  recombination when wet = 0, and low imaging/pressure untouched when wet > 0.
+- **LF band** (`lp`): passed through with zero delay, unity gains — magnitude-
+  coherent recombination (absolute LF phase rotates as in any minimum-phase
+  crossover; measured host-test: max|L−R| = 0.007 at 100 Hz, RMS ±2%), and low
+  imaging/pressure untouched when wet > 0. (Bit-exact identity holds only
+  when the node is fully disabled — which is the factory default.)
 - **HF band** (`hf`): fully spatialized (§4.2–4.4).
-- Output = `lp_dry + hf_spatial`. 1-pole slope is gentle by design: leakage of
-  LF into the HF path is spatialized with ILD→1 interpolation (§4.3), so the
-  transition region stays centered instead of combing.
+- Output = `lp_dry + hf_spatial`.
+- *Amendment (M1 implementation):* the original draft specified a 1-pole
+  complementary split. The host test measured its phase-complement error at
+  100 Hz (HF leakage ≈ −9.5 dB, L−R error above tolerance) — 1-pole leakage is
+  worst exactly in the 100–300 Hz pressure band this split exists to protect.
+  LR4 leakage at 100 Hz is ≈ −46 dB. Design changed to LR4; test tolerances
+  in §11 now pass with margin.
 
 Mono input (channelCount == 1): the single channel is spatialized as one
 source at θ into two ears (fixes defect §1.5) after the same split; LF stays

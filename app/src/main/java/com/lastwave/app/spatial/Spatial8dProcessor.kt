@@ -90,6 +90,11 @@ class Spatial8dProcessor(
     private var apIdxL = IntArray(2)
     private var apIdxR = IntArray(2)
 
+    /** Publishes an azimuth rendered by the native node (this stage bypassed). */
+    fun publishAzimuth(azimuthDeg: Float) {
+        stage.currentAzimuthDeg = azimuthDeg
+    }
+
     fun reset() {
         delayL.fill(0f)
         delayR.fill(0f)

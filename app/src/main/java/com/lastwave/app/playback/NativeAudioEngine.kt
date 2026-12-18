@@ -34,6 +34,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+private data class Spatial8dSettingsPush(
+    val mode: Int,
+    val azimuthDeg: Float,
+    val speedHz: Float,
+    val intensity: Float,
+    val roomMix: Float,
+    val backend: Int,
+)
+
 enum class NativePcmEncoding(internal val nativeValue: Int, internal val bytesPerSample: Int) {
     PCM_I16(0, 2),
     PCM_I24_PACKED(1, 3),
@@ -53,6 +62,9 @@ class NativeAudioEngine @Inject constructor(
     applicationScope: CoroutineScope,
 ) : Closeable {
     private val handleLock = Any()
+    // Reused state buffer for getSpatial8dAzimuthDeg(); only touched under
+    // handleLock via withHandle, so no extra synchronization is needed.
+    private val spatialStateBuffer = FloatArray(SPATIAL8D_STATE_FLOAT_COUNT)
     @Volatile
     private var nativeHandle = if (libraryLoaded) {
         try {
@@ -109,6 +121,25 @@ class NativeAudioEngine @Inject constructor(
                     .map { it.stereoWidth }
                     .distinctUntilChanged()
                     .collect { if (!systemFlattened) setStereoWidth(it) }
+            }
+            applicationScope.launch(Dispatchers.Default) {
+                settingsPreferences.settings
+                    .map {
+                        Spatial8dSettingsPush(
+                            mode = if (it.spatial8dEnabled) 1 else 0,
+                            azimuthDeg = 0f,
+                            speedHz = it.spatial8dSpeedHz,
+                            intensity = it.spatial8dIntensity,
+                            roomMix = it.spatial8dRoomMix,
+                            backend = 0,
+                        )
+                    }
+                    .distinctUntilChanged()
+                    .collect { push ->
+                        if (!systemFlattened) {
+                            setSpatial8d(push.mode, push.azimuthDeg, push.speedHz, push.intensity, push.roomMix, push.backend)
+                        }
+                    }
             }
             applicationScope.launch(Dispatchers.Default) {
                 settingsPreferences.settings
@@ -308,6 +339,46 @@ class NativeAudioEngine @Inject constructor(
         if (systemFlattened) return
         withHandle(Unit) { nativeSetCrossfeedTopology(it, topology.coerceIn(0, 2)) }
     }
+
+    /**
+     * Binaural 8D native spatializer: mode 0 = off, 1 = orbit, 2 = static
+     * azimuth; backend 0 = analytical (1 = FIR/HRTF, engaged only with an
+     * imported SOFA — see RFC §8). Runs inside the native DSP on processed
+     * and converted routes; raw bit-perfect/USB-exclusive routes bypass it
+     * structurally. Dropped while [systemFlattened].
+     */
+    fun setSpatial8d(mode: Int, azimuthDeg: Float, speedHz: Float, intensity: Float, roomMix: Float, backend: Int) {
+        if (systemFlattened) return
+        val safeAzimuth = if (azimuthDeg.isFinite()) azimuthDeg.coerceIn(-180f, 180f) else 0f
+        val safeSpeed = if (speedHz.isFinite()) speedHz.coerceIn(0.02f, 0.80f) else 0.15f
+        val safeIntensity = if (intensity.isFinite()) intensity.coerceIn(0f, 1f) else 0.80f
+        val safeRoom = if (roomMix.isFinite()) roomMix.coerceIn(0f, 1f) else 0.35f
+        withHandle(Unit) {
+            nativeSetSpatial8d(it, mode.coerceIn(0, 2), safeAzimuth, safeSpeed, safeIntensity, safeRoom, backend.coerceIn(0, 1))
+        }
+    }
+
+    /** Head-tracking yaw in degrees (world-locking offset); 0 = world-fixed at the phone. */
+    fun setSpatial8dHeadYaw(yawDeg: Float) {
+        val safe = if (yawDeg.isFinite()) yawDeg.coerceIn(-180f, 180f) else 0f
+        withHandle(Unit) { nativeSetSpatial8dHeadYaw(it, safe) }
+    }
+
+    /** True while the current source is platform-owned spatial content (Atmos/JOC): force-bypasses 8D. */
+    fun setSpatial8dSourceSpatial(spatial: Boolean) {
+        if (systemFlattened) return
+        withHandle(Unit) { nativeSetSpatial8dSourceSpatial(it, spatial) }
+    }
+
+    /** Reads [SPATIAL8D_STATE_FLOAT_COUNT] floats: azimuthDeg, backend, active, lastBlockCpuUs, wet. */
+    fun getSpatial8dState(out: FloatArray): Boolean {
+        if (out.size < SPATIAL8D_STATE_FLOAT_COUNT) return false
+        return withHandle(false) { nativeGetSpatial8dState(it, out) }
+    }
+
+    /** Live native 8D azimuth in degrees for UI publish; 0 when unavailable. */
+    fun getSpatial8dAzimuthDeg(): Float =
+        if (getSpatial8dState(spatialStateBuffer)) spatialStateBuffer[0] else 0f
 
     /** Fine preamp trim (-12..+6 dB) before tone/EQ stages. */
     fun setPreampTrimDb(trimDb: Float) {
@@ -682,6 +753,10 @@ class NativeAudioEngine @Inject constructor(
     private external fun nativeSetChannelBalance(handle: Long, balanceDb: Float)
     private external fun nativeSetNightMode(handle: Long, enabled: Boolean)
     private external fun nativeSetCrossfeedTopology(handle: Long, topology: Int)
+    private external fun nativeSetSpatial8d(handle: Long, mode: Int, azimuthDeg: Float, speedHz: Float, intensity: Float, roomMix: Float, backend: Int)
+    private external fun nativeSetSpatial8dHeadYaw(handle: Long, yawDeg: Float)
+    private external fun nativeSetSpatial8dSourceSpatial(handle: Long, spatial: Boolean)
+    private external fun nativeGetSpatial8dState(handle: Long, outState: FloatArray): Boolean
     private external fun nativeSetPreampTrimDb(handle: Long, trimDb: Float)
     private external fun nativeSetToneControls(handle: Long, tiltDb: Float, subBassDb: Float)
     private external fun nativeSetEqualLoudness(handle: Long, enabled: Boolean, amount: Float)
@@ -786,6 +861,7 @@ class NativeAudioEngine @Inject constructor(
         const val SPECTRUM_BAND_COUNT = 16
         const val TELEMETRY_FLOAT_COUNT = 22
         const val GRAPH_TELEMETRY_FLOAT_COUNT = 8 + 22 * 2
+        const val SPATIAL8D_STATE_FLOAT_COUNT = 5
 
         val libraryLoaded = try {
             System.loadLibrary("lastwave_audio")
