@@ -37,8 +37,8 @@ internal fun MoodsScreen(onBack: () -> Unit, viewModel: MoodsViewModel = hiltVie
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         GlassHeaderLayout(
             Modifier.adaptiveContentWidth(maxWidth = 1000.dp).fillMaxSize(),
-            header = { headerModifier ->
-                ExpressiveHeader(modifier = headerModifier, title = stringResource(R.string.moods_title), onBack = onBack)
+            header = { headerModifier, headerBackdrop ->
+                ExpressiveHeader(modifier = headerModifier, backdrop = headerBackdrop, title = stringResource(R.string.moods_title), onBack = onBack)
             },
         ) { headerInset ->
         Column(Modifier.fillMaxSize()) {
@@ -82,8 +82,8 @@ internal fun MoodsCategoryScreen(
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         GlassHeaderLayout(
             Modifier.adaptiveContentWidth(maxWidth = 1000.dp).fillMaxSize(),
-            header = { headerModifier ->
-                ExpressiveHeader(modifier = headerModifier, title = title, onBack = onBack)
+            header = { headerModifier, headerBackdrop ->
+                ExpressiveHeader(modifier = headerModifier, backdrop = headerBackdrop, title = title, onBack = onBack)
             },
         ) { headerInset ->
         Column(Modifier.fillMaxSize()) {

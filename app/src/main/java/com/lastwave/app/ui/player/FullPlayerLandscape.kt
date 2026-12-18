@@ -117,6 +117,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import com.lastwave.app.ui.common.adaptiveContentWidth
 import com.lastwave.app.ui.common.isTabletOrWideScreen
+import com.lastwave.app.ui.theme.LocalMd3NavBar
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -308,7 +309,19 @@ import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
+import com.lastwave.app.ui.theme.LocalLiquidGlass
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
+import com.lastwave.app.ui.theme.LiquidGlassSurface
+import com.lastwave.app.ui.theme.liquidGlass
+import com.lastwave.app.ui.theme.liquidGlassChrome
+import com.lastwave.app.ui.theme.liquidGlassContainerColor
+import com.lastwave.app.ui.theme.liquidGlassSource
+import com.lastwave.app.ui.theme.isLiquidGlassBackdropSupported
+import com.lastwave.app.ui.theme.LocalLiquidGlassBackdrop
+import com.lastwave.app.ui.theme.LocalLiquidGlassOverlayBackdrop
+import com.lastwave.app.ui.theme.LiquidGlassPreset
+import com.lastwave.app.ui.theme.Backdrop
+import com.lastwave.app.ui.theme.rememberLayerBackdrop
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -367,7 +380,7 @@ internal fun FullPlayerLandscape(
     val playerForeground = LocalPlayerForeground.current
     val solidContainer = LocalPlayerButtonContainer.current
     val solidContent = LocalPlayerButtonContent.current
-    val overlayControls = solidContainer == null
+    val overlayControls = LocalLiquidGlass.current || solidContainer == null
     val windowActive = rememberPlayerWindowActive()
 
     Row(
@@ -506,11 +519,12 @@ internal fun FullPlayerLandscape(
                         animationSpec = ExpressiveMotion.spatialSpring(),
                         label = "landscapeLyricsScale",
                     )
-                    Surface(
+                    LiquidGlassSurface(
+                        glassModifier = Modifier.liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.PlayerControls, interactionSource = lyricsInteraction),
                         onClick = hapticClick { onTabChange(FullPlayerTab.LYRICS) },
                         interactionSource = lyricsInteraction,
                         shape = CircleShape,
-                        color = solidContainer ?: playerForeground.copy(alpha = 0.14f),
+                        color = liquidGlassContainerColor(solidContainer ?: playerForeground.copy(alpha = 0.14f)),
                         contentColor = (solidContent ?: playerForeground).copy(alpha = 0.90f),
                         tonalElevation = 0.dp,
                         shadowElevation = 0.dp,
@@ -519,7 +533,8 @@ internal fun FullPlayerLandscape(
                             .graphicsLayer {
                                 scaleX = lyricsScale
                                 scaleY = lyricsScale
-                            }) {
+                            },
+                    ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Rounded.FormatQuote,
@@ -535,11 +550,12 @@ internal fun FullPlayerLandscape(
                         animationSpec = ExpressiveMotion.spatialSpring(),
                         label = "landscapeQueueScale",
                     )
-                    Surface(
+                    LiquidGlassSurface(
+                        glassModifier = Modifier.liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.PlayerControls, interactionSource = queueInteraction),
                         onClick = hapticClick { onTabChange(FullPlayerTab.QUEUE) },
                         interactionSource = queueInteraction,
                         shape = CircleShape,
-                        color = solidContainer ?: playerForeground.copy(alpha = 0.14f),
+                        color = liquidGlassContainerColor(solidContainer ?: playerForeground.copy(alpha = 0.14f)),
                         contentColor = (solidContent ?: playerForeground).copy(alpha = 0.90f),
                         tonalElevation = 0.dp,
                         shadowElevation = 0.dp,
@@ -548,7 +564,8 @@ internal fun FullPlayerLandscape(
                             .graphicsLayer {
                                 scaleX = queueScale
                                 scaleY = queueScale
-                            }) {
+                            },
+                    ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Rounded.QueueMusic,

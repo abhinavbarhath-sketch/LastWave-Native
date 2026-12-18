@@ -32,6 +32,7 @@ import com.lastwave.app.ui.player.lyricsshare.ShareCardSpec
 import com.lastwave.app.ui.player.lyricsshare.computeDefaultSelection
 import com.lastwave.app.ui.player.lyricsshare.updateContiguousSelection
 import com.lastwave.app.util.FileExportHelper
+import com.lastwave.app.ui.theme.LocalUseBoldFont
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -42,6 +43,7 @@ import kotlinx.coroutines.withContext
 internal fun TvPlayerShareLyricsDialog(snapshot: LyricsSnapshot, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val accent = MaterialTheme.colorScheme.primary.toArgb()
+    val boldFont = LocalUseBoldFont.current
     val helper = remember(context) { FileExportHelper(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var selection by remember(snapshot) { mutableStateOf(computeDefaultSelection(snapshot.lines.size, snapshot.initialActiveLineIndex)) }
@@ -58,12 +60,12 @@ internal fun TvPlayerShareLyricsDialog(snapshot: LyricsSnapshot, onDismiss: () -
     }
     val selected = remember(snapshot, selection) { snapshot.lines.slice(selection) }
     val coverBackground = mode == CardMode.Lyrics && color == ColorContrastHelper.SWATCH_COVER_ART
-    val spec = remember(selected, mode, color, artwork) {
+    val spec = remember(selected, mode, color, artwork, boldFont) {
         ShareCardSpec(
             mode = mode, lines = selected, title = snapshot.trackInfo.title, artist = snapshot.trackInfo.artist,
             coverBitmap = artwork?.coverBitmap, blurredBackgroundBitmap = artwork?.blurredBitmap,
             swatchColor = color, derivedColors = ColorContrastHelper.deriveTextColors(color, isCoverScrim = coverBackground),
-            isCoverBackground = coverBackground, isRtl = selected.any { it.isRtl }, boldFont = false, scaleFactor = 0.5f,
+            isCoverBackground = coverBackground, isRtl = selected.any { it.isRtl }, boldFont = boldFont, scaleFactor = 0.5f,
         )
     }
     LaunchedEffect(spec) {

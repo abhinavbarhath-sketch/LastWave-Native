@@ -151,9 +151,10 @@ fun DiscoverScreen(onBack: () -> Unit = {}, viewModel: DiscoverViewModel = hiltV
             Modifier
                 .fillMaxSize()
                 .adaptiveContentWidth(maxWidth = 860.dp),
-            header = { headerModifier ->
+            header = { headerModifier, headerBackdrop ->
             ExpressiveHeader(
                 modifier = headerModifier,
+                backdrop = headerBackdrop,
             title = "Discover",
             subtitle = "Discover fresh tracks",
             onBack = onBack,

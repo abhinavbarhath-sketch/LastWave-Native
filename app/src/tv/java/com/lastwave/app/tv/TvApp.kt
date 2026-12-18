@@ -28,6 +28,7 @@ import com.lastwave.app.ui.navigation.*
 import com.lastwave.app.ui.player.LocalAddToPlaylist
 import com.lastwave.app.ui.player.LocalMusicPlayer
 import com.lastwave.app.ui.player.PlayerViewModel
+import com.lastwave.app.ui.theme.LocalLiquidGlass
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.delay
 
@@ -87,6 +88,7 @@ fun TvApp() {
         LocalAddToPlaylist provides { addTrack = it },
         LocalArtworkViewModel provides artwork,
         LocalArtworkCellular provides cellular,
+        LocalLiquidGlass provides false,
     ) {
         MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = tvType, shapes = MaterialTheme.shapes) {
             Surface(Modifier.fillMaxSize()) {

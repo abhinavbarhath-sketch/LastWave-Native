@@ -113,6 +113,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import com.lastwave.app.ui.common.adaptiveContentWidth
 import com.lastwave.app.ui.common.isTabletOrWideScreen
+import com.lastwave.app.ui.theme.LocalMd3NavBar
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -301,7 +302,19 @@ import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
+import com.lastwave.app.ui.theme.LocalLiquidGlass
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
+import com.lastwave.app.ui.theme.LiquidGlassSurface
+import com.lastwave.app.ui.theme.liquidGlass
+import com.lastwave.app.ui.theme.liquidGlassChrome
+import com.lastwave.app.ui.theme.liquidGlassContainerColor
+import com.lastwave.app.ui.theme.liquidGlassSource
+import com.lastwave.app.ui.theme.isLiquidGlassBackdropSupported
+import com.lastwave.app.ui.theme.LocalLiquidGlassBackdrop
+import com.lastwave.app.ui.theme.LocalLiquidGlassOverlayBackdrop
+import com.lastwave.app.ui.theme.LiquidGlassPreset
+import com.lastwave.app.ui.theme.Backdrop
+import com.lastwave.app.ui.theme.rememberLayerBackdrop
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -345,7 +358,9 @@ internal fun MainControls(state: MusicPlayerState, player: MusicPlayer, isTransl
     val solidContainer = LocalPlayerButtonContainer.current
     val solidContent = LocalPlayerButtonContent.current
     // The player background can be dark even while the app uses a light surface scheme.
-    val sideContainer = if (!isTranslucent && solidContainer != null) solidContainer else playerForeground.copy(alpha = 0.14f)
+    val sideContainer = liquidGlassContainerColor(
+        if (!isTranslucent && solidContainer != null) solidContainer else playerForeground.copy(alpha = 0.14f),
+    )
     val sideContent = if (!isTranslucent && solidContent != null) solidContent else playerForeground
     val scope = rememberCoroutineScope()
     val prevInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -387,7 +402,8 @@ internal fun MainControls(state: MusicPlayerState, player: MusicPlayer, isTransl
             horizontalArrangement = Arrangement.spacedBy(gapSize, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-        Surface(
+        LiquidGlassSurface(
+            glassModifier = Modifier.liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.PlayerControls, interactionSource = prevInteraction),
             onClick = hapticClick {
                 scope.launch {
                     prevNudge.snapTo(-10f)
@@ -407,7 +423,8 @@ internal fun MainControls(state: MusicPlayerState, player: MusicPlayer, isTransl
                 .graphicsLayer {
                     scaleX = prevScale
                     scaleY = prevScale
-                }) {
+                },
+        ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Icon(
                     Icons.Rounded.SkipPrevious,
@@ -422,7 +439,18 @@ internal fun MainControls(state: MusicPlayerState, player: MusicPlayer, isTransl
             label = "classicPlayCorner",
         )
         val pillShape = RoundedCornerShape(pillCorner)
-        Surface(
+        // Single source of truth for "glass is actually refracting": the
+        // container helper returns Transparent only when setting + device
+        // capability + backdrop all hold. The old contentColor checked only
+        // the *setting*, so setting-ON with an inactive effect (incapable
+        // device, missing backdrop) rendered a white icon on the solid-white
+        // fallback below â€” the "whole white" play button. Gating content on
+        // the same active flag closes that mismatch for every path.
+        val isPillGlassActive = LocalLiquidGlass.current &&
+            isLiquidGlassBackdropSupported() &&
+            LocalLiquidGlassBackdrop.current != null
+        LiquidGlassSurface(
+            glassModifier = Modifier.liquidGlassChrome(pillShape, LocalLiquidGlass.current, LiquidGlassPreset.FloatingControls, interactionSource = playInteraction),
             onClick = hapticClick(if (state.isPlaying) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn) {
                 scope.launch {
                     playPulse.snapTo(1.07f)
@@ -435,8 +463,10 @@ internal fun MainControls(state: MusicPlayerState, player: MusicPlayer, isTransl
             // Fallback matches the sibling prev/next buttons (14% white veil,
             // never solid white): on the full player's dark scrim the white
             // icon stays readable with or without refraction.
-            color = if (isTranslucent) playerForeground.copy(alpha = 0.14f) else MaterialTheme.colorScheme.primary,
-            contentColor = if (isTranslucent) playerForeground.copy(alpha = 0.94f) else MaterialTheme.colorScheme.onPrimary,
+            color = liquidGlassContainerColor(if (isTranslucent) playerForeground.copy(alpha = 0.14f) else MaterialTheme.colorScheme.primary),
+            contentColor = if (isPillGlassActive) {
+                if (isTranslucent) playerForeground else MaterialTheme.colorScheme.primary
+            } else if (isTranslucent) playerForeground.copy(alpha = 0.94f) else MaterialTheme.colorScheme.onPrimary,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
             modifier = Modifier
@@ -447,7 +477,8 @@ internal fun MainControls(state: MusicPlayerState, player: MusicPlayer, isTransl
                     val s = playScale * playPulse.value
                     scaleX = s
                     scaleY = s
-                }) {
+                },
+        ) {
             Row(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -477,7 +508,8 @@ internal fun MainControls(state: MusicPlayerState, player: MusicPlayer, isTransl
                 }
             }
         }
-        Surface(
+        LiquidGlassSurface(
+            glassModifier = Modifier.liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.PlayerControls, interactionSource = nextInteraction),
             onClick = hapticClick {
                 scope.launch {
                     nextNudge.snapTo(10f)
@@ -497,7 +529,8 @@ internal fun MainControls(state: MusicPlayerState, player: MusicPlayer, isTransl
                 .graphicsLayer {
                     scaleX = nextScale
                     scaleY = nextScale
-                }) {
+                },
+        ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Icon(
                     Icons.Rounded.SkipNext,
@@ -521,6 +554,7 @@ internal fun PlayerModeButton(
     iconSize: androidx.compose.ui.unit.Dp,
     shape: Shape = CircleShape,
     modifier: Modifier = Modifier,
+    useGlass: Boolean = true,
     isTranslucent: Boolean = false,
     haptic: HapticFeedbackType = if (active) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
 ) {
@@ -529,10 +563,12 @@ internal fun PlayerModeButton(
     val scale by animateFloatAsState(
         if (pressed) 0.92f else 1f, ExpressiveMotion.spatialSpring(), label = "modePress",
     )
-    val translucent = isTranslucent
+    val glassActive = useGlass && isLiquidGlassBackdropSupported() && LocalLiquidGlassBackdrop.current != null
+    val translucent = isTranslucent || glassActive
     val container by animateColorAsState(
         if (active && translucent) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
         else if (active) MaterialTheme.colorScheme.primaryContainer
+        else if (useGlass) liquidGlassContainerColor(background)
         else background,
         label = "modeContainer",
     )
@@ -540,7 +576,13 @@ internal fun PlayerModeButton(
         if (active && translucent) MaterialTheme.colorScheme.primary
         else if (active) MaterialTheme.colorScheme.onPrimaryContainer else foreground, label = "modeContent",
     )
-    Surface(
+    val glassModifier = if (useGlass) {
+        Modifier.liquidGlassChrome(shape, LocalLiquidGlass.current, LiquidGlassPreset.PlayerControls, interactionSource = interaction)
+    } else {
+        Modifier
+    }
+    LiquidGlassSurface(
+        glassModifier = glassModifier,
         onClick = hapticClick(haptic, onClick),
         interactionSource = interaction,
         shape = shape,
@@ -556,7 +598,8 @@ internal fun PlayerModeButton(
             .semantics {
                 selected = active
                 stateDescription = description
-            }) {
+            },
+    ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(icon, description, Modifier.size(iconSize))
             if (active) {
@@ -579,7 +622,8 @@ internal fun PlayerUtilityControls(
 ) {
     val textContext = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val translucent = isTranslucent
+    val glass = LocalLiquidGlass.current
+    val translucent = isTranslucent || glass
     val solidContainer = LocalPlayerButtonContainer.current
     val solidContent = LocalPlayerButtonContent.current
     val pillForeground = if (translucent) LocalPlayerForeground.current else (solidContent ?: colors.onSecondaryContainer)
@@ -617,6 +661,7 @@ internal fun PlayerUtilityControls(
                     topEnd = CornerSize(8.dp), bottomEnd = CornerSize(8.dp),
                 ),
                 iconSize = iconSize,
+                useGlass = glass,
                 isTranslucent = translucent,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             )
@@ -640,6 +685,7 @@ internal fun PlayerUtilityControls(
                 foreground = pillForeground,
                 shape = RoundedCornerShape(8.dp),
                 iconSize = iconSize,
+                useGlass = glass,
                 isTranslucent = translucent,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 haptic = HapticFeedbackType.ContextClick,
@@ -660,6 +706,7 @@ internal fun PlayerUtilityControls(
                     topEnd = CornerSize(50), bottomEnd = CornerSize(50),
                 ),
                 iconSize = iconSize,
+                useGlass = glass,
                 isTranslucent = translucent,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 // Repeat one is the last stop before off.
@@ -962,15 +1009,17 @@ internal fun YouTubeLikeButton(liked: Boolean?, onClick: () -> Unit, size: andro
     val solidContainer = LocalPlayerButtonContainer.current
     val solidContent = LocalPlayerButtonContent.current
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    Surface(
+    LiquidGlassSurface(
+        glassModifier = Modifier.liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.PlayerControls, interactionSource = interaction),
         onClick = onClick,
         interactionSource = interaction,
         shape = CircleShape,
-        color = solidContainer ?: playerForeground.copy(alpha = 0.14f),
+        color = liquidGlassContainerColor(solidContainer ?: playerForeground.copy(alpha = 0.14f)),
         contentColor = (solidContent ?: playerForeground).copy(alpha = if (liked) 1f else 0.85f),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
-        modifier = Modifier.size(size)) {
+        modifier = Modifier.size(size),
+    ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
                 if (liked) androidx.compose.material.icons.Icons.Rounded.CheckCircle

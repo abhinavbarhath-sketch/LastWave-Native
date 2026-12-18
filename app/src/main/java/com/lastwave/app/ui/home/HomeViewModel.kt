@@ -12,6 +12,7 @@ import com.lastwave.app.data.model.RecentTrack
 import com.lastwave.app.data.repository.HomeTrack
 import com.lastwave.app.data.repository.HomeAlbum
 import com.lastwave.app.data.repository.HomeArtistItem
+import com.lastwave.app.data.repository.ThemeRepository
 import com.lastwave.app.data.scrobbler.ExtraScrobblerPreferences
 import com.lastwave.app.data.scrobbler.ExtraScrobblers
 import com.lastwave.app.data.scrobbler.ExtraService
@@ -254,6 +255,7 @@ class HomeViewModel @Inject constructor(
     private val localStatsRepository: com.lastwave.app.data.repository.LocalStatsRepository,
     private val tasteProfileProvider: com.lastwave.app.data.generate.TasteProfileProvider,
     private val sessionPreferences: SessionPreferences,
+    private val themeRepository: ThemeRepository,
     private val settingsPreferences: com.lastwave.app.data.local.SettingsPreferences,
     private val scrobbleRepository: com.lastwave.app.data.repository.ScrobbleRepository,
     private val artworkRepository: com.lastwave.app.data.artwork.ArtworkRepository,
@@ -396,7 +398,7 @@ class HomeViewModel @Inject constructor(
                     if (state.statsSource == HomeStatsSource.LOCAL || state.isLocalStatsMode) {
                         val np = localNowPlayingTrack(musicPlayer.stateWithoutProgress.value, state.nowPlaying)
                         if (np != state.nowPlaying) {
-                            
+                            notifyNowPlayingArtwork(np)
                             _uiState.update { current -> current.copy(nowPlaying = np) }
                         }
                     }
@@ -453,6 +455,17 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** Dynamic Now Playing Theme (§5): tells ThemeRepository what track is
+     *  currently playing so it can resolve real artwork (through the same
+     *  Last.fm -> iTunes fallback every other screen uses) and extract an
+     *  accent color from it. Cheap and safe to call every time nowPlaying is
+     *  (re)computed, including from every poll tick — ThemeRepository
+     *  dedupes on the track's cache key internally, so this only triggers
+     *  real work when the track actually changes. */
+    private fun notifyNowPlayingArtwork(track: HomeTrack?) {
+        themeRepository.updateNowPlayingArtwork(track?.name, track?.artist)
+    }
+
     private fun mergeRecentWithTop(
         nowPlaying: RecentTrack?,
         recent: List<RecentTrack>,
@@ -502,7 +515,7 @@ class HomeViewModel @Inject constructor(
     ) {
         cachedTopTracks = data.topTracks
         val (nowPlaying, merged) = mergeRecentWithTop(data.recent.nowPlaying, data.recent.tracks, data.topTracks)
-        
+        notifyNowPlayingArtwork(nowPlaying)
         val resetFallbackSort = fallbackForcedMostPlayed
         fallbackForcedMostPlayed = false
         _uiState.update { state ->
@@ -635,7 +648,7 @@ class HomeViewModel @Inject constructor(
         cachedTopTracks = local.topTracks
         val onlyUndatedLegacy = lists.recent.none { it.timestampMillis != null } && local.topTracks.isNotEmpty()
         fallbackForcedMostPlayed = onlyUndatedLegacy
-        
+        notifyNowPlayingArtwork(lists.nowPlaying)
         _uiState.update { state ->
             state.copy(
                 isLoading = false,
@@ -820,7 +833,7 @@ class HomeViewModel @Inject constructor(
                         val data = mergeListenBrainzWithLocal(rawData, localBrainz)
                         cachedTopTracks = data.topTracks
                         extraCursor = data.cursor
-                        
+                        notifyNowPlayingArtwork(data.nowPlaying)
                         _uiState.update {
                             if (activeExtra != (service to account)) it else it.copy(
                                 isLoading = false,
@@ -942,7 +955,7 @@ class HomeViewModel @Inject constructor(
                     onSuccess = { page ->
                         currentCoroutineContext().ensureActive()
                         val (nowPlaying, merged) = mergeRecentWithTop(page.nowPlaying, page.tracks, cachedTopTracks)
-                        
+                        notifyNowPlayingArtwork(nowPlaying)
                         val freshStats = statsResult.getOrNull()
                         _uiState.update { state ->
                             val baseStats = freshStats ?: state.stats
@@ -1178,7 +1191,7 @@ class HomeViewModel @Inject constructor(
                     if (activeExtra != null) return@launch
                     recentTotalScrobbles = page.totalScrobbles
                     val (nowPlaying, merged) = mergeRecentWithTop(page.nowPlaying, page.tracks, cachedTopTracks)
-                    
+                    notifyNowPlayingArtwork(nowPlaying)
                     _uiState.update { state ->
                         val baseStats = state.stats
                         val resolvedStats = if (baseStats != null && baseStats.scrobbles <= 0L && page.totalScrobbles > 0L) {

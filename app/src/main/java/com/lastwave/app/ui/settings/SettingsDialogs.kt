@@ -253,6 +253,9 @@ import java.util.Locale
 
 import com.lastwave.app.ui.player.LocalMiniPlayerScrollClearance
 import com.lastwave.app.R
+import com.lastwave.app.data.local.AccentMode
+import com.lastwave.app.data.local.ThemeMode
+import com.lastwave.app.data.local.AppIcon
 import com.lastwave.app.data.local.EQ_BAND_FREQS_HZ
 import com.lastwave.app.data.local.EQ_MAX_GAIN_DB
 import com.lastwave.app.data.local.EqualizerPresets
@@ -870,150 +873,6 @@ internal fun NowPlayingBackgroundDialog(
                 )
             }
         }
-    }
-}
-
-internal data class AccentPreset(val name: String, val hex: String)
-internal val ACCENT_PRESETS = listOf(
-    AccentPreset("Crimson", "#E03030"),
-    AccentPreset("Violet", "#7C4DFF"),
-    AccentPreset("Ocean", "#2196C6"),
-    AccentPreset("Sage", "#6B9E6B"),
-    AccentPreset("Amber", "#E0A030"),
-    AccentPreset("Rose", "#E0507A"),
-    AccentPreset("Vanilla Gold", "#D9BD82"),
-)
-
-/**
- * Four coordinated Monet tones derived from one preset hex — Container (dark),
- * Base Accent (medium), Light Muted Tone, and Container Highlight — matching
- * the wallpaper / Material You palette engine. Order returned: [dark, medium, light, accent].
- */
-internal fun accentShades(hex: String): List<Color> {
-    val argb = runCatching {
-        android.graphics.Color.parseColor(if (hex.startsWith("#")) hex else "#$hex")
-    }.getOrDefault(0xFFE03030.toInt())
-    val core = com.google.android.material.color.utilities.CorePalette.of(argb)
-    return listOf(
-        Color(core.a1.tone(24)), // dark container tone
-        Color(core.a1.tone(45)), // medium tone
-        Color(core.a1.tone(68)), // muted dark accent tone
-        Color(core.a1.tone(85)), // highlight tone
-    )
-}
-
-/**
- * Renders a preset's four shades as a 2x2 block grid filling the tile,
- * so selecting a preset previews its whole coordinated palette rather
- * than one flat color.
- */
-@Composable
-internal fun PaletteTilePreview(hex: String) {
-    val shades = remember(hex) { accentShades(hex) }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            Box(Modifier.weight(1f).fillMaxHeight().background(shades[0]))
-            Box(Modifier.weight(1f).fillMaxHeight().background(shades[1]))
-        }
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            Box(Modifier.weight(1f).fillMaxHeight().background(shades[2]))
-            Box(Modifier.weight(1f).fillMaxHeight().background(shades[3]))
-        }
-    }
-}
-
-
-/**
- * One expressive accent tile: a real elevated square swatch (Modifier.shadow
- * — a true drop shadow, not Card's tonal-elevation color blend, which would
- * otherwise wash out the exact color a swatch is supposed to preview),
- * a spring scale/elevation lift on selection, a genuine ripple on tap, and
- * an animated check badge. [content] draws the tile's fill — a flat color
- * for presets, an icon-on-surface treatment for Mono/Custom.
- */
-@Composable
-internal fun ColorTile(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-    content: @Composable (Boolean) -> Unit,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else if (selected) 1.04f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "tileScale",
-    )
-    val elevation by animateDpAsState(
-        targetValue = if (selected) 8.dp else 2.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "tileElevation",
-    )
-    val borderColor by androidx.compose.animation.animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
-        label = "tileBorder",
-    )
-    val tileShape = RoundedCornerShape(20.dp)
-
-    Column(
-        modifier = modifier.graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        },
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                // Real shadow, not tonal elevation — keeps every tile's
-                // color a true, undistorted preview of the accent it
-                // represents (see GenerateScreen's ModeCard fix for why
-                // Card's own elevation param is the wrong tool for this).
-                .shadow(elevation = elevation, shape = tileShape, clip = false)
-                .clip(tileShape)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = LocalIndication.current,
-                    onClick = onClick,
-                )
-                .border(2.5.dp, borderColor, tileShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            content(selected)
-            androidx.compose.animation.AnimatedVisibility(
-                visible = selected,
-                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(),
-                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(),
-                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
     }
 }
 

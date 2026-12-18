@@ -83,6 +83,11 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         // First-song OPUS warmup: visitorData + BotGuard must be
         // ready before the first tap, not 2.5s after. Immediate and never
         // throws; the delayed block below keeps the rest lazy.
+        // Duplicate launcher icons after an update or icon change: make sure only
+        // the saved icon's alias is enabled. No-op when already correct.
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { themeRepository.get().reconcileAppIcon() }
+        }
         applicationScope.launch(Dispatchers.IO) {
             // Warm the InnerTube web config (visitor data) so the first
             // playback's direct-URL fast path can attach it immediately.

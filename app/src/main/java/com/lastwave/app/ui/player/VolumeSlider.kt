@@ -40,6 +40,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lastwave.app.playback.MusicPlayer
+import com.lastwave.app.ui.theme.LiquidGlassPreset
+import com.lastwave.app.ui.theme.LocalLiquidGlass
+import com.lastwave.app.ui.theme.LocalLiquidGlassBackdrop
+import com.lastwave.app.ui.theme.isLiquidGlassBackdropSupported
+import com.lastwave.app.ui.theme.liquidGlassChrome
+import com.lastwave.app.ui.theme.liquidGlassContainerColor
 import kotlin.math.roundToInt
 
 /**
@@ -66,19 +72,28 @@ fun VolumeSlider(
     val displayFraction = volume.coerceIn(0f, 1f)
     val scrubHaptics = rememberScrubHaptics()
 
+    // Visual style arbitration: Liquid Glass vs Frost Glass vs Compose M3
+    val isGlassActive = LocalLiquidGlass.current &&
+        isLiquidGlassBackdropSupported() &&
+        LocalLiquidGlassBackdrop.current != null
+
     val activeTrackColor = when {
+        isGlassActive -> Color.White.copy(alpha = 0.95f)
         isTranslucent -> Color.White
         else -> primaryColor.ensureLuminousForDarkBackground(0.38f)
     }
     val inactiveTrackColor = when {
+        isGlassActive -> Color.White.copy(alpha = 0.20f)
         isTranslucent -> Color.White.copy(alpha = 0.24f)
         else -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.60f)
     }
     val thumbColor = when {
+        isGlassActive -> Color.White
         isTranslucent -> Color.White
         else -> primaryColor.ensureLuminousForDarkBackground(0.38f)
     }
     val iconColor = when {
+        isGlassActive -> Color.White.copy(alpha = 0.90f)
         isTranslucent -> Color.White.copy(alpha = 0.85f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.92f)
     }
@@ -86,10 +101,33 @@ fun VolumeSlider(
     val interactionSource = remember { MutableInteractionSource() }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        val containerShape = RoundedCornerShape(100)
         Row(
             modifier = modifier
                 .fillMaxWidth()
                 .height(44.dp)
+                .then(
+                    if (isGlassActive) {
+                        Modifier.liquidGlassChrome(
+                            containerShape,
+                            LocalLiquidGlass.current,
+                            LiquidGlassPreset.PlayerControls,
+                            interactionSource = interactionSource,
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .then(
+                    if (isGlassActive) {
+                        Modifier.background(
+                            liquidGlassContainerColor(Color.White.copy(alpha = 0.08f)),
+                            containerShape,
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -50,7 +50,6 @@ import com.lastwave.app.data.music.YouTubeMusicTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import androidx.compose.material3.Surface
 
 /** Fixed slots keep the carousel still while the one-page preview arrives. */
 @Composable

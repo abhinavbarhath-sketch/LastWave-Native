@@ -1,10 +1,15 @@
 package com.lastwave.app.ui.settings
 
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lastwave.app.data.backup.BackupRepository
 import com.lastwave.app.data.backup.RestoreResult
 import com.lastwave.app.data.generate.GenerateRepository
+import com.lastwave.app.data.local.AccentMode
+import com.lastwave.app.data.local.ThemeMode
+import com.lastwave.app.data.local.AppIcon
+import com.lastwave.app.data.local.SavedAccentPreset
 import com.lastwave.app.data.local.AppLanguage
 import com.lastwave.app.data.local.EqualizerSettings
 import com.lastwave.app.data.local.MiscSettings
@@ -351,6 +356,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     val theme: StateFlow<ThemeUiState> = themeRepository.uiState
+    val savedAccentPresets: StateFlow<List<SavedAccentPreset>> = themeRepository.savedAccentPresets
 
     val misc: StateFlow<MiscSettings> = settingsPreferences.settings
         .withSettingsFallback("misc preferences", MiscSettings())
@@ -628,9 +634,31 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    // ── Feedback ──
+    // ── Appearance (§8.2 / §8.3 / §8.4) ──
 
+    fun setThemeMode(mode: ThemeMode) = launchSettingsAction("update theme mode") { themeRepository.setThemeMode(mode) }
+    fun setLastWaveTheme(enabled: Boolean) = launchSettingsAction("update LastWave signature theme") { themeRepository.setLastWaveTheme(enabled) }
+    fun setAppIcon(icon: AppIcon) = launchSettingsAction("update app icon") { themeRepository.setAppIcon(icon) }
+    fun setAmoled(enabled: Boolean) = launchSettingsAction("update AMOLED mode") { themeRepository.setAmoled(enabled) }
+    fun setLegacyColors(enabled: Boolean) = launchSettingsAction("update legacy colors") { themeRepository.setLegacyColors(enabled) }
+    fun setLiquidGlass(enabled: Boolean) = launchSettingsAction("update Liquid Glass") { themeRepository.setLiquidGlass(enabled) }
+    fun setMd3NavBar(enabled: Boolean) = launchSettingsAction("update MD3 Navigation Bar") { themeRepository.setMd3NavBar(enabled) }
+    fun setHideNavTabs(enabled: Boolean) = launchSettingsAction("update Hide Navigation Tabs") { themeRepository.setHideNavTabs(enabled) }
     fun setUiHaptics(enabled: Boolean) = launchSettingsAction("update Haptic Feedback") { themeRepository.setUiHaptics(enabled) }
+    fun setAccentMode(mode: AccentMode) = launchSettingsAction("update accent mode") { themeRepository.setMode(mode) }
+    fun setManualAccent(color: Color) = launchSettingsAction("update accent color") { themeRepository.setManualAccent(color) }
+    fun saveAccentPreset(name: String, hex: String) = launchSettingsAction("save accent preset") {
+        themeRepository.saveAccentPreset(SavedAccentPreset(name.trim(), hex))
+    }
+    fun deleteAccentPreset(name: String) = launchSettingsAction("delete accent preset") {
+        themeRepository.deleteAccentPreset(name)
+    }
+    fun setDynamicNowPlaying(enabled: Boolean) = launchSettingsAction("update dynamic theme") { themeRepository.setDynamicNowPlaying(enabled) }
+    fun setUseCustomFont(enabled: Boolean) = launchSettingsAction("update the app font") { settingsPreferences.setUseCustomFont(enabled) }
+    fun setUseBoldFont(enabled: Boolean) = launchSettingsAction("update font weight") { settingsPreferences.setUseBoldFont(enabled) }
+    fun setCollapsingNavBar(enabled: Boolean) = launchSettingsAction("update nav bar collapse") { settingsPreferences.setCollapsingNavBar(enabled) }
+    fun setLegacyTrackMenu(enabled: Boolean) = launchSettingsAction("update classic song menu") { settingsPreferences.setLegacyTrackMenu(enabled) }
+    fun setMenuBlur(enabled: Boolean) = launchSettingsAction("update menu blur") { settingsPreferences.setMenuBlur(enabled) }
     fun setPreferLosslessStreaming(enabled: Boolean) = launchSettingsAction("update streaming preference") { settingsPreferences.setPreferLosslessStreaming(enabled) }
     fun setHiResStart(mode: com.lastwave.app.data.local.HiResStart) = launchSettingsAction("update hi-res start") { settingsPreferences.setHiResStart(mode) }
     fun setWifiStreamingQuality(quality: Int) = launchSettingsAction("update Wi-Fi streaming quality") { settingsPreferences.setWifiStreamingQuality(quality) }
@@ -1182,6 +1210,9 @@ class SettingsViewModel @Inject constructor(
         launchSettingsAction("update now playing monet color") {
             settingsPreferences.setNowPlayingMonetMode(mode)
         }
+    fun setNowPlayingMediaGlassEnabled(enabled: Boolean) = launchSettingsAction("update now playing media glass") {
+        settingsPreferences.setNowPlayingMediaGlassEnabled(enabled)
+    }
     fun setNowPlayingMonetColorHex(hex: String) =
         launchSettingsAction("update now playing custom monet color") {
             settingsPreferences.setNowPlayingMonetColorHex(hex)

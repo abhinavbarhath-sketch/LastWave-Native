@@ -80,6 +80,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.ui.layout.onSizeChanged
+import com.lastwave.app.ui.theme.liquidGlassSource
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
@@ -353,9 +354,23 @@ fun FeedScreen(
             )
         }
 
+        // Liquid glass: the feed scrolls *under* the header so the glass has
+        // real content to frost and refract. Previously the header sat above
+        // the list in a Column and sampled only its own flat background, so
+        // it read as a tinted bar. The list is the backdrop source and the
+        // header a sibling on top of it (never inside it: no self-capture).
+        // Without glass (or on the transparent Podcasts hero) the list keeps
+        // starting below the header exactly as before.
+        val feedGlass = com.lastwave.app.ui.theme.isLiquidGlassBackdropSupported() && !isPodcastsActive
+        val feedBackgroundColor = MaterialTheme.colorScheme.background
+        val feedBackdrop = com.lastwave.app.ui.theme.rememberLayerBackdrop {
+            drawRect(feedBackgroundColor)
+            drawContent()
+        }
+        val useFeedGlass = feedGlass && feedBackdrop != null
         var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
         val topBarHeight = with(androidx.compose.ui.platform.LocalDensity.current) { topBarHeightPx.toDp() }
-        val listTopInset = 0.dp
+        val listTopInset = if (useFeedGlass) topBarHeight else 0.dp
         val feedCornerDensity = androidx.compose.ui.platform.LocalDensity.current
         val feedCornerInsetPx = with(feedCornerDensity) { 8.dp.toPx() }
         val feedCornerRadiusPx = with(feedCornerDensity) { 28.dp.toPx() }
@@ -382,7 +397,14 @@ fun FeedScreen(
                 },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = topBarHeight),
+                    .padding(top = if (useFeedGlass) 0.dp else topBarHeight)
+                    .then(
+                        if (useFeedGlass && feedBackdrop != null) {
+                            Modifier.liquidGlassSource(feedBackdrop)
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 if (state.isLoading && !state.isChipActive) {
                 Box(Modifier.padding(top = listTopInset)) { FeedLoadingSkeleton() }
@@ -729,7 +751,6 @@ fun FeedScreen(
                 }
 
                 val hasAnyFeedSections = showSynthetic || allContainerKeys.isNotEmpty()
-                val feedBackgroundColor = MaterialTheme.colorScheme.background
 
                 LazyColumn(
                     state = listState,
@@ -1636,6 +1657,9 @@ fun FeedScreen(
             }
         }
 
+            // Glass header on top of the feed, with the pinned YTM chip row
+            // under it in its original opaque style (not part of the glass).
+            val chipStripColor = MaterialTheme.colorScheme.background
             Column(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -1646,6 +1670,7 @@ fun FeedScreen(
                 title = stringResource(R.string.app_name),
                 titleContent = { LastWaveBrand() },
                 containerColor = if (isPodcastsActive) Color.Transparent else Color.Unspecified,
+                backdrop = if (useFeedGlass) feedBackdrop else null,
                 actions = {
                     HeaderActionIcon(Icons.Rounded.Search, "Search", onOpenSearch)
                     IconButton(onClick = onOpenSettings) {
@@ -1654,8 +1679,12 @@ fun FeedScreen(
                 },
             )
             if (state.homeChips.isNotEmpty()) {
+                // Page-coloured strip so the feed scrolling under the glass
+                // never shows through around the chips (looks as before).
                 Box(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (useFeedGlass) Modifier.background(chipStripColor) else Modifier),
                 ) {
                     PinnedChipsBar(
                         chips = state.homeChips,

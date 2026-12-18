@@ -45,6 +45,11 @@ class FuzzyMatcherTest {
         val found = results.any { it.entry.id == "audio.loudness_normalization" }
         assertThat(found).isTrue()
 
+        // "amoled" matches "Pure Black AMOLED"
+        val amoledResults = FuzzyMatcher.search("amoled", allEntries)
+        assertThat(amoledResults).isNotEmpty()
+        assertThat(amoledResults.first().entry.id).isEqualTo("appearance.amoled")
+
         // "loudness" matches "Loudness Normalization"
         val loudnessResults = FuzzyMatcher.search("loudness", allEntries)
         assertThat(loudnessResults).isNotEmpty()

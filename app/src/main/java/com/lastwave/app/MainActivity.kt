@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import com.lastwave.app.data.local.AppIconManager
 import com.lastwave.app.data.repository.LastFmAuthCallbackCoordinator
 import com.lastwave.app.ui.navigation.LastWaveNavHost
 import com.lastwave.app.ui.navigation.Screen
@@ -73,6 +74,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
     private var lastForegroundSyncElapsedMs = 0L
 
     private var launchSplash by mutableStateOf<SplashScreenViewProvider?>(null)
+    private val launchIcon by lazy { AppIconManager.currentIcon(this) }
 
     private val audioPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
         if (isGranted) {
@@ -119,13 +121,14 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         StartupTrail.mark("activity.onCreate.start")
-        setTheme(R.style.Theme_LastWave_Splash)
+        setTheme(launchIcon.splashThemeRes)
         // Must be called before super.onCreate() and before setContent().
         val splashScreen = runCatching { installSplashScreen() }
             .onFailure { android.util.Log.e(STARTUP_TAG, "Splash compatibility layer unavailable", it) }
             .getOrNull()
         val restoredState = sanitizeSavedState(savedInstanceState)
         super.onCreate(restoredState)
+        AppIconManager.updateSplashTheme(this, launchIcon)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // Adopt choices made via system Settings -> App languages so the
@@ -230,7 +233,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
                     val navController = rememberNavController()
                     val backStackEntry by navController.currentBackStackEntryAsState()
                     val currentRoute = backStackEntry?.destination?.route
-                    val hasBottomNavigation = currentRoute == Screen.MainShell.route
+                    val hasBottomNavigation = currentRoute == Screen.MainShell.route && !themeState.hideNavTabs
                     val isJamScreen = currentRoute == Screen.Jam.route || currentRoute?.startsWith("jam") == true
                     val isWrappedScreen = currentRoute == Screen.Wrapped.route
 
@@ -247,10 +250,12 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
                     ) {
                         LaunchBrandHost(
                             splash = launchSplash,
+                            appIcon = launchIcon,
                             hasHeader = currentRoute == Screen.MainShell.route,
                         ) {
                             PlayerHost(
                                 hasBottomNavigation = hasBottomNavigation,
+                                material3NavigationEnabled = themeState.md3NavBar,
                                 hideMiniPlayer = isJamScreen || isWrappedScreen || currentRoute == Screen.DesktopRemote.route,
                                 webContentScreen = isWebLoginScreen,
                             ) {
@@ -514,6 +519,16 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         var hasPromptedAudioThisSession = false
     }
 }
+
+// Manifest themes let Android draw the selected icon before the process starts.
+@AndroidEntryPoint
+class MainShellActivityDesktop : MainShellActivity()
+
+@AndroidEntryPoint
+class MainShellActivityWhite : MainShellActivity()
+
+@AndroidEntryPoint
+class MainShellActivityBlack : MainShellActivity()
 
 /** Legacy alias class retained for backwards compatibility with any explicit intents. */
 @AndroidEntryPoint

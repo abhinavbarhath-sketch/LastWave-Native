@@ -81,19 +81,21 @@ internal fun BinauralCircleScreen(
 
     GlassHeaderLayout(
         modifier = Modifier.fillMaxSize(),
-        header = { headerModifier ->
+        header = { headerModifier, headerBackdrop ->
             ExpressiveHeader(
                 title = "8D & Binaural",
                 onBack = onBack,
+                backdrop = headerBackdrop,
                 modifier = headerModifier,
             )
         },
-    ) {
+    ) { topInset ->
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .padding(top = topInset)
                 .padding(horizontal = 20.dp),
         ) {
             Spacer(Modifier.height(8.dp))

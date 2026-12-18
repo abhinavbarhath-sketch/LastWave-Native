@@ -1,8 +1,21 @@
 package com.lastwave.app.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
+/** app.css: --radius: 20px; --radius-sm: 12px; --radius-xs: 8px */
+val LastWaveShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp),
+)
+
+/** Beyond Material3's standard 5-step Shapes() scale — for hero-style
+ *  containers (the Home stats card) that should read as a single, large,
+ *  continuous surface rather than a boxy web-style card. */
 val ExpressiveHeroShape = RoundedCornerShape(32.dp)
 val ExpressivePillShape = RoundedCornerShape(percent = 50)
 val HeroInnerShape = RoundedCornerShape(24.dp)

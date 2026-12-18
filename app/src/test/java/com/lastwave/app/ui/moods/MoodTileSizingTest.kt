@@ -10,9 +10,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.Typography
 import com.google.common.truth.Truth.assertThat
 import com.lastwave.app.ui.feed.cards.CardTokens
+import com.lastwave.app.ui.theme.SystemTypography
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -24,7 +24,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [33], manifest = Config.NONE, application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MoodTileSizingTest {
-    private val labelStyle = Typography().titleSmall.copy(
+    private val labelStyle = SystemTypography.titleSmall.copy(
         fontSize = CardTokens.titleFontSize,
         lineHeight = CardTokens.titleLineHeight,
         fontWeight = FontWeight.Medium,

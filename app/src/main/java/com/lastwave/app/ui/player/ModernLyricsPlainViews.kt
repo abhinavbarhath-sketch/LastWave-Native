@@ -108,6 +108,11 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextLayoutResult
 import com.lastwave.app.R
+import com.lastwave.app.ui.theme.LocalLiquidGlass
+import com.lastwave.app.ui.theme.LiquidGlassPreset
+import com.lastwave.app.ui.theme.LiquidGlassSurface
+import com.lastwave.app.ui.theme.liquidGlassChrome
+import com.lastwave.app.ui.theme.liquidGlassContainerColor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
@@ -218,7 +223,11 @@ internal fun ModernPlainLyricsView(
             Text(
                 text = plainLyrics,
                 style = MaterialTheme.typography.bodyLarge.copy(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
+                    fontFamily = if (MaterialTheme.typography.bodyLarge.fontFamily != androidx.compose.ui.text.font.FontFamily.Default) {
+                        com.lastwave.app.ui.theme.lyricsBackingFontFamily(com.lastwave.app.ui.theme.LocalUseBoldFont.current)
+                    } else {
+                        androidx.compose.ui.text.font.FontFamily.Default
+                    },
                     fontSize = (28f * lyricsFontScale).sp,
                     lineHeight = (40f * lyricsFontScale).sp,
                     fontWeight = FontWeight.Bold,

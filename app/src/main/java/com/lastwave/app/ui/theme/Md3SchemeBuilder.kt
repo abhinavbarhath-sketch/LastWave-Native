@@ -14,8 +14,6 @@ import com.google.android.material.color.utilities.TonalPalette
 import com.google.android.material.color.utilities.Variant
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import androidx.compose.foundation.background
-import androidx.compose.material3.Surface
 
 /**
  * Builds Material Design 3 color schemes using the SchemeNeutral (reduced-chroma)
@@ -258,41 +256,42 @@ object Md3SchemeBuilder {
 
     /** Full dynamic dark scheme, seeded from [hex]. */
     @Suppress("UNUSED_PARAMETER")
-    fun buildScheme(hex: String, amoled: Boolean, useLegacyColors: Boolean = false): ColorScheme =
-        buildDarkScheme(hex, amoled, useLegacyColors)
+    fun buildScheme(hex: String, amoled: Boolean, liquidGlass: Boolean = false, useLegacyColors: Boolean = false): ColorScheme =
+        buildDarkScheme(hex, amoled, liquidGlass, useLegacyColors)
 
     /** Dark scheme, seeded from [hex]. */
     @Suppress("UNUSED_PARAMETER")
-    fun buildDarkScheme(hex: String, amoled: Boolean, useLegacyColors: Boolean = false): ColorScheme {
+    fun buildDarkScheme(hex: String, amoled: Boolean, liquidGlass: Boolean = false, useLegacyColors: Boolean = false): ColorScheme {
         val darkScheme = generateDynamicScheme(hex, isDark = true).toComposeColorScheme(useLegacyColors)
         return if (amoled) applyAmoledTheme(darkScheme) else darkScheme
     }
 
     /** Full dynamic light scheme, seeded from [hex]. */
     @Suppress("UNUSED_PARAMETER")
-    fun buildLightScheme(hex: String): ColorScheme =
+    fun buildLightScheme(hex: String, liquidGlass: Boolean = false): ColorScheme =
         generateDynamicScheme(hex, isDark = false).toComposeColorScheme()
 
     /** Pure grayscale dark scheme. */
     @Suppress("UNUSED_PARAMETER")
-    fun buildMonochromeScheme(amoled: Boolean, useLegacyColors: Boolean = false): ColorScheme =
-        buildMonochromeDarkScheme(amoled, useLegacyColors)
+    fun buildMonochromeScheme(amoled: Boolean, liquidGlass: Boolean = false, useLegacyColors: Boolean = false): ColorScheme =
+        buildMonochromeDarkScheme(amoled, liquidGlass, useLegacyColors)
 
     /** Pure grayscale dark scheme. */
     @Suppress("UNUSED_PARAMETER")
-    fun buildMonochromeDarkScheme(amoled: Boolean, useLegacyColors: Boolean = false): ColorScheme =
-        buildDarkScheme("#777777", amoled, useLegacyColors)
+    fun buildMonochromeDarkScheme(amoled: Boolean, liquidGlass: Boolean = false, useLegacyColors: Boolean = false): ColorScheme =
+        buildDarkScheme("#777777", amoled, liquidGlass, useLegacyColors)
 
     /** Pure grayscale light scheme. */
     @Suppress("UNUSED_PARAMETER")
-    fun buildMonochromeLightScheme(): ColorScheme =
-        buildLightScheme("#777777")
+    fun buildMonochromeLightScheme(liquidGlass: Boolean = false): ColorScheme =
+        buildLightScheme("#777777", liquidGlass)
 
     /**
      * LastWave Signature Dark Scheme built specifically around the official app logo colors.
      */
     fun buildLastWaveDarkScheme(
         amoled: Boolean,
+        @Suppress("UNUSED_PARAMETER") liquidGlass: Boolean = false,
         useLegacyColors: Boolean = false,
     ): ColorScheme {
         val brandLime = Color(0xFFC9FB00)
@@ -350,7 +349,7 @@ object Md3SchemeBuilder {
     /**
      * LastWave Signature Light Scheme built around the official app logo colors.
      */
-    fun buildLastWaveLightScheme(): ColorScheme {
+    fun buildLastWaveLightScheme(@Suppress("UNUSED_PARAMETER") liquidGlass: Boolean = false): ColorScheme {
         val brandLime = Color(0xFFC9FB00)
         val darkTeal = Color(0xFF012226)
 

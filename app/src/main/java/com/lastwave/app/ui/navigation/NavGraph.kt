@@ -454,6 +454,7 @@ private fun RootNavHost(navController: NavHostController) {
                     onOpenCompanion = { navController.navigate(Screen.DesktopRemote.route) },
                     onOpenSoundQuality = { navController.navigate(Screen.SoundQuality.route) },
                     onOpenBinauralCircle = { navController.navigate(Screen.BinauralCircle.route) },
+                    onOpenDspChain = { navController.navigate(Screen.DspChain.route) },
                 )
             }
         }

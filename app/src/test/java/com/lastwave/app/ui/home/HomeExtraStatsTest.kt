@@ -21,6 +21,7 @@ import com.lastwave.app.data.repository.HomeTrack
 import com.lastwave.app.data.repository.LocalStatsRepository
 import com.lastwave.app.data.repository.RecentTracksPage
 import com.lastwave.app.data.repository.ScrobbleRepository
+import com.lastwave.app.data.repository.ThemeRepository
 import com.lastwave.app.data.scrobbler.ExtraScrobblerPreferences
 import com.lastwave.app.data.scrobbler.ExtraScrobblers
 import com.lastwave.app.data.scrobbler.ExtraService
@@ -118,6 +119,7 @@ class HomeExtraStatsTest {
         localStatsRepository = local,
         tasteProfileProvider = taste,
         sessionPreferences = sessions,
+        themeRepository = mockk<ThemeRepository>(relaxed = true),
         settingsPreferences = settings,
         scrobbleRepository = submissions,
         artworkRepository = mockk<ArtworkRepository>(relaxed = true),

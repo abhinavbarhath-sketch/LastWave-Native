@@ -551,6 +551,174 @@ object SettingsSearchIndex {
             // ==========================================
             add(
                 SettingsEntry(
+                    id = "appearance.theme_mode",
+                    title = "Theme Mode",
+                    subtitle = "Select System default, Light theme, or Dark theme",
+                    keywords = listOf(
+                        "theme", "dark mode", "light mode", "system theme", "night mode", "day mode",
+                        "appearance", "color scheme", "style"
+                    ),
+                    icon = Icons.Rounded.Contrast,
+                    iconContainer = { MaterialTheme.colorScheme.primaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onPrimaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Appearance",
+                    type = EntryType.THEME_SELECTOR,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "appearance.app_icon",
+                    title = "App Icon",
+                    subtitle = "Choose your home screen & in-app logo",
+                    keywords = listOf(
+                        "app icon", "logo", "desktop logo", "white logo", "black logo", "launcher", "icon", "theme"
+                    ),
+                    icon = Icons.Rounded.Apps,
+                    iconContainer = { MaterialTheme.colorScheme.primaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onPrimaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Appearance",
+                    type = EntryType.ACTION,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "appearance.lastwave_theme",
+                    title = "LastWave Signature Theme",
+                    subtitle = "Bespoke logo palette with Electric Lime and Obsidian Teal",
+                    keywords = listOf(
+                        "lastwave theme", "brand theme", "special theme", "logo theme", "lime",
+                        "teal", "obsidian", "electric lime", "iconic theme", "brand colors"
+                    ),
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconContainer = { MaterialTheme.colorScheme.primaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onPrimaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Appearance",
+                    type = EntryType.TOGGLE,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "appearance.amoled",
+                    title = "Pure Black AMOLED",
+                    subtitle = "Pitch black surfaces for OLED and AMOLED screens to save battery",
+                    keywords = listOf(
+                        "amoled", "oled", "pure black", "pitch black", "true black", "battery saver",
+                        "dark mode", "contrast"
+                    ),
+                    icon = Icons.Rounded.Contrast,
+                    iconContainer = { MaterialTheme.colorScheme.tertiaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onTertiaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Appearance",
+                    type = EntryType.TOGGLE,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "appearance.legacy_track_menu",
+                    title = "Use Classic Song Menu",
+                    subtitle = "Use the classic card-based song options menu instead of the redesigned sheet",
+                    keywords = listOf(
+                        "classic song menu", "legacy track menu", "old song menu", "3 dots menu", "context menu", "track menu"
+                    ),
+                    icon = Icons.Rounded.MoreVert,
+                    iconContainer = { MaterialTheme.colorScheme.secondaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onSecondaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Navigation & menus",
+                    type = EntryType.TOGGLE,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "appearance.dynamic_color",
+                    title = "Dynamic Color (Material You)",
+                    subtitle = "Match UI accent colors to wallpaper and system palette",
+                    keywords = listOf(
+                        "dynamic color", "material you", "monet", "wallpaper color", "system colors",
+                        "adaptive color", "android 12 color"
+                    ),
+                    icon = Icons.Rounded.Palette,
+                    iconContainer = { MaterialTheme.colorScheme.primaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onPrimaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Appearance",
+                    type = EntryType.TOGGLE,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "appearance.liquid_glass",
+                    title = "Liquid Glass",
+                    subtitle = "Dynamic translucent frosted glass backgrounds and blur effects",
+                    keywords = listOf(
+                        "liquid glass", "glassmorphism", "blur", "frosted glass", "translucent",
+                        "acrylic", "transparency", "visual effect"
+                    ),
+                    icon = Icons.Rounded.BubbleChart,
+                    iconContainer = { MaterialTheme.colorScheme.primaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onPrimaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Appearance",
+                    type = EntryType.TOGGLE,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "appearance.md3_nav_bar",
+                    title = "Material 3 Navigation Bar",
+                    subtitle = "Compact floating dock with a label beside the selected icon",
+                    keywords = listOf(
+                        "md3", "material 3", "navigation bar", "bottom bar", "nav bar",
+                        "dock", "floating dock", "full width nav"
+                    ),
+                    icon = Icons.Rounded.Apps,
+                    iconContainer = { MaterialTheme.colorScheme.tertiaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onTertiaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Appearance",
+                    type = EntryType.TOGGLE,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "appearance.dynamic_now_playing",
+                    title = "Dynamic Now Playing Screen",
+                    subtitle = "Adaptive color background on the now playing screen driven by album art",
+                    keywords = listOf(
+                        "dynamic now playing", "player screen", "adaptive background", "album art color",
+                        "gradient player", "now playing theme", "cover art color"
+                    ),
+                    icon = Icons.Rounded.Album,
+                    iconContainer = { MaterialTheme.colorScheme.tertiaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onTertiaryContainer },
+                    parentTab = SettingsTab.NOW_PLAYING,
+                    section = "Now Playing",
+                    type = EntryType.TOGGLE,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "appearance.app_font",
+                    title = "App Font",
+                    subtitle = "Toggle between system font and custom typography",
+                    keywords = listOf(
+                        "font", "typeface", "typography", "text style", "custom font", "app font",
+                        "lettering", "outfit font"
+                    ),
+                    icon = Icons.Rounded.TextFields,
+                    iconContainer = { MaterialTheme.colorScheme.secondaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onSecondaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Appearance",
+                    type = EntryType.TOGGLE,
+                )
+            )
+            add(
+                SettingsEntry(
                     id = "appearance.ui_haptics",
                     title = "Haptic Feedback",
                     subtitle = "Vibrate on taps, buttons, toggles and gestures",
@@ -585,6 +753,23 @@ object SettingsSearchIndex {
             )
             add(
                 SettingsEntry(
+                    id = "appearance.accent_preset",
+                    title = "Accent Color & Palette",
+                    subtitle = "Pick presets, monochrome palette, or custom color wheel",
+                    keywords = listOf(
+                        "accent", "color", "palette", "monochrome", "color wheel", "hex",
+                        "custom color", "theme color", "tint"
+                    ),
+                    icon = Icons.Rounded.Palette,
+                    iconContainer = { MaterialTheme.colorScheme.primaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onPrimaryContainer },
+                    parentTab = SettingsTab.APPEARANCE,
+                    section = "Accent Color",
+                    type = EntryType.ACCENT_PICKER,
+                )
+            )
+            add(
+                SettingsEntry(
                     id = "now_playing.background_style",
                     title = "Now Playing Background",
                     subtitle = "Choose Fluid Artwork, Static Blur, Monet Dynamic Color, Solid Surface, or Monet Colors",
@@ -598,6 +783,23 @@ object SettingsSearchIndex {
                     parentTab = SettingsTab.NOW_PLAYING,
                     section = "Now Playing",
                     type = EntryType.ACTION,
+                )
+            )
+            add(
+                SettingsEntry(
+                    id = "now_playing.media_glass",
+                    title = "Liquid Glass for videos & Canvas",
+                    subtitle = "Use Liquid Glass in Now Playing over videos and Canvas, even when app-wide glass is off",
+                    keywords = listOf(
+                        "liquid glass", "video glass", "canvas glass", "spotify canvas",
+                        "music video", "automatic glass", "now playing glass"
+                    ),
+                    icon = Icons.Rounded.BubbleChart,
+                    iconContainer = { MaterialTheme.colorScheme.primaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onPrimaryContainer },
+                    parentTab = SettingsTab.NOW_PLAYING,
+                    section = "Background & Colors",
+                    type = EntryType.TOGGLE,
                 )
             )
             add(

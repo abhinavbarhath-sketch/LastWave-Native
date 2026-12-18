@@ -42,8 +42,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
-import androidx.compose.foundation.background
-import androidx.compose.ui.draw.clip
 
 /** Wall-clock time shown to the user for "try again at ...". */
 fun formatRetryClock(ms: Long): String =
