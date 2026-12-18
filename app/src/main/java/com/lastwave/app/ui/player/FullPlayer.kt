@@ -327,7 +327,6 @@ import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
 import com.lastwave.app.data.repository.pickArtworkAccent
-import com.lastwave.app.ui.theme.Backdrop
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -1126,15 +1125,15 @@ internal fun FullPlayer(
                 )
                 Box(Modifier.fillMaxSize().background(mediaContrast))
             }
-            if (showFullBleed) {
-                val isTallCanvas = remember(activeCanvas, canvasAspect, canvasGradientBlurEnabled) {
-                    if (canvasGradientBlurEnabled || activeCanvas == null) false
-                    else if (canvasAspect > 0f) {
-                        canvasAspect <= 0.72f
-                    } else {
-                        activeCanvas.source == com.lastwave.app.data.canvas.CanvasSource.SPOTIFY
-                    }
+            val isTallCanvas = remember(activeCanvas, canvasAspect, canvasGradientBlurEnabled) {
+                if (canvasGradientBlurEnabled || activeCanvas == null) false
+                else if (canvasAspect > 0f) {
+                    canvasAspect <= 0.72f
+                } else {
+                    activeCanvas.source == com.lastwave.app.data.canvas.CanvasSource.SPOTIFY
                 }
+            }
+            if (showFullBleed) {
                 val heroCover =
                     if (canvasCover >= 0.95f) 0f else (1f - canvasCover).coerceIn(0f, 1f)
                     Box(
