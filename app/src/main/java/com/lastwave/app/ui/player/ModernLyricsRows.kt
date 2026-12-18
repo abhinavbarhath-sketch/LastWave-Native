@@ -297,7 +297,7 @@ internal class LyricsRowBlurCache(private val maximum: Float) {
     } else null
 
     fun effect(radius: Float): BlurEffect? =
-        if (maximum <= 0f) null else effects?.get((radius / maximum * 128f).roundToInt().coerceIn(0, 128))
+        if (maximum <= 0f || radius < 0.5f) null else effects?.get((radius / maximum * 128f).roundToInt().coerceIn(1, 128))
 
     fun fallbackAlpha(radius: Float): Float =
         if (effects == null) 1f - (radius / 40f).coerceIn(0f, 0.4f) else 1f

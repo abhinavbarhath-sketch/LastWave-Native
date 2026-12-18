@@ -71,7 +71,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lastwave.app.R
 import com.lastwave.app.ui.common.ExpressiveInlineLoadingIndicator
-import com.lastwave.app.ui.theme.LocalUseBoldFont
 import com.lastwave.app.util.FileExportHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -101,7 +100,6 @@ fun SharePreviewScreen(
     }
 
     val isCoverSelected = selectedSwatchColor == ColorContrastHelper.SWATCH_COVER_ART && selectedMode == CardMode.Lyrics
-    val boldFont = LocalUseBoldFont.current
 
     // Build specification for renderer
     val spec = remember(
@@ -111,7 +109,6 @@ fun SharePreviewScreen(
         artworkResolution,
         selectedSwatchColor,
         isCoverSelected,
-        boldFont,
     ) {
         val derived = ColorContrastHelper.deriveTextColors(selectedSwatchColor, isCoverScrim = isCoverSelected)
         val hasRtl = selectedLines.any { it.isRtl }
@@ -126,7 +123,6 @@ fun SharePreviewScreen(
             derivedColors = derived,
             isCoverBackground = isCoverSelected,
             isRtl = hasRtl,
-            boldFont = boldFont,
             targetWidth = ShareCardRenderer.BASE_WIDTH,
             scaleFactor = 0.50f, // Scaled for fast live preview
         )

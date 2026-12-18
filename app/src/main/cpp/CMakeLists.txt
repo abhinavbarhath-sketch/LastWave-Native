@@ -56,6 +56,12 @@ add_library(
     DirectOutputStream.cpp
     QualcommDirectBridge.cpp
     DspProcessor.cpp
+    DspGraph.cpp
+    ConvolverNode.cpp
+    DynamicsNodes.cpp
+    ColorationNodes.cpp
+    AdvancedNodes.cpp
+    VdcParser.cpp
     ParametricEq.cpp
     ParametricEqBridge.cpp
     NativeBridge.cpp

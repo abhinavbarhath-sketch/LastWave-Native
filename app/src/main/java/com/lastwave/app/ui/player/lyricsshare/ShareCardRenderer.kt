@@ -20,7 +20,6 @@ import android.text.TextPaint
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import com.lastwave.app.R
-import com.lastwave.app.ui.theme.BOLD_FONT_BOOST
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -183,8 +182,6 @@ object ShareCardRenderer {
         scale: Float,
         maxAllowedHeight: Int,
     ): LayoutPlan {
-        val boost = if (spec.boldFont) BOLD_FONT_BOOST else 0f
-
         val topPadding = (60 * scale).roundToInt()
         val bottomPadding = (60 * scale).roundToInt()
         val footerHeight = (64 * scale).roundToInt()
@@ -196,14 +193,14 @@ object ShareCardRenderer {
             val textWidth = (contentWidth - thumbSize - textGap).coerceAtLeast(100)
 
             val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                applyFlex(context, 700f + boost, 24f)
+                applyFlex(context, 700f, 24f)
                 textSize = BASE_TITLE_FONT_SIZE * scale
                 color = spec.derivedColors.lyricsTextColor
             }
             val titleLayout = createStaticLayout(spec.title, titlePaint, textWidth, spec.isRtl, 1.15f)
 
             val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                applyFlex(context, 520f + boost, 16f)
+                applyFlex(context, 520f, 16f)
                 textSize = BASE_ARTIST_FONT_SIZE * scale
                 color = spec.derivedColors.secondaryTextColor
             }
@@ -222,7 +219,7 @@ object ShareCardRenderer {
 
             while (fontSize >= floor) {
                 val lyricPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                    applyFlex(context, 760f + boost, 40f)
+                    applyFlex(context, 760f, 40f)
                     textSize = fontSize
                     color = spec.derivedColors.lyricsTextColor
                 }
@@ -260,14 +257,14 @@ object ShareCardRenderer {
             val heroToTitle = (28 * scale).roundToInt()
 
             val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                applyFlex(context, 700f + boost, 24f)
+                applyFlex(context, 700f, 24f)
                 textSize = BASE_TITLE_FONT_SIZE * scale
                 color = spec.derivedColors.lyricsTextColor
             }
             val titleLayout = createStaticLayout(spec.title, titlePaint, contentWidth, spec.isRtl, 1.15f)
 
             val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                applyFlex(context, 520f + boost, 16f)
+                applyFlex(context, 520f, 16f)
                 textSize = BASE_ARTIST_FONT_SIZE * scale
                 color = spec.derivedColors.secondaryTextColor
             }
@@ -284,7 +281,7 @@ object ShareCardRenderer {
 
             while (fontSize >= floor) {
                 val lyricPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                    applyFlex(context, 760f + boost, 40f)
+                    applyFlex(context, 760f, 40f)
                     textSize = fontSize
                     color = spec.derivedColors.lyricsTextColor
                 }

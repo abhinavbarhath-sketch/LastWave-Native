@@ -106,11 +106,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextLayoutResult
 import com.lastwave.app.R
-import com.lastwave.app.ui.theme.LocalLiquidGlass
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.LiquidGlassSurface
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
@@ -442,15 +437,10 @@ fun ModernLyricsPanel(
                             }
                             // Shared style instances drawn by every row below.
                             val currentTextStyle = LocalTextStyle.current
-                            // App font on: dedicated heavy lyric cuts of the
-                            // variable font. App font off: the system font,
-                            // whose Bold is a real weight.
-                            val useAppFont = MaterialTheme.typography.bodyLarge.fontFamily != androidx.compose.ui.text.font.FontFamily.Default
-                            val boldFont = com.lastwave.app.ui.theme.LocalUseBoldFont.current
                             val themeSpec = remember(lyricsStyle) { lyricsStyle.toThemeSpec() }
-                            val chosenLeadFont = themeSpec.fontFamily ?: if (useAppFont) com.lastwave.app.ui.theme.lyricsLeadFontFamily(boldFont) else androidx.compose.ui.text.font.FontFamily.Default
-                            val chosenBackingFont = themeSpec.fontFamily ?: if (useAppFont) com.lastwave.app.ui.theme.lyricsBackingFontFamily(boldFont) else androidx.compose.ui.text.font.FontFamily.Default
-                            val karaokeNormalStyle = remember(currentTextStyle, isAppleMusic, isWordSynced, effectiveFontScale, useAppFont, boldFont, lyricsStyle) {
+                            val chosenLeadFont = themeSpec.fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default
+                            val chosenBackingFont = themeSpec.fontFamily ?: androidx.compose.ui.text.font.FontFamily.Default
+                            val karaokeNormalStyle = remember(currentTextStyle, isAppleMusic, isWordSynced, effectiveFontScale, lyricsStyle) {
                                 val baseSize = (if (isAppleMusic) 30f else if (isWordSynced) 34f else 32f) * effectiveFontScale * themeSpec.fontSizeMultiplier
                                 currentTextStyle.copy(
                                     fontFamily = chosenLeadFont,
@@ -461,7 +451,7 @@ fun ModernLyricsPanel(
                                     textMotion = TextMotion.Animated,
                                 )
                             }
-                            val karaokeAccompanimentStyle = remember(currentTextStyle, isAppleMusic, isWordSynced, effectiveFontScale, useAppFont, boldFont, lyricsStyle) {
+                            val karaokeAccompanimentStyle = remember(currentTextStyle, isAppleMusic, isWordSynced, effectiveFontScale, lyricsStyle) {
                                 // Backing vocals: 0.65x of the lead row.
                                 val baseSize = (if (isAppleMusic) 30f else if (isWordSynced) 34f else 32f) * 0.65f * effectiveFontScale * themeSpec.fontSizeMultiplier
                                 currentTextStyle.copy(
@@ -475,9 +465,9 @@ fun ModernLyricsPanel(
                             }
                             // Sub-lines (translation / romanization) draw
                             // smaller and lighter than the lyric they follow.
-                            val subLineStyle = remember(currentTextStyle, effectiveFontScale, useAppFont, boldFont) {
+                            val subLineStyle = remember(currentTextStyle, effectiveFontScale) {
                                 currentTextStyle.copy(
-                                    fontFamily = if (useAppFont) com.lastwave.app.ui.theme.lyricsSubLineFontFamily(boldFont) else androidx.compose.ui.text.font.FontFamily.Default,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
                                     fontSize = (16f * effectiveFontScale).sp,
                                     lineHeight = (22f * effectiveFontScale).sp,
                                     fontWeight = FontWeight.Medium,
@@ -507,7 +497,7 @@ fun ModernLyricsPanel(
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = liquidGlassContainerColor(playerForeground.copy(alpha = 0.16f)),
+                                            color = playerForeground.copy(alpha = 0.16f),
                                             contentColor = playerForeground.copy(alpha = 0.92f),
                                         ) {
                                             Text(

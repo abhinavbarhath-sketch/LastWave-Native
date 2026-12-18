@@ -33,17 +33,22 @@ constexpr double kPi = 3.1415926535897932384626433832795;
 // Process-wide published configuration. Written under the mutex by the
 // control thread; read lock-free by audio threads, which re-read when the
 // revision moves (a torn read is corrected by the next revision bump).
-struct SharedConfig final {
-    std::atomic<std::uint32_t> revision{0};
-    std::atomic<bool> enabled{false};
-    std::atomic<int> ditherMode{1};
-    std::atomic<float> preampDb{0.0F};
+struct ChannelBank final {
     std::atomic<std::int32_t> count{0};
     std::array<std::atomic<std::int32_t>, ParametricEq::kMaxFilters> types{};
     std::array<std::atomic<float>, ParametricEq::kMaxFilters> frequencies{};
     std::array<std::atomic<float>, ParametricEq::kMaxFilters> gains{};
     std::array<std::atomic<float>, ParametricEq::kMaxFilters> qs{};
     std::array<std::atomic<bool>, ParametricEq::kMaxFilters> filterOn{};
+};
+
+struct SharedConfig final {
+    std::atomic<std::uint32_t> revision{0};
+    std::atomic<bool> enabled{false};
+    std::atomic<bool> linkLR{true};
+    std::atomic<int> ditherMode{1};
+    std::atomic<float> preampDb{0.0F};
+    std::array<ChannelBank, ParametricEq::kMaxChannels> banks{};
 };
 
 SharedConfig& shared() {
@@ -80,6 +85,29 @@ inline void writeInt24(std::uint8_t* p, std::int32_t value) noexcept {
 
 }  // namespace
 
+void writeBank(
+    ChannelBank& bank,
+    const std::int32_t* types,
+    const float* frequenciesHz,
+    const float* gainsDb,
+    const float* qs,
+    const std::uint8_t* filterEnabled,
+    std::size_t count) noexcept {
+    const std::size_t safeCount = (types == nullptr || frequenciesHz == nullptr ||
+        gainsDb == nullptr || qs == nullptr) ? 0U : std::min(count, ParametricEq::kMaxFilters);
+    for (std::size_t i = 0; i < safeCount; ++i) {
+        const std::int32_t type = (types[i] >= ParametricEq::kPeaking && types[i] <= ParametricEq::kNotch)
+            ? types[i]
+            : ParametricEq::kPeaking;
+        bank.types[i].store(type, std::memory_order_relaxed);
+        bank.frequencies[i].store(sanitize(frequenciesHz[i], 10.0F, 40000.0F, 1000.0F), std::memory_order_relaxed);
+        bank.gains[i].store(sanitize(gainsDb[i], -30.0F, 30.0F, 0.0F), std::memory_order_relaxed);
+        bank.qs[i].store(sanitize(qs[i], 0.05F, 30.0F, 0.707F), std::memory_order_relaxed);
+        bank.filterOn[i].store(filterEnabled == nullptr || filterEnabled[i] != 0U, std::memory_order_relaxed);
+    }
+    bank.count.store(static_cast<std::int32_t>(safeCount), std::memory_order_relaxed);
+}
+
 void ParametricEq::publish(
     bool enabled,
     float preampDb,
@@ -89,19 +117,37 @@ void ParametricEq::publish(
     const float* qs,
     const std::uint8_t* filterEnabled,
     std::size_t count) noexcept {
+    publishPerChannel(
+        enabled, true, preampDb,
+        types, frequenciesHz, gainsDb, qs, filterEnabled, count,
+        types, frequenciesHz, gainsDb, qs, filterEnabled, count);
+}
+
+void ParametricEq::publishPerChannel(
+    bool enabled,
+    bool linkLR,
+    float preampDb,
+    const std::int32_t* leftTypes,
+    const float* leftFreqs,
+    const float* leftGains,
+    const float* leftQs,
+    const std::uint8_t* leftEnabled,
+    std::size_t leftCount,
+    const std::int32_t* rightTypes,
+    const float* rightFreqs,
+    const float* rightGains,
+    const float* rightQs,
+    const std::uint8_t* rightEnabled,
+    std::size_t rightCount) noexcept {
     std::lock_guard<std::mutex> lock(publishMutex());
     auto& config = shared();
-    const std::size_t safeCount = (types == nullptr || frequenciesHz == nullptr ||
-        gainsDb == nullptr || qs == nullptr) ? 0U : std::min(count, kMaxFilters);
-    for (std::size_t i = 0; i < safeCount; ++i) {
-        const std::int32_t type = (types[i] >= kPeaking && types[i] <= kHighPass) ? types[i] : kPeaking;
-        config.types[i].store(type, std::memory_order_relaxed);
-        config.frequencies[i].store(sanitize(frequenciesHz[i], 10.0F, 40000.0F, 1000.0F), std::memory_order_relaxed);
-        config.gains[i].store(sanitize(gainsDb[i], -30.0F, 30.0F, 0.0F), std::memory_order_relaxed);
-        config.qs[i].store(sanitize(qs[i], 0.05F, 30.0F, 0.707F), std::memory_order_relaxed);
-        config.filterOn[i].store(filterEnabled == nullptr || filterEnabled[i] != 0U, std::memory_order_relaxed);
+    writeBank(config.banks[0], leftTypes, leftFreqs, leftGains, leftQs, leftEnabled, leftCount);
+    if (linkLR) {
+        writeBank(config.banks[1], leftTypes, leftFreqs, leftGains, leftQs, leftEnabled, leftCount);
+    } else {
+        writeBank(config.banks[1], rightTypes, rightFreqs, rightGains, rightQs, rightEnabled, rightCount);
     }
-    config.count.store(static_cast<std::int32_t>(safeCount), std::memory_order_relaxed);
+    config.linkLR.store(linkLR, std::memory_order_relaxed);
     config.preampDb.store(sanitize(preampDb, -40.0F, 20.0F, 0.0F), std::memory_order_relaxed);
     config.enabled.store(enabled, std::memory_order_relaxed);
     config.revision.fetch_add(1, std::memory_order_release);
@@ -112,12 +158,15 @@ bool ParametricEq::isEngaged() noexcept {
     (void) config.revision.load(std::memory_order_acquire);
     if (!config.enabled.load(std::memory_order_relaxed)) return false;
     if (std::abs(config.preampDb.load(std::memory_order_relaxed)) >= 0.001F) return true;
-    const auto count = static_cast<std::size_t>(config.count.load(std::memory_order_relaxed));
-    for (std::size_t i = 0; i < count && i < kMaxFilters; ++i) {
-        if (!config.filterOn[i].load(std::memory_order_relaxed)) continue;
-        const auto type = config.types[i].load(std::memory_order_relaxed);
-        if (type == kLowPass || type == kHighPass) return true;
-        if (std::abs(config.gains[i].load(std::memory_order_relaxed)) >= 0.001F) return true;
+    for (std::size_t ch = 0; ch < kMaxChannels; ++ch) {
+        const auto& bank = config.banks[ch];
+        const auto count = static_cast<std::size_t>(bank.count.load(std::memory_order_relaxed));
+        for (std::size_t i = 0; i < count && i < kMaxFilters; ++i) {
+            if (!bank.filterOn[i].load(std::memory_order_relaxed)) continue;
+            const auto type = bank.types[i].load(std::memory_order_relaxed);
+            if (type == kLowPass || type == kHighPass || type == kNotch) return true;
+            if (std::abs(bank.gains[i].load(std::memory_order_relaxed)) >= 0.001F) return true;
+        }
     }
     return false;
 }
@@ -147,41 +196,44 @@ void ParametricEq::syncConfiguration() noexcept {
     appliedRevision_ = revision;
     appliedSampleRate_ = sampleRate_;
     enabled_ = config.enabled.load(std::memory_order_relaxed);
+    linkLR_ = config.linkLR.load(std::memory_order_relaxed);
     const float preampDb = config.preampDb.load(std::memory_order_relaxed);
     preampGain_ = std::pow(10.0, static_cast<double>(preampDb) / 20.0);
-    const auto count = std::min(
-        static_cast<std::size_t>(std::max(0, config.count.load(std::memory_order_relaxed))),
-        kMaxFilters);
-    std::size_t active = 0;
-    for (std::size_t i = 0; i < count; ++i) {
-        if (!config.filterOn[i].load(std::memory_order_relaxed)) continue;
-        Spec spec;
-        spec.type = config.types[i].load(std::memory_order_relaxed);
-        spec.frequency = config.frequencies[i].load(std::memory_order_relaxed);
-        spec.gainDb = config.gains[i].load(std::memory_order_relaxed);
-        spec.q = config.qs[i].load(std::memory_order_relaxed);
-        const bool passFilter = spec.type == kLowPass || spec.type == kHighPass;
-        if (!passFilter && std::abs(spec.gainDb) < 0.001) continue;
-        // A filter above Nyquist at this rate would alias: skip it.
-        if (spec.frequency >= sampleRate_ * 0.49) continue;
-        const Coefficients next = design(spec, sampleRate_);
-        // Slots are compacted; keep a slot's state only while it still runs
-        // the same configured filter, so editing one gain never resets the
-        // others (no click), while a toggled filter starts from silence.
-        if (slotSource_[active] != static_cast<std::int32_t>(i)) {
-            z1_[active].fill(0.0);
-            z2_[active].fill(0.0);
-            slotSource_[active] = static_cast<std::int32_t>(i);
+
+    std::size_t maxActive = 0;
+    for (std::size_t ch = 0; ch < kMaxChannels; ++ch) {
+        const auto& bank = config.banks[linkLR_ ? 0U : ch];
+        const auto count = std::min(
+            static_cast<std::size_t>(std::max(0, bank.count.load(std::memory_order_relaxed))),
+            kMaxFilters);
+        std::size_t active = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!bank.filterOn[i].load(std::memory_order_relaxed)) continue;
+            Spec spec;
+            spec.type = bank.types[i].load(std::memory_order_relaxed);
+            spec.frequency = bank.frequencies[i].load(std::memory_order_relaxed);
+            spec.gainDb = bank.gains[i].load(std::memory_order_relaxed);
+            spec.q = bank.qs[i].load(std::memory_order_relaxed);
+            const bool passOrNotch = spec.type == kLowPass || spec.type == kHighPass || spec.type == kNotch;
+            if (!passOrNotch && std::abs(spec.gainDb) < 0.001) continue;
+            if (spec.frequency >= sampleRate_ * 0.49) continue;
+            const Coefficients next = design(spec, sampleRate_);
+            if (slotSourceCh_[ch][active] != static_cast<std::int32_t>(i)) {
+                z1_[active][ch] = 0.0;
+                z2_[active][ch] = 0.0;
+                slotSourceCh_[ch][active] = static_cast<std::int32_t>(i);
+            }
+            coefficientsCh_[ch][active++] = next;
         }
-        coefficients_[active++] = next;
+        for (std::size_t i = active; i < kMaxFilters; ++i) {
+            z1_[i][ch] = 0.0;
+            z2_[i][ch] = 0.0;
+            slotSourceCh_[ch][i] = -1;
+        }
+        activeCountCh_[ch] = enabled_ ? active : 0U;
+        if (activeCountCh_[ch] > maxActive) maxActive = activeCountCh_[ch];
     }
-    for (std::size_t i = active; i < kMaxFilters; ++i) {
-        z1_[i].fill(0.0);
-        z2_[i].fill(0.0);
-        slotSource_[i] = -1;
-    }
-    activeCount_ = active;
-    if (!enabled_) activeCount_ = 0;
+    activeCount_ = maxActive;
 }
 
 bool ParametricEq::process(float* samples, std::int32_t frameCount, std::int32_t channelCount) noexcept {
@@ -348,6 +400,15 @@ ParametricEq::Coefficients ParametricEq::design(const Spec& spec, double sampleR
             a2 = 1.0 - alpha;
             break;
         }
+        case kNotch: {
+            b0 = 1.0;
+            b1 = -2.0 * cosine;
+            b2 = 1.0;
+            a0 = 1.0 + alpha;
+            a1 = -2.0 * cosine;
+            a2 = 1.0 - alpha;
+            break;
+        }
         case kPeaking:
         default: {
             b0 = 1.0 + alpha * amplitude;
@@ -383,8 +444,8 @@ double ParametricEq::responseDb(double sampleRate, double frequency) noexcept {
     probe.configure(sampleRate, 1);
     if (!probe.enabled_) return 0.0;
     double gain = probe.preampGain_;
-    for (std::size_t i = 0; i < probe.activeCount_; ++i) {
-        gain *= magnitude(probe.coefficients_[i], sampleRate, frequency);
+    for (std::size_t i = 0; i < probe.activeCountCh_[0]; ++i) {
+        gain *= magnitude(probe.coefficientsCh_[0][i], sampleRate, frequency);
     }
     return 20.0 * std::log10(std::max(gain, 1.0e-12));
 }

@@ -157,10 +157,9 @@ fun YouTubePlaylistImportScreen(
                 .fillMaxSize()
                 .adaptiveContentWidth(maxWidth = 860.dp)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-            header = { headerModifier, headerBackdrop ->
+            header = { headerModifier ->
             ExpressiveHeader(
                 modifier = headerModifier,
-                backdrop = headerBackdrop,
                 title = stringResource(R.string.ytimp_title),
                 subtitle = stringResource(R.string.ytimp_sub),
                 onBack = onBack,

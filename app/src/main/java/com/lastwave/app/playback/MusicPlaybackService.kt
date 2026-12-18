@@ -410,7 +410,6 @@ class MusicPlaybackService : MediaLibraryService() {
                     publishWaveWidget(state)
                     publishCarBrowseState(state)
                     detectTransition(state)
-                    themeRepository.updateNowPlayingArtwork(state.current?.title, state.current?.artist, state.current?.artworkUrl)
                 }
         }
         scope.launch {

@@ -278,8 +278,8 @@ android {
         buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
         minSdk = (project.findProperty("minSdk") as? String)?.toIntOrNull() ?: 29
         targetSdk = 35
-        versionCode = 41034
-        versionName = "5.4.0.33"
+        versionCode = 41035
+        versionName = "5.4.0.34"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         (project.findProperty("targetAbis") as? String)?.let { prop ->
@@ -514,10 +514,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
-    implementation(libs.kyant.backdrop)
-    implementation(libs.kyant.shapes)
-    // Android 13+ navigation optics; Kyant remains for existing surfaces and older devices.
-    implementation(libs.fletchmckee.liquid)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)

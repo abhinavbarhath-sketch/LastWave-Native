@@ -15,8 +15,9 @@ import com.lastwave.app.data.podcast.PodcastProgressEntity
         ListeningHistoryEntity::class,
         RelatedGraphEdgeEntity::class,
         PodcastProgressEntity::class,
+        DspChainPresetEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -28,4 +29,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun listeningHistoryDao(): ListeningHistoryDao
     abstract fun relatedGraphDao(): RelatedGraphDao
     abstract fun podcastProgressDao(): PodcastProgressDao
+    abstract fun dspChainPresetDao(): DspChainPresetDao
 }

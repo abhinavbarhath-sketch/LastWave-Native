@@ -84,11 +84,10 @@ fun ListeningStatsScreen(
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         GlassHeaderLayout(
             modifier = Modifier.fillMaxSize().adaptiveContentWidth(maxWidth = 860.dp),
-            header = { headerModifier, headerBackdrop ->
+            header = { headerModifier ->
                 ExpressiveHeader(
                     title = stringResource(R.string.nav_stats),
                     onBack = onBack,
-                    backdrop = headerBackdrop,
                     modifier = headerModifier,
                 )
             },

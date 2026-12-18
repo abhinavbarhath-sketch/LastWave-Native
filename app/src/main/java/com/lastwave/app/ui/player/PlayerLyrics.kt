@@ -68,14 +68,6 @@ import com.lastwave.app.ui.common.ExpressiveMotion
 import com.lastwave.app.ui.player.lyricsshare.ShareLyricsDialog
 import com.lastwave.app.ui.player.lyricsshare.TrackInfo
 import com.lastwave.app.ui.player.lyricsshare.buildLyricsSnapshot
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.LocalLiquidGlass
-import com.lastwave.app.ui.theme.LocalUseBoldFont
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
-import com.lastwave.app.ui.theme.lyricsBackingFontFamily
-import com.lastwave.app.ui.theme.lyricsLeadFontFamily
-import com.lastwave.app.ui.theme.lyricsSubLineFontFamily
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -233,14 +225,12 @@ internal fun PlayerInlineLyrics(
                         target.source?.contains("Apple Music", ignoreCase = true) == true
                     }
                     val currentTextStyle = LocalTextStyle.current
-                    val useAppFont = MaterialTheme.typography.bodyLarge.fontFamily != FontFamily.Default
-                    val boldFont = LocalUseBoldFont.current
                     val lyricsStyle = LocalLyricsStyleState.current.style
                     val themeSpec = remember(lyricsStyle) { lyricsStyle.toThemeSpec() }
-                    val chosenLeadFont = themeSpec.fontFamily ?: if (useAppFont) lyricsLeadFontFamily(boldFont) else FontFamily.Default
-                    val chosenBackingFont = themeSpec.fontFamily ?: if (useAppFont) lyricsBackingFontFamily(boldFont) else FontFamily.Default
+                    val chosenLeadFont = themeSpec.fontFamily ?: FontFamily.Default
+                    val chosenBackingFont = themeSpec.fontFamily ?: FontFamily.Default
                     val baseSize = (if (isAppleMusic) 30f else if (isWordSynced) 34f else 32f) * fontScale * themeSpec.fontSizeMultiplier
-                    val normalStyle = remember(currentTextStyle, baseSize, useAppFont, boldFont, lyricsStyle) {
+                    val normalStyle = remember(currentTextStyle, baseSize, lyricsStyle) {
                         currentTextStyle.copy(
                             fontFamily = chosenLeadFont,
                             fontSize = baseSize.sp,
@@ -250,7 +240,7 @@ internal fun PlayerInlineLyrics(
                             textMotion = TextMotion.Animated,
                         )
                     }
-                    val accompanimentStyle = remember(currentTextStyle, baseSize, useAppFont, boldFont, lyricsStyle) {
+                    val accompanimentStyle = remember(currentTextStyle, baseSize, lyricsStyle) {
                         val size = baseSize * 0.65f
                         currentTextStyle.copy(
                             fontFamily = chosenBackingFont,
@@ -261,9 +251,9 @@ internal fun PlayerInlineLyrics(
                             textMotion = TextMotion.Animated,
                         )
                     }
-                    val subLineStyle = remember(currentTextStyle, fontScale, useAppFont, boldFont) {
+                    val subLineStyle = remember(currentTextStyle, fontScale) {
                         currentTextStyle.copy(
-                            fontFamily = if (useAppFont) lyricsSubLineFontFamily(boldFont) else FontFamily.Default,
+                            fontFamily = FontFamily.Default,
                             fontSize = (16f * fontScale).sp,
                             lineHeight = (22f * fontScale).sp,
                             fontWeight = FontWeight.Medium,
@@ -436,8 +426,8 @@ private fun LyricsGlassButton(icon: ImageVector, contentDescription: String, onC
                 scaleY = scale
             }
             .clip(CircleShape)
-            .liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.FloatingControls, interactionSource = interaction)
-            .background(liquidGlassContainerColor(playerForeground.copy(alpha = 0.14f))),
+            
+            .background(playerForeground.copy(alpha = 0.14f)),
     ) {
         Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(24.dp), tint = playerForeground.copy(alpha = 0.90f))
     }

@@ -129,7 +129,6 @@ import com.lastwave.app.ui.common.adaptiveContentWidth
 import com.lastwave.app.ui.common.ExpressiveSegmentedGroup
 import com.lastwave.app.ui.common.ExpressiveSegmentedOptionRow
 import com.lastwave.app.ui.common.isTabletOrWideScreen
-import com.lastwave.app.ui.theme.LocalMd3NavBar
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -318,19 +317,7 @@ import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
-import com.lastwave.app.ui.theme.LocalLiquidGlass
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
-import com.lastwave.app.ui.theme.LiquidGlassSurface
-import com.lastwave.app.ui.theme.liquidGlass
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
-import com.lastwave.app.ui.theme.liquidGlassSource
-import com.lastwave.app.ui.theme.isLiquidGlassBackdropSupported
-import com.lastwave.app.ui.theme.LocalLiquidGlassBackdrop
-import com.lastwave.app.ui.theme.LocalLiquidGlassOverlayBackdrop
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.Backdrop
-import com.lastwave.app.ui.theme.rememberLayerBackdrop
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -1082,6 +1069,115 @@ internal fun AudioControlsSheet(
                                     sheetScope.launch { player.settingsPreferences.setCrossfeed(true, cfIntensity) }
                                 },
                                 valueRange = 0.15f..1.0f,
+                            )
+                        }
+                    }
+
+                    // 8D Sound Experience (real-time 360° head-orbiting audio)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("8D Sound Experience", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                if (misc.isBitPerfectEnabled) "Bypassed while Bit-Perfect is active" else "360° head-orbiting binaural audio",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = misc.spatial8dEnabled,
+                            onCheckedChange = { enabled ->
+                                player.updateSpatial8d(enabled = enabled)
+                            },
+                        )
+                    }
+                    AnimatedVisibility(visible = misc.spatial8dEnabled) {
+                        var speedHz by remember(misc.spatial8dSpeedHz) { mutableFloatStateOf(misc.spatial8dSpeedHz) }
+                        var intensity by remember(misc.spatial8dIntensity) { mutableFloatStateOf(misc.spatial8dIntensity) }
+                        var roomMix by remember(misc.spatial8dRoomMix) { mutableFloatStateOf(misc.spatial8dRoomMix) }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                listOf(
+                                    Triple("Gentle", 0.08f, 0.55f to 0.20f),
+                                    Triple("Classic 8D", 0.15f, 0.80f to 0.35f),
+                                    Triple("Hypnotic", 0.30f, 0.95f to 0.50f),
+                                ).forEach { (label, pSpeed, pDepth) ->
+                                    val (pIntensity, pRoom) = pDepth
+                                    val selected = abs(speedHz - pSpeed) < 0.015f &&
+                                        abs(intensity - pIntensity) < 0.05f &&
+                                        abs(roomMix - pRoom) < 0.05f
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = {
+                                            speedHz = pSpeed
+                                            intensity = pIntensity
+                                            roomMix = pRoom
+                                            player.updateSpatial8d(
+                                                enabled = true,
+                                                speedHz = pSpeed,
+                                                intensity = pIntensity,
+                                                roomMix = pRoom,
+                                            )
+                                        },
+                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                    )
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Orbit Speed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                val orbitSec = (1f / speedHz.coerceAtLeast(0.02f))
+                                Text(
+                                    String.format(java.util.Locale.US, "%.1fs / orbit", orbitSec),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Slider(
+                                value = speedHz,
+                                onValueChange = { v ->
+                                    speedHz = v
+                                    player.spatial8dStage.update { it.copy(enabled = true, speedHz = v) }
+                                },
+                                onValueChangeFinished = {
+                                    player.updateSpatial8d(enabled = true, speedHz = speedHz, intensity = intensity, roomMix = roomMix)
+                                },
+                                valueRange = 0.05f..0.50f,
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Spatial Depth", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${(intensity * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = intensity,
+                                onValueChange = { v ->
+                                    intensity = v
+                                    player.spatial8dStage.update { it.copy(enabled = true, intensity = v) }
+                                },
+                                onValueChangeFinished = {
+                                    player.updateSpatial8d(enabled = true, speedHz = speedHz, intensity = intensity, roomMix = roomMix)
+                                },
+                                valueRange = 0.15f..1.0f,
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Hall Ambience", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${(roomMix * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = roomMix,
+                                onValueChange = { v ->
+                                    roomMix = v
+                                    player.spatial8dStage.update { it.copy(enabled = true, roomMix = v) }
+                                },
+                                onValueChangeFinished = {
+                                    player.updateSpatial8d(enabled = true, speedHz = speedHz, intensity = intensity, roomMix = roomMix)
+                                },
+                                valueRange = 0.0f..1.0f,
                             )
                         }
                     }

@@ -8,6 +8,7 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import com.lastwave.app.R
+import androidx.compose.material3.Surface
 
 /** Render each launcher orientation using its actual available dimensions. */
 object WaveWidgetViews {

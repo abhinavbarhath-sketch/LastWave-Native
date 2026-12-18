@@ -120,10 +120,9 @@ fun NewReleasesScreen(
             Modifier
                 .fillMaxSize()
                 .adaptiveContentWidth(maxWidth = 860.dp),
-            header = { headerModifier, headerBackdrop ->
+            header = { headerModifier ->
             ExpressiveHeader(
                 modifier = headerModifier,
-                backdrop = headerBackdrop,
                 title = stringResource(R.string.nr_title),
                 subtitle = stringResource(R.string.nr_sub),
                 onBack = onBack,

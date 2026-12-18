@@ -113,7 +113,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import com.lastwave.app.ui.common.adaptiveContentWidth
 import com.lastwave.app.ui.common.isTabletOrWideScreen
-import com.lastwave.app.ui.theme.LocalMd3NavBar
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -309,19 +308,7 @@ import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
-import com.lastwave.app.ui.theme.LocalLiquidGlass
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
-import com.lastwave.app.ui.theme.LiquidGlassSurface
-import com.lastwave.app.ui.theme.liquidGlass
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
-import com.lastwave.app.ui.theme.liquidGlassSource
-import com.lastwave.app.ui.theme.isLiquidGlassBackdropSupported
-import com.lastwave.app.ui.theme.LocalLiquidGlassBackdrop
-import com.lastwave.app.ui.theme.LocalLiquidGlassOverlayBackdrop
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.Backdrop
-import com.lastwave.app.ui.theme.rememberLayerBackdrop
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -443,7 +430,6 @@ internal fun MiniPlayer(
     bottomPadding: androidx.compose.ui.unit.Dp,
     edgeToEdge: Boolean,
     timelineEnabled: Boolean = false,
-    backdrop: Backdrop? = LocalLiquidGlassBackdrop.current,
     /** Root bounds of the visible card (after padding), for the open/close morph. */
     onCardBounds: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
     /** 0 = full card, 1 = slim card docked beside the collapsed nav pill. Read in layout/draw only. */
@@ -469,11 +455,6 @@ internal fun MiniPlayer(
     val latestOnPrevious by rememberUpdatedState(onPrevious)
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnClose by rememberUpdatedState(onClose)
-    // MiniPlayer: single glass card sampling sibling feed content.
-    // Luminance loop (5x5 avg, 0.3..0.8, tween 500, 1s).
-    val liquidGlass = LocalLiquidGlass.current
-    val isGlass = liquidGlass && isLiquidGlassBackdropSupported() && backdrop != null
-    val luminance = 0.5f // Fixed luminance to avoid heavy GPU readback which causes stuttering
     val barInteraction = remember { MutableInteractionSource() }
     // Drag offsets live in Animatables read only in the graphicsLayer below, so a drag
     // moves the card without recomposing the whole mini player on every pointer event.
@@ -488,18 +469,14 @@ internal fun MiniPlayer(
     val swipeThresholds = remember(density) { miniPlayerSwipeThresholds(density) }
     val isTablet = isTabletOrWideScreen()
     val shape = if (edgeToEdge && !isTablet) RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp) else RoundedCornerShape(100)
-    val positionedModifier = if (isGlass && edgeToEdge && !isTablet) {
-        modifier.fillMaxWidth()
-    } else {
-        modifier
-            .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-            )
-            .padding(horizontal = 14.dp)
-            .padding(bottom = if (isTablet && edgeToEdge) 14.dp else bottomPadding)
-            .widthIn(max = 680.dp)
-            .fillMaxWidth()
-    }
+    val positionedModifier = modifier
+        .windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+        )
+        .padding(horizontal = 14.dp)
+        .padding(bottom = if (isTablet && edgeToEdge) 14.dp else bottomPadding)
+        .widthIn(max = 680.dp)
+        .fillMaxWidth()
     Box(
         modifier = positionedModifier
             .then(
@@ -600,116 +577,6 @@ internal fun MiniPlayer(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (isGlass) {
-            Surface(
-                shape = shape,
-                // Transparent card when glass (glass draws scrim), 95% primaryContainer otherwise to match theme color.
-                color = Color.Transparent,
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
-                modifier = Modifier.fillMaxWidth().then(
-                    if (backdrop != null) {
-                        Modifier.liquidGlass(backdrop, luminance, shape)
-                    } else Modifier
-                )
-                .clickable(interactionSource = barInteraction, indication = null, onClick = onExpand),
-            ) {
-                Column(
-                    modifier = if (edgeToEdge) {
-                        Modifier.windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-                        )
-                    } else {
-                        Modifier
-                    },
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-                            .collapseVerticalPadding(6.dp, 2.5.dp, compactProgress),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-    Box(Modifier.collapseSquare(56.dp, 40.dp, compactProgress)) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                tonalElevation = 2.dp,
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                PlayerArtwork(
-                                    track = track,
-                                    modifier = Modifier.fillMaxSize(),
-                                    corner = 0.dp,
-                                )
-                            }
-                        }
-                        val miniTitleColor = if (LocalIsDarkTheme.current) Color.White else Color.Black
-                        val miniArtistColor = if (LocalIsDarkTheme.current) Color.White.copy(alpha = 0.7f)
-                            else Color.Black.copy(alpha = 0.7f)
-                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                            Text(
-                                track.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = miniTitleColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth().playingMarquee(state.isPlaying && windowActive),
-                            )
-                            Text(
-                                track.artist,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = miniArtistColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth().playingMarquee(state.isPlaying && windowActive),
-                            )
-                        }
-                        // Inner controls sit plain on the glass card (no nested glass).
-                        Surface(
-                            onClick = onToggle,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(46.dp).collapseScale(0.85f, compactProgress),
-                        ) {
-    Box(contentAlignment = Alignment.Center) {
-                                if (state.isBuffering) {
-                                    ExpressiveInlineLoadingIndicator(
-                                        size = 24.dp,
-                                        color = androidx.compose.material3.LocalContentColor.current,
-                                        strokeWidth = 2.5.dp,
-                                    )
-                                } else {
-                                    AnimatedPlayPauseIcon(state.isPlaying, Modifier.size(27.dp))
-                                }
-                            }
-                        }
-                        FilledTonalIconButton(
-                            onClick = onNext,
-                            enabled = state.queueSize > 1,
-                            shapes = IconButtonDefaults.shapes(),
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                                disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-                            ),
-                            modifier = Modifier
-                                .padding(start = 8.dp)
-                                .size(46.dp)
-                                .collapseScale(0.85f, compactProgress),
-                        ) {
-                            Icon(
-                                Icons.Rounded.SkipNext,
-                                contentDescription = "Next",
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                    }
-                    MiniPlayerProgress(progressState)
-                }
-            }
-        } else {
             // Material 3 (non-Liquid Glass) Mini-Player
             val timelineTrackKey = track.videoId ?: track.internalTrackId ?: "${track.title}:${track.artist}"
             val m3ArtworkScale = animateFloatAsState(
@@ -848,7 +715,6 @@ internal fun MiniPlayer(
                     modifier = Modifier.matchParentSize(),
                 )
             }
-        }
     }
 }
 

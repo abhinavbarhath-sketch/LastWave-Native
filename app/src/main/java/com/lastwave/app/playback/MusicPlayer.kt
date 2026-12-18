@@ -209,8 +209,6 @@ class MusicPlayer @Inject constructor(
     private val jamRepository: dagger.Lazy<com.lastwave.app.data.jam.JamRepository>,
     internal val autoMixCoordinator: dagger.Lazy<com.lastwave.app.playback.automix.engine.DualDeckTransportCoordinator>,
     internal val musicHapticsController: com.lastwave.app.playback.haptics.MusicHapticsController,
-    private val attestationTap: dagger.Lazy<com.lastwave.app.playback.otherworldly.AttestationTap>,
-    private val deafBandController: dagger.Lazy<com.lastwave.app.playback.otherworldly.DeafBandController>,
     private val networkMonitor: NetworkMonitor,
     private val ytMusicAuthManager: YtMusicAuthManager,
     private val loudnessPrefs: LoudnessPrefs,
@@ -593,6 +591,31 @@ class MusicPlayer @Inject constructor(
     val state: StateFlow<MusicPlayerState> = _state.asStateFlow()
     /** Shared loudness stage so Signal Path can read its true-peak headroom. */
     internal val loudnessStage: LoudnessStage by lazy { LoudnessStage(loudnessPrefs.settings, loudnessAlbumKey) }
+    /** Real-time 8D binaural orbit stage shared across playback decks. */
+    internal val spatial8dStage = com.lastwave.app.spatial.Spatial8dStage()
+
+    fun updateSpatial8d(
+        enabled: Boolean = spatial8dStage.config.value.enabled,
+        speedHz: Float = spatial8dStage.config.value.speedHz,
+        intensity: Float = spatial8dStage.config.value.intensity,
+        roomMix: Float = spatial8dStage.config.value.roomMix,
+    ) {
+        val next = com.lastwave.app.spatial.Spatial8dConfig(
+            enabled = enabled,
+            speedHz = speedHz.coerceIn(0.02f, 0.80f),
+            intensity = intensity.coerceIn(0f, 1f),
+            roomMix = roomMix.coerceIn(0f, 1f),
+        )
+        spatial8dStage.setConfig(next)
+        applicationScope.launch {
+            settingsPreferences.setSpatial8d(
+                enabled = next.enabled,
+                speedHz = next.speedHz,
+                intensity = next.intensity,
+                roomMix = next.roomMix,
+            )
+        }
+    }
 
     /** Measured spectral verdicts by track key (feature 1); process-lifetime cache. */
     private val spectralVerdicts = java.util.concurrent.ConcurrentHashMap<String, SpectralJudgement>()
@@ -2000,14 +2023,13 @@ class MusicPlayer @Inject constructor(
                     exclusiveUsb = if (handleAudioFocus) exclusiveUsbOutput else null,
                     internalDirect = internalDirectOutput,
                     loudness = loudnessStage,
+                    spatial8d = spatial8dStage.createProcessor(),
                 ).also { createdSink ->
                     createdSink.setUsbVolumeMode(
                         forceSoftware = exclusiveUsbOutput.isForceSoftwareVolume(),
                         fixed = exclusiveUsbOutput.isFixedBitPerfectVolume(),
                     )
                     createdSink.hapticsAnalyzer = musicHapticsController.createAnalyzer().also(hapticTaps::add)
-                    createdSink.bandAnalyzer = deafBandController.get().createAnalyzer()
-                    createdSink.attestationTap = attestationTap.get()
                     createdSink.onPlatformBitPerfectLost = {
                         if (handleAudioFocus) onMain { updateSignalPath() }
                     }
@@ -2783,6 +2805,14 @@ class MusicPlayer @Inject constructor(
                     cancelActiveUpgrade()
                 }
                 musicHapticsController.updateConfig(settings.musicHapticsConfig)
+                spatial8dStage.setConfig(
+                    com.lastwave.app.spatial.Spatial8dConfig(
+                        enabled = settings.spatial8dEnabled,
+                        speedHz = settings.spatial8dSpeedHz,
+                        intensity = settings.spatial8dIntensity,
+                        roomMix = settings.spatial8dRoomMix,
+                    )
+                )
                 crossfadeEnabled = settings.crossfadeEnabled
                 if (autoplaySimilarEnabled && !settings.autoplaySimilarEnabled) {
                     withContext(Dispatchers.Main.immediate) { disableRadioQueue() }

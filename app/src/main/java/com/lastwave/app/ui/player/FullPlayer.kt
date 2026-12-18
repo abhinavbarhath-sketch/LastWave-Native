@@ -131,7 +131,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import com.lastwave.app.ui.common.adaptiveContentWidth
 import com.lastwave.app.ui.common.isTabletOrWideScreen
-import com.lastwave.app.ui.theme.LocalMd3NavBar
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -326,22 +325,9 @@ import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
-import com.lastwave.app.ui.theme.LocalLiquidGlass
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
-import com.lastwave.app.ui.theme.LiquidGlassSurface
-import com.lastwave.app.ui.theme.liquidGlass
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
-import com.lastwave.app.ui.theme.liquidGlassSource
-import com.lastwave.app.ui.theme.isDeviceGlassCapable
-import com.lastwave.app.ui.theme.LocalLiquidGlassBackdrop
 import com.lastwave.app.data.repository.pickArtworkAccent
-import com.lastwave.app.ui.theme.LocalLiquidGlassMediaBackdrop
-import com.lastwave.app.ui.theme.LocalLiquidGlassClearControls
-import com.lastwave.app.ui.theme.LocalLiquidGlassOverlayBackdrop
-import com.lastwave.app.ui.theme.LiquidGlassPreset
 import com.lastwave.app.ui.theme.Backdrop
-import com.lastwave.app.ui.theme.rememberLayerBackdrop
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -371,7 +357,6 @@ internal fun FullPlayer(
     seekbarStyle: SeekbarStyle = SeekbarStyle.DEFAULT,
     wavySeekbarEnabled: Boolean = (seekbarStyle == SeekbarStyle.WAVY),
     nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.FLUID,
-    nowPlayingMediaGlassEnabled: Boolean = false,
     nowPlayingDesign: NowPlayingDesign = NowPlayingDesign.CLASSIC,
     musicVideoFullBleed: Boolean = false,
     nowPlayingMonetMode: NowPlayingMonetMode = NowPlayingMonetMode.ARTWORK,
@@ -797,11 +782,6 @@ internal fun FullPlayer(
         }
     }
 
-    // Unconditional remember keeps composition stable; usage gated by glass flag.
-    // Single backdrop, sibling source below — never nest glass or live TextureView inside its capture.
-    val playerBackdrop = rememberLayerBackdrop()
-    val fullGlass = (LocalLiquidGlass.current || (nowPlayingMediaGlassEnabled && mediaBackgroundVisible)) &&
-        isDeviceGlassCapable()
 
     if (videoFullscreenActive) {
         BackHandler { isVideoFullscreen = false }
@@ -820,7 +800,7 @@ internal fun FullPlayer(
         }
         return
     }
-    val isControlsTranslucent = fullGlass || !hasTonalControls || mediaBackgroundVisible
+    val isControlsTranslucent = !hasTonalControls || mediaBackgroundVisible
     val controlSurface = if (isMonetColorsBg) monetColorsSurface else solidSurface
     val solidButtonTargetContainer = when {
         hasTonalControls -> if (controlSurface.luminance() > 0.35f) {
@@ -842,11 +822,6 @@ internal fun FullPlayer(
     }
     MaterialTheme(colorScheme = playerScheme) {
     CompositionLocalProvider(
-        LocalLiquidGlass provides fullGlass,
-        LocalLiquidGlassBackdrop provides if (fullGlass) playerBackdrop else null,
-        LocalLiquidGlassClearControls provides fullGlass,
-        LocalLiquidGlassMediaBackdrop provides mediaBackgroundVisible,
-        LocalLiquidGlassOverlayBackdrop provides if (fullGlass) playerBackdrop else null,
         LocalIsDarkTheme provides !isThemeLight,
         LocalPlayerForeground provides playerForeground,
         LocalPlayerButtonContainer provides if (!isControlsTranslucent) solidButtonContainerColor else null,
@@ -934,7 +909,7 @@ internal fun FullPlayer(
 
             // Glass needs the artwork beneath the scrims to retain its colours.
             // Capture only backgrounds; controls and live video remain siblings.
-            Box(Modifier.matchParentSize().liquidGlassSource(if (fullGlass) playerBackdrop else null)) {
+            Box(Modifier.matchParentSize()) {
             if (!mediaBackgroundVisible && !isMonetBg && !isMonetColorsBg && !isSolidBg) {
                 FluidArtworkBackground(
                     track = track,
@@ -1140,38 +1115,6 @@ internal fun FullPlayer(
                         )
                     }
                 }
-                if (fullGlass && showFullBleed) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .fillMaxWidth()
-                            .height(heroHeight),
-                    ) {
-                        StaticArtworkHero(
-                            name = track.title,
-                            artist = track.artist,
-                            embeddedUrl = track.artworkUrl,
-                            resolvedUrl = resolvedAmbientUrl,
-                            bottomFade = 0.38f,
-                            alpha = heroAlpha,
-                            modifier = Modifier.fillMaxSize().then(lyricsArtBlurModifier),
-                        )
-                    }
-                    Box(
-                        Modifier.fillMaxSize()
-                            .graphicsLayer { alpha = heroAlpha }
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Black.copy(alpha = 0.62f),
-                                    0.12f to Color.Black.copy(alpha = 0.48f),
-                                    0.44f to Color.Transparent,
-                                    0.62f to heroBottomScrim.copy(alpha = 0.24f),
-                                    0.80f to heroBottomScrim.copy(alpha = 0.48f),
-                                    1f to heroBottomScrim.copy(alpha = 0.72f),
-                                )
-                            )
-                    )
-                }
             }
             // Gradient mode blurs the live video below; a sampled backdrop trails it by 320 ms
             // and TextureView readbacks can stall playback on the UI thread.
@@ -1194,7 +1137,6 @@ internal fun FullPlayer(
                 }
                 val heroCover =
                     if (canvasCover >= 0.95f) 0f else (1f - canvasCover).coerceIn(0f, 1f)
-                if (!fullGlass || activeCanvas != null) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -1260,8 +1202,6 @@ internal fun FullPlayer(
                             )
                         }
                     }
-                }
-                if (!fullGlass || activeCanvas != null) {
                     Box(
                         Modifier.fillMaxSize()
                             .graphicsLayer { alpha = heroAlpha }
@@ -1276,7 +1216,6 @@ internal fun FullPlayer(
                                 )
                             )
                     )
-                }
             }
 
             // Player Lyrics puts white text over the art: a scrim keeps it
@@ -1349,7 +1288,7 @@ internal fun FullPlayer(
                                 ?: if (isThemeLight) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.14f)
                             val headerBtnFg = headerBtnContent
                                 ?: if (isThemeLight) Color(0xFF222226) else Color.White.copy(alpha = 0.94f)
-                            LiquidGlassSurface(
+                            Surface(
                                 onClick = hapticClick {
                                     if (currentTab != FullPlayerTab.NOW_PLAYING) {
                                         onTabChange(FullPlayerTab.NOW_PLAYING)
@@ -1358,17 +1297,11 @@ internal fun FullPlayer(
                                     }
                                 },
                                 shape = CircleShape,
-                                color = liquidGlassContainerColor(headerBtnColor),
+                                color = headerBtnColor,
                                 contentColor = headerBtnFg,
-                                glassModifier = Modifier.liquidGlassChrome(
-                                    CircleShape,
-                                    LocalLiquidGlass.current,
-                                    LiquidGlassPreset.FloatingControls,
-                                ),
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
-                                    .size(44.dp),
-                            ) {
+                                    .size(44.dp)) {
                                 Icon(
                                     if (currentTab != FullPlayerTab.NOW_PLAYING) Icons.Rounded.ArrowBack else Icons.Rounded.ExpandMore,
                                     if (currentTab != FullPlayerTab.NOW_PLAYING) textContext.getString(R.string.player_back_to_player) else textContext.getString(R.string.player_minimize_player),
@@ -1413,19 +1346,13 @@ internal fun FullPlayer(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 if (currentTab == FullPlayerTab.LYRICS && onSetLyricsOffsetMs != null) {
-                                    LiquidGlassSurface(
+                                    Surface(
                                         onClick = hapticClick { showLyricsOffsetDialog = true },
                                         shape = CircleShape,
                                         color = if (lyricsOffsetMs != 0L) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                        else liquidGlassContainerColor(headerBtnColor),
+                                        else headerBtnColor,
                                         contentColor = if (lyricsOffsetMs != 0L) MaterialTheme.colorScheme.primary else headerBtnFg,
-                                        glassModifier = Modifier.liquidGlassChrome(
-                                            CircleShape,
-                                            LocalLiquidGlass.current,
-                                            LiquidGlassPreset.FloatingControls,
-                                        ),
-                                        modifier = Modifier.size(44.dp),
-                                    ) {
+                                        modifier = Modifier.size(44.dp)) {
                                         Icon(
                                             Icons.Rounded.Timer,
                                             contentDescription = stringResource(R.string.player_lyrics_offset_cd),
@@ -1434,18 +1361,12 @@ internal fun FullPlayer(
                                     }
                                 }
                                 if (currentTab == FullPlayerTab.NOW_PLAYING && isFullBleedVideo) {
-                                    LiquidGlassSurface(
+                                    Surface(
                                         onClick = hapticClick { videoFullBleedOverride = false },
                                         shape = CircleShape,
-                                        color = liquidGlassContainerColor(headerBtnColor),
+                                        color = headerBtnColor,
                                         contentColor = headerBtnFg,
-                                        glassModifier = Modifier.liquidGlassChrome(
-                                            CircleShape,
-                                            LocalLiquidGlass.current,
-                                            LiquidGlassPreset.FloatingControls,
-                                        ),
-                                        modifier = Modifier.size(44.dp),
-                                    ) {
+                                        modifier = Modifier.size(44.dp)) {
                                         Icon(
                                             Icons.Rounded.FullscreenExit,
                                             contentDescription = textContext.getString(R.string.player_minimize_video_to_16_9),
@@ -1453,18 +1374,12 @@ internal fun FullPlayer(
                                         )
                                     }
                                 }
-                                LiquidGlassSurface(
+                                Surface(
                                     onClick = hapticClick { showTrackMenu = true },
                                     shape = CircleShape,
-                                    color = liquidGlassContainerColor(headerBtnColor),
+                                    color = headerBtnColor,
                                     contentColor = headerBtnFg,
-                                    glassModifier = Modifier.liquidGlassChrome(
-                                        CircleShape,
-                                        LocalLiquidGlass.current,
-                                        LiquidGlassPreset.FloatingControls,
-                                    ),
-                                    modifier = Modifier.size(44.dp),
-                                ) {
+                                    modifier = Modifier.size(44.dp)) {
                                     Icon(
                                         Icons.Rounded.MoreVert,
                                         textContext.getString(R.string.pd_song_options_cd),
@@ -2236,12 +2151,11 @@ internal fun FullPlayer(
                                                 )
                                                 val lyricsContainer = LocalPlayerButtonContainer.current
                                                 val lyricsContent = LocalPlayerButtonContent.current
-                                                LiquidGlassSurface(
-                                                    glassModifier = Modifier.liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.PlayerControls, interactionSource = lyricsInteraction),
+                                                Surface(
                                                     onClick = hapticClick { onPlayerLyricsChange(true) },
                                                     interactionSource = lyricsInteraction,
                                                     shape = CircleShape,
-                                                    color = liquidGlassContainerColor(lyricsContainer ?: playerForeground.copy(alpha = 0.14f)),
+                                                    color = lyricsContainer ?: playerForeground.copy(alpha = 0.14f),
                                                     contentColor = (lyricsContent ?: playerForeground).copy(alpha = 0.90f),
                                                     tonalElevation = 0.dp,
                                                     shadowElevation = 0.dp,
@@ -2250,8 +2164,7 @@ internal fun FullPlayer(
                                                         .graphicsLayer {
                                                             scaleX = lyricsScale
                                                             scaleY = lyricsScale
-                                                        },
-                                                ) {
+                                                        }) {
                                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                                         Icon(
                                                             Icons.Rounded.FormatQuote,

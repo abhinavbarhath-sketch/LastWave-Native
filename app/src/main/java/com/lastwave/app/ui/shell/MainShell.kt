@@ -129,9 +129,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.core.graphics.scale
-import com.lastwave.app.ui.theme.drawInteractiveGlass
-import com.lastwave.app.ui.theme.liquidGlass
-import com.lastwave.app.ui.theme.rememberGlassInteraction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -154,31 +151,10 @@ import com.lastwave.app.ui.player.collapsingNavBar
 import com.lastwave.app.ui.player.LocalMiniPlayerScrollClearance
 import com.lastwave.app.ui.playlist.PlaylistScreen
 import androidx.compose.foundation.shape.CornerBasedShape
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.colorControls
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.Shadow
 import kotlin.math.sign
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
-import com.lastwave.app.ui.theme.LocalLiquidGlass
-import com.lastwave.app.ui.theme.LocalMd3NavBar
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.GlassEdge
-import com.lastwave.app.ui.theme.hideGlassEdgeRim
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
-import com.lastwave.app.ui.theme.LayerBackdrop
-import com.lastwave.app.ui.theme.SquircleShape
-import com.lastwave.app.ui.theme.rememberLayerBackdrop
-import com.lastwave.app.ui.theme.isLiquidGlassBackdropSupported
-import com.lastwave.app.ui.theme.liquidGlassSource
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Job
-import io.github.fletchmckee.liquid.liquefiable
-import io.github.fletchmckee.liquid.rememberLiquidState
 import javax.inject.Inject
 
 /** Thin bridge exposing AppUpdateManager's live update state to MainShell */
@@ -224,31 +200,23 @@ private enum class MainTab(val labelRes: Int) {
  *  overlays content (it's not a Scaffold bottomBar reserving space), so
  *  each screen leaves this much room for its last item to clear it. */
 object FloatingNavDefaults {
-    val ContentBottomPadding = 112.dp
 
     /**
-     * Full bottom clearance for edge-to-edge scrolling content: the floating
-     * dock's visual height + margins ([ContentBottomPadding]) PLUS the live
-     * navigation-bar (gesture area) inset. Screens that let their list draw
-     * beneath the transparent gesture area must use this instead of the raw
-     * constant, otherwise the last row hides behind the dock/gesture bar.
+     * Full bottom clearance for edge-to-edge scrolling content: the nav
+     * bar's visual height + margins PLUS the live navigation-bar (gesture
+     * area) inset. Screens that let their list draw beneath the
+     * transparent gesture area must use this, otherwise the last row
+     * hides behind the bar/gesture area.
      */
     @Composable
     fun contentBottomPadding(): Dp {
-        val hideNav = com.lastwave.app.ui.theme.LocalHideNavTabs.current
-        val basePadding = when {
-            hideNav -> 16.dp
-            LocalMd3NavBar.current -> ContentBottomPadding
-            !LocalLiquidGlass.current -> 94.dp
-            else -> 80.dp
-        }
+        val basePadding = 94.dp
         return basePadding +
             LocalMiniPlayerScrollClearance.current +
             WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
     }
 }
 
-private val DockShape: CornerBasedShape = RoundedCornerShape(32.dp)
 private val PillShape: Shape = CircleShape
 
 private fun <T> navSpring() = ExpressiveMotion.spatialSpring<T>()
@@ -290,12 +258,8 @@ fun MainShell(
     // the FAB draw over the pill. Updating immediately on tap and syncing from
     // settledPage on swipe keeps one clean transition.
     var selectedTabIndex by remember { mutableIntStateOf(pagerState.currentPage) }
-    var liquidNavigationJob by remember { mutableStateOf<Job?>(null) }
-    var liquidNavigationRequest by remember { mutableIntStateOf(0) }
-    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, liquidNavigationJob) {
-        if (!pagerState.isScrollInProgress && liquidNavigationJob?.isActive != true &&
-            selectedTabIndex != pagerState.settledPage
-        ) {
+    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress) {
+        if (!pagerState.isScrollInProgress && selectedTabIndex != pagerState.settledPage) {
             selectedTabIndex = pagerState.settledPage
         }
     }
@@ -350,11 +314,7 @@ fun MainShell(
                 promptDismissedThisSession = true
             },
             shape = RoundedCornerShape(28.dp),
-            containerColor = if (LocalLiquidGlass.current) {
-                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = {
                 Text(
                     text = textContext.getString(R.string.profile_get_better_recommendations),
@@ -413,20 +373,6 @@ fun MainShell(
         )
     }
 
-    val backgroundColor = MaterialTheme.colorScheme.background
-    val hideNavTabs = com.lastwave.app.ui.theme.LocalHideNavTabs.current
-    val useLiquidNavigation = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        LocalLiquidGlass.current && !hideNavTabs
-    val navigationLiquidState = if (useLiquidNavigation) rememberLiquidState() else null
-    // Only one renderer records the pager for navigation. The bar is hosted by
-    // PlayerHost as a sibling, never below its own liquefiable source.
-    val navigationBackdrop = if (!useLiquidNavigation) {
-        rememberLayerBackdrop {
-            drawRect(backgroundColor)
-            drawContent()
-        }
-    } else null
-    val navGlass = isLiquidGlassBackdropSupported()
     val chromeCollapse = LocalChromeCollapse.current
     // Each tab keeps its own scroll offset: a compact bar carried onto a tab
     // resting at its top would have nothing to scroll back up to expand it.
@@ -448,16 +394,7 @@ fun MainShell(
             state = pagerState,
             beyondViewportPageCount = retainedTabCount,
             modifier = Modifier.fillMaxSize()
-                .then(if (chromeCollapse != null) Modifier.nestedScroll(chromeCollapse.connection) else Modifier)
-                .then(
-                if (navigationLiquidState != null) {
-                    // Kept attached while KeptShell is offscreen to avoid tearing down and
-                    // recomposing the entire pager whenever Settings or a sub-route pushes/pops.
-                    Modifier.liquefiable(navigationLiquidState).background(backgroundColor)
-                } else {
-                    Modifier.liquidGlassSource(if (navGlass) navigationBackdrop else null)
-                },
-            ),
+                .then(if (chromeCollapse != null) Modifier.nestedScroll(chromeCollapse.connection) else Modifier),
         ) { page ->
             // derivedStateOf: reading currentPage directly recomposed every
             // page's whole tab each time it flipped halfway through a swipe.
@@ -508,7 +445,6 @@ fun MainShell(
         // The update prompt is the app-wide dialog (ui/update/AppUpdateDialog), opened on launch.
 
         val bottomNavSlot = com.lastwave.app.ui.player.LocalBottomNavSlot.current
-        val md3NavBar = LocalMd3NavBar.current
         val clearance = com.lastwave.app.ui.player.LocalMiniPlayerScrollClearance.current
         val isMiniPlayerActive = clearance > 0.dp
         val systemBottomInset = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
@@ -536,104 +472,38 @@ fun MainShell(
             }
             Unit
         }
-        val currentOnOpenGenerator by androidx.compose.runtime.rememberUpdatedState(onOpenGenerator)
 
-        // A scrub commits once on release. It must never use Feed's re-tap
-        // refresh action, or enqueue a page animation at every crossed tab.
-        fun selectLiquidTab(index: Int, refreshIfSelected: Boolean) {
-            navHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
-            val isFeed = tabs[index] == MainTab.FEED
-            val returnedFromDetail = isFeed && onReturnToHome()
-            val alreadySettled = selectedTabIndex == index &&
-                pagerState.settledPage == index && !pagerState.isScrollInProgress
-            if (refreshIfSelected && isFeed && alreadySettled && !returnedFromDetail) {
-                feedTapEvents.tryEmit(Unit)
-                return
-            }
-            val request = ++liquidNavigationRequest
-            liquidNavigationJob?.cancel()
-            selectedTabIndex = index
-            liquidNavigationJob = scope.launch {
-                try {
-                    pagerState.scrollToPage(index)
-                } finally {
-                    // A previous canceled request must not reset a newer target.
-                    // Also reconcile when a content swipe interrupts this request.
-                    if (request == liquidNavigationRequest) {
-                        selectedTabIndex = pagerState.settledPage
-                    }
-                }
-            }
-        }
-        val currentOnLiquidSelect by androidx.compose.runtime.rememberUpdatedState { index: Int ->
-            selectLiquidTab(index, refreshIfSelected = true)
-        }
-        val currentOnScrubSelect by androidx.compose.runtime.rememberUpdatedState { index: Int ->
-            selectLiquidTab(index, refreshIfSelected = false)
-        }
 
-        val tabLabels = tabs.map { stringResource(it.labelRes) }
-        val liquidItems = remember(tabs, tabLabels) {
-            tabs.mapIndexed { idx, tab ->
-                LiquidNavigationItem(
-                    label = tabLabels[idx],
-                    icon = tab.icon(),
-                )
-            }
-        }
         val currentIsCurrent by androidx.compose.runtime.rememberUpdatedState(isCurrent)
-        androidx.compose.runtime.DisposableEffect(navigationBackdrop, navigationLiquidState, tabs, hideNavTabs, liquidItems) {
-            if (!hideNavTabs) {
-                bottomNavSlot.value = { material3NavigationEnabled ->
-                    // Placement follows the current destination so the dock returns
-                    // immediately when a detail screen starts closing.
-                    Box(
-                        Modifier.fillMaxSize().layout { measurable, constraints ->
-                            val placeable = measurable.measure(constraints)
-                            layout(placeable.width, placeable.height) {
-                                if (currentIsCurrent()) placeable.place(0, 0)
-                            }
-                        },
-                    ) {
-                        val collapse = LocalChromeCollapse.current
-                        val collapseProgress = collapse?.progress ?: { 0f }
-                        val barModifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .collapsingNavBar(collapseProgress)
-                        val pillModifier = Modifier.align(Alignment.BottomStart).collapsedNavPill(collapseProgress)
-                        val expand = { collapse?.expand(); Unit }
-                        if (navigationLiquidState != null) {
-                            LiquidNavigationBar(
-                                liquidState = navigationLiquidState,
-                                items = liquidItems,
-                                selectedIndex = currentSelectedIndex,
-                                onSelect = currentOnLiquidSelect,
-                                onScrubSelect = currentOnScrubSelect,
-                                modifier = barModifier,
-                                style = if (material3NavigationEnabled) {
-                                    LiquidNavigationStyle.Material3
-                                } else {
-                                    LiquidNavigationStyle.Tabs
-                                },
-                            )
-                            LiquidNavigationPill(navigationLiquidState, liquidItems[currentSelectedIndex], expand, pillModifier)
-                        } else {
-                            FloatingNavBar(
-                                backdrop = navigationBackdrop,
-                                tabs = tabs,
-                                selectedIndex = currentSelectedIndex,
-                                onSelect = currentOnSelect,
-                                onOpenGenerator = currentOnOpenGenerator,
-                                modifier = barModifier,
-                            )
-                            FloatingNavPill(navigationBackdrop, tabs[currentSelectedIndex], expand, pillModifier)
+        androidx.compose.runtime.DisposableEffect(tabs) {
+            bottomNavSlot.value = {
+                // Placement follows the current destination so the dock returns
+                // immediately when a detail screen starts closing.
+                Box(
+                    Modifier.fillMaxSize().layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        layout(placeable.width, placeable.height) {
+                            if (currentIsCurrent()) placeable.place(0, 0)
                         }
-                    }
+                    },
+                ) {
+                    val collapse = LocalChromeCollapse.current
+                    val collapseProgress = collapse?.progress ?: { 0f }
+                    val barModifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .collapsingNavBar(collapseProgress)
+                    val pillModifier = Modifier.align(Alignment.BottomStart).collapsedNavPill(collapseProgress)
+                    val expand = { collapse?.expand(); Unit }
+                    FloatingNavBar(
+                        tabs = tabs,
+                        selectedIndex = currentSelectedIndex,
+                        onSelect = currentOnSelect,
+                        modifier = barModifier,
+                    )
+                    FloatingNavPill(tabs[currentSelectedIndex], expand, pillModifier)
                 }
-            } else {
-                bottomNavSlot.value = { _ -> }
             }
-            onDispose { bottomNavSlot.value = { _ -> } }
+            onDispose { bottomNavSlot.value = { } }
         }
     }
 
@@ -970,239 +840,29 @@ fun MainShell(
 
 @Composable
 private fun FloatingNavBar(
-    backdrop: LayerBackdrop?,
     tabs: List<MainTab>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    onOpenGenerator: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val liquidGlass = LocalLiquidGlass.current
-    val md3NavBar = LocalMd3NavBar.current
-    val glassHoverIndex = remember(liquidGlass) { mutableStateOf<Int?>(null) }
-    val glassNavBounds = remember { mutableStateMapOf<Int, Rect>() }
-    val dockInteraction = remember { MutableInteractionSource() }
-    val fabInteraction = remember { MutableInteractionSource() }
-    
-    if (!md3NavBar) {
-        if (!liquidGlass) {
-            NavigationBar(
-                modifier = modifier.fillMaxWidth(),
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                tabs.forEachIndexed { index, tab ->
-                    val selected = selectedIndex == index
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { onSelect(index) },
-                        icon = { Icon(tab.icon(selected), contentDescription = null) },
-                        label = {
-                            Text(
-                                text = stringResource(tab.labelRes),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                    )
-                }
-            }
-            return
-        }
-        val navContainerColor = liquidGlassContainerColor(
-            MaterialTheme.colorScheme.surfaceContainer,
-            enabled = liquidGlass,
-            backdrop = backdrop,
-        )
-        Surface(
-            modifier = modifier
-                .fillMaxWidth()
-                // Let the vertical glass rails extend into the screen above the dock.
-                .graphicsLayer { clip = false }
-                .then(
-                    if (liquidGlass) {
-                        // Zero-radius CornerBasedShape, NOT RectangleShape: the
-                        // glass lens SDF only accepts corner-based shapes and
-                        // crashes the render pass for a plain rectangle.
-                        Modifier.liquidGlassChrome(
-                            RoundedCornerShape(0.dp),
-                            liquidGlass,
-                            LiquidGlassPreset.BottomNavigation,
-                            backdrop,
-                            interactionSource = dockInteraction,
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .then(
-                    if (liquidGlass) {
-                        Modifier.hideGlassEdgeRim(GlassEdge.Bottom, navContainerColor)
-                    } else {
-                        Modifier
-                    }
-                ),
-            shape = RoundedCornerShape(0.dp),
-            color = navContainerColor,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            tonalElevation = if (liquidGlass) 0.dp else 3.dp,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(66.dp)
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    tabs.forEachIndexed { index, tab ->
-                        val onClick = { onSelect(index) }
-                        val selected = selectedIndex == index
-                        val indicatorColor by animateColorAsState(
-                            targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(
-                                alpha = if (liquidGlass) 0.35f else 1f,
-                            ) else Color.Transparent,
-                            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                            label = "md3IndicatorColor_$index",
-                        )
-                        val indicatorWidth by animateDpAsState(
-                            targetValue = if (selected) 64.dp else 32.dp,
-                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                            label = "md3IndicatorWidth_$index",
-                        )
-                        val iconTint by animateColorAsState(
-                            targetValue = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                            label = "md3IconTint_$index",
-                        )
-                        val labelColor by animateColorAsState(
-                            targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                            label = "md3LabelColor_$index",
-                        )
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clickable(
-                                    interactionSource = remember(index) { MutableInteractionSource() },
-                                    indication = androidx.compose.material3.ripple(bounded = false, radius = 32.dp),
-                                    onClick = onClick,
-                                ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .width(indicatorWidth)
-                                    .clip(CircleShape)
-                                    .background(indicatorColor),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = tab.icon(),
-                                    contentDescription = null,
-                                    tint = iconTint,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = stringResource(tab.labelRes),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = labelColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    Box(
-        modifier = modifier
-            .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-            )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        // No animateContentSize here: the dock pills already animate their own
-        // width and the FAB animates its enter/exit size. Animating this outer
-        // wrapper at the same time squeezes the Row mid-transition, clipping
-        // the dock to a narrow rectangle and pushing the FAB over the pill.
-        contentAlignment = Alignment.Center,
+    NavigationBar(
+        modifier = modifier.fillMaxWidth(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Surface(
-                shape = DockShape,
-                color = liquidGlassContainerColor(
-                    MaterialTheme.colorScheme.surfaceContainerHigh,
-                    enabled = liquidGlass,
-                    backdrop = backdrop,
-                ),
-                tonalElevation = if (liquidGlass) 0.dp else 6.dp,
-                shadowElevation = if (liquidGlass) 0.dp else 12.dp,
-                modifier = Modifier.liquidGlassChrome(DockShape, liquidGlass, LiquidGlassPreset.BottomNavigation, backdrop, interactionSource = dockInteraction),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .pointerInput(tabs, selectedIndex) {
-                            val bridge = 8.dp.toPx()
-                            val hitIndex: (Offset) -> Int? = { pos ->
-                                glassNavBounds.entries
-                                    .firstOrNull { it.value.inflate(bridge).contains(pos) }
-                                    ?.key
-                            }
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val initialHit = hitIndex(down.position)
-                                if (initialHit != null && initialHit != selectedIndex) {
-                                    onSelect(initialHit)
-                                }
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                    if (change == null || !change.pressed) break
-                                    val currentHit = hitIndex(change.position)
-                                    if (currentHit != null && currentHit != selectedIndex) {
-                                        onSelect(currentHit)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    tabs.forEachIndexed { index, tab ->
-                        val onClick = { onSelect(index) }
-                        FloatingNavItem(
-                            label = stringResource(tab.labelRes),
-                            icon = tab.icon(),
-                            selected = selectedIndex == index,
-                            onClick = onClick,
-                            modifier = Modifier.onGloballyPositioned { coords ->
-                                glassNavBounds[index] = coords.boundsInParent()
-                            },
-                        )
-                    }
-                }
-            }
+        tabs.forEachIndexed { index, tab ->
+            val selected = selectedIndex == index
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelect(index) },
+                icon = { Icon(tab.icon(selected), contentDescription = null) },
+                label = {
+                    Text(
+                        text = stringResource(tab.labelRes),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
         }
     }
 }
@@ -1210,24 +870,18 @@ private fun FloatingNavBar(
 /** The collapsed dock: one glass circle holding only the active tab's icon. */
 @Composable
 private fun FloatingNavPill(
-    backdrop: LayerBackdrop?,
     tab: MainTab,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val liquidGlass = LocalLiquidGlass.current
     Surface(
         onClick = onClick,
         shape = PillShape,
-        color = liquidGlassContainerColor(
-            MaterialTheme.colorScheme.surfaceContainerHigh,
-            enabled = liquidGlass,
-            backdrop = backdrop,
-        ),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = if (liquidGlass) 0.dp else 6.dp,
-        shadowElevation = if (liquidGlass) 0.dp else 12.dp,
-        modifier = modifier.liquidGlassChrome(CircleShape, liquidGlass, LiquidGlassPreset.BottomNavigation, backdrop),
+        tonalElevation = 6.dp,
+        shadowElevation = 12.dp,
+        modifier = modifier,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -1235,87 +889,6 @@ private fun FloatingNavPill(
                 contentDescription = stringResource(tab.labelRes),
                 modifier = Modifier.size(24.dp),
             )
-        }
-    }
-}
-
-@Composable
-private fun FloatingNavItem(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val backgroundColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(
-            alpha = if (LocalLiquidGlass.current) 0.28f else 1f,
-        ) else Color.Transparent,
-        animationSpec = ExpressiveMotion.effectsDefault(),
-        label = "navItemBackground",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = ExpressiveMotion.effectsDefault(),
-        label = "navItemContent",
-    )
-    // Animate the pill padding instead of jumping it: combined with the label
-    // expand below this gives one smooth width change. (Previously this
-    // Surface also had animateContentSize on top of the label expand — the two
-    // competing width animations clipped the pill to a rectangle and cut the
-    // label mid-switch.)
-    val horizontalPadding by animateDpAsState(
-        targetValue = if (selected) 18.dp else 12.dp,
-        animationSpec = navSpring(),
-        label = "navItemPadding",
-    )
-
-    Surface(
-        onClick = onClick,
-        shape = PillShape,
-        color = backgroundColor,
-        modifier = modifier.height(48.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .padding(horizontal = horizontalPadding)
-                .height(48.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = contentColor,
-                modifier = Modifier.size(24.dp),
-            )
-            AnimatedVisibility(
-                visible = selected,
-                enter = fadeIn(animationSpec = navSpring()) + expandHorizontally(
-                    animationSpec = navSpring(),
-                    expandFrom = Alignment.Start,
-                    clip = false,
-                ),
-                exit = fadeOut(animationSpec = tween(90)) + shrinkHorizontally(
-                    animationSpec = navSpring(),
-                    shrinkTowards = Alignment.Start,
-                    clip = false,
-                ),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 8.dp),
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = contentColor,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
         }
     }
 }

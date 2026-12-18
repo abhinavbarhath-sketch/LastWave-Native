@@ -220,20 +220,6 @@ internal val AUTO_SAVE_QUALITY_OVERRIDES = setOf(-1, 4, 5, 6, 7, 27, 28)
 internal val AUTO_SAVE_QUALITIES = AUTO_SAVE_QUALITY_OVERRIDES + DOWNLOAD_QUALITY_MATCH_PLAYING
 
 data class MiscSettings(
-    /** When on, the app's accent color follows the dominant color of the
-     *  currently-scrobbling track's artwork (Home's "now playing" track),
-     *  updating live as that track changes. Falls back to the user's
-     *  regular selected accent whenever nothing is playing or artwork
-     *  colors can't be extracted — see ThemeRepository.updateNowPlayingArtwork. */
-    val dynamicNowPlayingEnabled: Boolean = false,
-    /** "Use Application Font" — on: the bundled Google Sans Flex variable
-     *  font (see ui/theme/Type.kt); off: the device's own system font.
-     *  Defaults on so the app ships with its own identity out of the box. */
-    val useCustomFont: Boolean = true,
-    /** "Use Bold Font": on draws every piece of text, lyrics included, in a heavier weight. */
-    val useBoldFont: Boolean = false,
-    /** Scrolling a tab shrinks the nav bar to an icon pill with the mini player docked beside it. Off keeps the classic bar. */
-    val collapsingNavBar: Boolean = true,
     /** When true, the player attempts to resolve and stream lossless / Hi-Res audio
      *  directly from lossless CDN when a high-confidence match exists. Falls back to YouTube Music. */
     val preferLosslessStreaming: Boolean = true,
@@ -259,6 +245,11 @@ data class MiscSettings(
     val crossfeedEnabled: Boolean = false,
     /** Crossfeed strength 0.0 (mild) .. 1.0 (warm). */
     val crossfeedIntensity: Float = 0.5f,
+    /** Real-time 8D binaural orbit on music playback. */
+    val spatial8dEnabled: Boolean = false,
+    val spatial8dSpeedHz: Float = 0.15f,
+    val spatial8dIntensity: Float = 0.80f,
+    val spatial8dRoomMix: Float = 0.35f,
     /** Mid/Side stereo soundstage width 0.50 .. 1.50 (1.0 = untouched). */
     val stereoWidth: Float = 1.0f,
     /** Fine L/R channel balance in dB (-6.0 .. +6.0). Positive attenuates Left; negative attenuates Right. */
@@ -355,8 +346,6 @@ data class MiscSettings(
     val rotatingBackgroundEnabled: Boolean = true,
     /** Background visual style behind Now Playing. */
     val nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.FLUID,
-    /** Enable glass in Now Playing over videos or Canvas independently of the app theme. */
-    val nowPlayingMediaGlassEnabled: Boolean = false,
     /** Monet color source when Now Playing background uses Monet Dynamic Color. */
     val nowPlayingMonetMode: NowPlayingMonetMode = NowPlayingMonetMode.ARTWORK,
     /** Custom hex seed for Now Playing Monet Dynamic Color when [nowPlayingMonetMode] is CUSTOM. */
@@ -457,10 +446,6 @@ data class MiscSettings(
     val musicHapticsIntensity: MusicHapticsIntensity = MusicHapticsIntensity.MEDIUM,
     val musicHapticsEngineMode: MusicHapticsEngineMode = MusicHapticsEngineMode.AUTO,
     val musicHapticsPauseOnBatterySaver: Boolean = true,
-    /** When true, uses the classic card-based 3-dots song menu instead of the redesigned layout. */
-    val useLegacyTrackMenu: Boolean = false,
-    /** When true, enables blur effect behind and around song options menus. */
-    val useMenuBlur: Boolean = true,
 ) {
     val enabledHttpAddons: List<HttpAddonConfig>
         get() = httpAddons.filter { it.enabled && it.url.isNotBlank() }
@@ -599,10 +584,6 @@ class SettingsPreferences @Inject constructor(
     @ApplicationContext private val appContext: Context,
 ) {
     private object Keys {
-        val DYNAMIC_NOW_PLAYING = booleanPreferencesKey("lw_dynamic_now_playing")
-        val USE_CUSTOM_FONT = booleanPreferencesKey("lw_use_custom_font")
-        val USE_BOLD_FONT = booleanPreferencesKey("lw_use_bold_font")
-        val COLLAPSING_NAV_BAR = booleanPreferencesKey("lw_collapsing_nav_bar")
         val PREFER_LOSSLESS_STREAMING = booleanPreferencesKey("lw_prefer_lossless_streaming")
         /** Legacy on/off toggle; read once to seed [HI_RES_START]. */
         val AUTO_UPGRADE_HI_RES = booleanPreferencesKey("lw_auto_upgrade_hi_res")
@@ -649,7 +630,6 @@ class SettingsPreferences @Inject constructor(
         val DOWNLOAD_SONG_SORT = stringPreferencesKey("lw_download_song_sort")
         val PLAYLIST_SORT_MODE = stringPreferencesKey("lw_playlist_sort_mode")
         val NOW_PLAYING_BG_STYLE = stringPreferencesKey("lw_now_playing_bg_style")
-        val NOW_PLAYING_MEDIA_GLASS_ENABLED = booleanPreferencesKey("lw_now_playing_media_glass_enabled")
         val NOW_PLAYING_MONET_MODE = stringPreferencesKey("lw_now_playing_monet_mode")
         val NOW_PLAYING_MONET_COLOR = stringPreferencesKey("lw_now_playing_monet_color")
         val DOWNLOAD_ARTIST_SORT = stringPreferencesKey("lw_download_artist_sort")
@@ -701,10 +681,12 @@ class SettingsPreferences @Inject constructor(
         val MUSIC_HAPTICS_INTENSITY = stringPreferencesKey("lw_music_haptics_intensity")
         val MUSIC_HAPTICS_ENGINE_MODE = stringPreferencesKey("lw_music_haptics_engine_mode")
         val MUSIC_HAPTICS_BATTERY_SAVER = booleanPreferencesKey("lw_music_haptics_battery_saver")
-        val USE_LEGACY_TRACK_MENU = booleanPreferencesKey("lw_use_legacy_track_menu")
-        val USE_MENU_BLUR = booleanPreferencesKey("lw_use_menu_blur")
         val CROSSFEED_ENABLED = booleanPreferencesKey("lw_crossfeed_enabled")
         val CROSSFEED_INTENSITY = floatPreferencesKey("lw_crossfeed_intensity")
+        val SPATIAL_8D_ENABLED = booleanPreferencesKey("lw_spatial_8d_enabled")
+        val SPATIAL_8D_SPEED_HZ = floatPreferencesKey("lw_spatial_8d_speed_hz")
+        val SPATIAL_8D_INTENSITY = floatPreferencesKey("lw_spatial_8d_intensity")
+        val SPATIAL_8D_ROOM_MIX = floatPreferencesKey("lw_spatial_8d_room_mix")
         val STEREO_WIDTH = floatPreferencesKey("lw_stereo_width")
         val CHANNEL_BALANCE_DB = floatPreferencesKey("lw_channel_balance_db")
         val NIGHT_MODE_ENABLED = booleanPreferencesKey("lw_night_mode_enabled")
@@ -758,10 +740,6 @@ class SettingsPreferences @Inject constructor(
             val primaryAddon = resolvedAddons.firstOrNull { it.enabled } ?: resolvedAddons.firstOrNull()
 
             MiscSettings(
-                dynamicNowPlayingEnabled = p.readSafely(Keys.DYNAMIC_NOW_PLAYING) ?: false,
-                useCustomFont = p.readSafely(Keys.USE_CUSTOM_FONT) ?: true,
-                useBoldFont = p.readSafely(Keys.USE_BOLD_FONT) ?: false,
-                collapsingNavBar = p.readSafely(Keys.COLLAPSING_NAV_BAR) ?: true,
                 preferLosslessStreaming = p.readSafely(Keys.PREFER_LOSSLESS_STREAMING) ?: true,
                 hiResStart = HiResStart.fromId(p.readSafely(Keys.HI_RES_START), p.readSafely(Keys.AUTO_UPGRADE_HI_RES)),
                 preferProviderModules = p.readSafely(Keys.PREFER_PROVIDER_MODULES) ?: true,
@@ -813,7 +791,6 @@ class SettingsPreferences @Inject constructor(
                     p.readSafely(Keys.ROTATING_BACKGROUND_ENABLED),
                 ),
                 nowPlayingMonetMode = NowPlayingMonetMode.fromId(p.readSafely(Keys.NOW_PLAYING_MONET_MODE)),
-                nowPlayingMediaGlassEnabled = p.readSafely(Keys.NOW_PLAYING_MEDIA_GLASS_ENABLED) ?: false,
                 nowPlayingMonetColorHex = p.readSafely(Keys.NOW_PLAYING_MONET_COLOR)
                     ?.takeIf { it.isNotBlank() } ?: "#7C4DFF",
                 lyricsRotatingBackgroundEnabled = p.readSafely(Keys.LYRICS_ROTATING_BACKGROUND_ENABLED) ?: false,
@@ -869,10 +846,12 @@ class SettingsPreferences @Inject constructor(
                 musicHapticsIntensity = MusicHapticsIntensity.fromName(p.readSafely(Keys.MUSIC_HAPTICS_INTENSITY)),
                 musicHapticsEngineMode = MusicHapticsEngineMode.fromName(p.readSafely(Keys.MUSIC_HAPTICS_ENGINE_MODE)),
                 musicHapticsPauseOnBatterySaver = p.readSafely(Keys.MUSIC_HAPTICS_BATTERY_SAVER) ?: true,
-                useLegacyTrackMenu = p.readSafely(Keys.USE_LEGACY_TRACK_MENU) ?: false,
-                useMenuBlur = p.readSafely(Keys.USE_MENU_BLUR) ?: true,
                 crossfeedEnabled = p.readSafely(Keys.CROSSFEED_ENABLED) ?: false,
                 crossfeedIntensity = (p.readSafely(Keys.CROSSFEED_INTENSITY) ?: 0.5f).coerceIn(0f, 1f),
+                spatial8dEnabled = p.readSafely(Keys.SPATIAL_8D_ENABLED) ?: false,
+                spatial8dSpeedHz = (p.readSafely(Keys.SPATIAL_8D_SPEED_HZ) ?: 0.15f).coerceIn(0.02f, 0.80f),
+                spatial8dIntensity = (p.readSafely(Keys.SPATIAL_8D_INTENSITY) ?: 0.80f).coerceIn(0f, 1f),
+                spatial8dRoomMix = (p.readSafely(Keys.SPATIAL_8D_ROOM_MIX) ?: 0.35f).coerceIn(0f, 1f),
                 stereoWidth = (p.readSafely(Keys.STEREO_WIDTH) ?: 1.0f).coerceIn(0.5f, 1.5f),
                 channelBalanceDb = (p.readSafely(Keys.CHANNEL_BALANCE_DB) ?: 0f).coerceIn(-6f, 6f),
                 nightModeEnabled = p.readSafely(Keys.NIGHT_MODE_ENABLED) ?: false,
@@ -1107,22 +1086,6 @@ class SettingsPreferences @Inject constructor(
         }
     }
 
-    suspend fun setDynamicNowPlaying(enabled: Boolean) {
-        dataStore.edit { it[Keys.DYNAMIC_NOW_PLAYING] = enabled }
-    }
-
-    suspend fun setUseCustomFont(enabled: Boolean) {
-        dataStore.edit { it[Keys.USE_CUSTOM_FONT] = enabled }
-    }
-
-    suspend fun setUseBoldFont(enabled: Boolean) {
-        dataStore.edit { it[Keys.USE_BOLD_FONT] = enabled }
-    }
-
-    suspend fun setCollapsingNavBar(enabled: Boolean) {
-        dataStore.edit { it[Keys.COLLAPSING_NAV_BAR] = enabled }
-    }
-
     suspend fun setPodcastsEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.PODCASTS_ENABLED] = enabled }
     }
@@ -1290,6 +1253,23 @@ class SettingsPreferences @Inject constructor(
         dataStore.edit {
             it[Keys.CROSSFEED_ENABLED] = enabled
             it[Keys.CROSSFEED_INTENSITY] = safe
+        }
+    }
+
+    suspend fun setSpatial8d(
+        enabled: Boolean,
+        speedHz: Float,
+        intensity: Float,
+        roomMix: Float,
+    ) {
+        val safeSpeed = if (speedHz.isFinite()) speedHz.coerceIn(0.02f, 0.80f) else 0.15f
+        val safeIntensity = if (intensity.isFinite()) intensity.coerceIn(0f, 1f) else 0.80f
+        val safeRoom = if (roomMix.isFinite()) roomMix.coerceIn(0f, 1f) else 0.35f
+        dataStore.edit {
+            it[Keys.SPATIAL_8D_ENABLED] = enabled
+            it[Keys.SPATIAL_8D_SPEED_HZ] = safeSpeed
+            it[Keys.SPATIAL_8D_INTENSITY] = safeIntensity
+            it[Keys.SPATIAL_8D_ROOM_MIX] = safeRoom
         }
     }
 
@@ -1515,9 +1495,6 @@ class SettingsPreferences @Inject constructor(
         dataStore.edit { it[Keys.NOW_PLAYING_MONET_MODE] = mode.id }
     }
 
-    suspend fun setNowPlayingMediaGlassEnabled(enabled: Boolean) {
-        dataStore.edit { it[Keys.NOW_PLAYING_MEDIA_GLASS_ENABLED] = enabled }
-    }
 
     suspend fun setNowPlayingMonetColorHex(hex: String) {
         dataStore.edit {
@@ -1744,13 +1721,6 @@ class SettingsPreferences @Inject constructor(
         dataStore.edit { it[Keys.JAM_ROOM_MODE] = mode }
     }
 
-    suspend fun setLegacyTrackMenu(enabled: Boolean) {
-        dataStore.edit { it[Keys.USE_LEGACY_TRACK_MENU] = enabled }
-    }
-
-    suspend fun setMenuBlur(enabled: Boolean) {
-        dataStore.edit { it[Keys.USE_MENU_BLUR] = enabled }
-    }
     private companion object {
         val STREAMING_QUALITIES = setOf(-1, 4, 5, 6, 27, 28)
         val DOWNLOAD_QUALITIES = setOf(DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME, -1, 4, 5, 6, 7, 27, 28)

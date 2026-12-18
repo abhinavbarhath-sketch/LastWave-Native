@@ -377,6 +377,103 @@ class NativeAudioEngine @Inject constructor(
         return withHandle(false) { nativeGetAudioTelemetry(it, out) }
     }
 
+    /** Sample-accurate raised-cosine volume transition (15..250 ms). */
+    fun setSmoothVolume(targetGain: Float, rampMs: Float = 30f) {
+        val safeGain = if (targetGain.isFinite()) targetGain.coerceIn(0f, 4f) else 1f
+        val safeMs = if (rampMs.isFinite()) rampMs.coerceIn(15f, 250f) else 30f
+        withHandle(Unit) { nativeSetSmoothVolume(it, safeGain, safeMs) }
+    }
+
+    /** Publishes an immutable reorderable DSP graph snapshot lock-free. */
+    fun setGraphSnapshot(nodeTypes: IntArray, enabled: BooleanArray, wetMixes: FloatArray) {
+        val n = minOf(nodeTypes.size, enabled.size, wetMixes.size)
+        if (n <= 0) return
+        withHandle(Unit) { nativeSetGraphSnapshot(it, nodeTypes, enabled, wetMixes) }
+    }
+
+    /** Reads lock-free DSP graph telemetry ([GRAPH_TELEMETRY_FLOAT_COUNT] floats). */
+    fun getGraphTelemetry(out: FloatArray): Boolean {
+        if (out.size < GRAPH_TELEMETRY_FLOAT_COUNT) return false
+        return withHandle(false) { nativeGetGraphTelemetry(it, out) }
+    }
+
+    fun loadConvolverIr(irData: FloatArray, channels: Int, autoGain: Boolean = true): Boolean =
+        withHandle(false) { nativeLoadConvolverIr(it, irData, channels, autoGain) }
+
+    fun setConvolverParams(enabled: Boolean, wetMix: Float, preGainDb: Float) =
+        withHandle(Unit) { nativeSetConvolverParams(it, enabled, wetMix.coerceIn(0f, 1f), preGainDb.coerceIn(-24f, 12f)) }
+
+    fun loadVdcText(vdcText: String): Boolean =
+        withHandle(false) { nativeLoadVdcText(it, vdcText) }
+
+    fun setVdcParams(enabled: Boolean, wetMix: Float) =
+        withHandle(Unit) { nativeSetVdcParams(it, enabled, wetMix.coerceIn(0f, 1f)) }
+
+    fun setLinearPhaseGeq(enabled: Boolean, gainsDb: FloatArray) =
+        withHandle(Unit) { nativeSetLinearPhaseGeq(it, enabled, gainsDb) }
+
+    fun setIso226Loudness(enabled: Boolean, refPhon: Float, currentPhon: Float, amount: Float) =
+        withHandle(Unit) { nativeSetIso226Loudness(it, enabled, refPhon, currentPhon, amount) }
+
+    fun setTruePeakLimiter(enabled: Boolean, ceilingDbfs: Float, releaseMs: Float, softClip: Boolean) =
+        withHandle(Unit) { nativeSetTruePeakLimiter(it, enabled, ceilingDbfs, releaseMs, softClip) }
+
+    fun setDynamicAgc(enabled: Boolean, targetDbfs: Float, maxGainDb: Float, gateDbfs: Float) =
+        withHandle(Unit) { nativeSetDynamicAgc(it, enabled, targetDbfs, maxGainDb, gateDbfs) }
+
+    fun setMultibandGlobal(enabled: Boolean, splitsHz: FloatArray) =
+        withHandle(Unit) { nativeSetMultibandGlobal(it, enabled, splitsHz) }
+
+    fun setMultibandBand(
+        bandIdx: Int, threshDb: Float, ratio: Float, kneeDb: Float,
+        atkMs: Float, relMs: Float, makeupDb: Float, bypass: Boolean, solo: Boolean, mute: Boolean,
+    ) = withHandle(Unit) {
+        nativeSetMultibandBand(it, bandIdx, threshDb, ratio, kneeDb, atkMs, relMs, makeupDb, bypass, solo, mute)
+    }
+
+    fun setFetComp(enabled: Boolean, driveDb: Float, ratio: Float, atkMs: Float, relMs: Float, wetMix: Float) =
+        withHandle(Unit) { nativeSetFetComp(it, enabled, driveDb, ratio, atkMs, relMs, wetMix) }
+
+    fun setTransientShaper(enabled: Boolean, attackAmount: Float, sustainAmount: Float) =
+        withHandle(Unit) { nativeSetTransientShaper(it, enabled, attackAmount, sustainAmount) }
+
+    fun setTubeTape(enabled: Boolean, mode: Int, driveDb: Float, warmth: Float, wetMix: Float, oversample: Int = 2) =
+        withHandle(Unit) { nativeSetTubeTape(it, enabled, mode, driveDb, warmth, wetMix, oversample) }
+
+    fun setSpectrumExciter(enabled: Boolean, intensity: Float, cutoffHz: Float, lossyOnly: Boolean, isLossless: Boolean) =
+        withHandle(Unit) { nativeSetSpectrumExciter(it, enabled, intensity, cutoffHz, lossyOnly, isLossless) }
+
+    fun setSubHarmonicBass(enabled: Boolean, subAmount: Float, dynBassDb: Float, crossoverHz: Float) =
+        withHandle(Unit) { nativeSetSubHarmonicBass(it, enabled, subAmount, dynBassDb, crossoverHz) }
+
+    fun setRoomReverb(enabled: Boolean, roomSize: Float, damping: Float, width: Float, preDelayMs: Float, wetMix: Float) =
+        withHandle(Unit) { nativeSetRoomReverb(it, enabled, roomSize, damping, width, preDelayMs, wetMix) }
+
+    fun setStereoEcho(enabled: Boolean, delayMs: Float, feedback: Float, damp: Float, wetMix: Float) =
+        withHandle(Unit) { nativeSetStereoEcho(it, enabled, delayMs, feedback, damp, wetMix) }
+
+    fun setVoiceAndPan(pan: Float, voiceEnabled: Boolean, voiceAmount: Float, voiceMode: Int) =
+        withHandle(Unit) { nativeSetVoiceAndPan(it, pan, voiceEnabled, voiceAmount, voiceMode) }
+
+    fun setDynamicEqGlobal(enabled: Boolean, deltaListen: Boolean) =
+        withHandle(Unit) { nativeSetDynamicEqGlobal(it, enabled, deltaListen) }
+
+    fun setDynamicEqBand(
+        idx: Int, enabled: Boolean, freqHz: Float, q: Float,
+        threshDb: Float, ratio: Float, maxGainDb: Float, atkMs: Float, relMs: Float,
+    ) = withHandle(Unit) {
+        nativeSetDynamicEqBand(it, idx, enabled, freqHz, q, threshDb, ratio, maxGainDb, atkMs, relMs)
+    }
+
+    fun compileLiveprog(script: String): String =
+        withHandle("ERR:Engine unavailable") { nativeCompileLiveprog(it, script) }
+
+    fun setLiveprogEnabled(enabled: Boolean) =
+        withHandle(Unit) { nativeSetLiveprogEnabled(it, enabled) }
+
+    fun setLiveprogSlider(idx: Int, value: Float) =
+        withHandle(Unit) { nativeSetLiveprogSlider(it, idx, value) }
+
     internal fun configureMediaProcessor(
         inputSampleRate: Int,
         outputSampleRate: Int,
@@ -595,6 +692,43 @@ class NativeAudioEngine @Inject constructor(
     private external fun nativeSetResamplerConfig(handle: Long, quality: Int, phase: Int)
     private external fun nativeSetAbCompareBypass(handle: Long, bypass: Boolean, compensationDb: Float)
     private external fun nativeGetAudioTelemetry(handle: Long, outTelemetry: FloatArray): Boolean
+    private external fun nativeSetSmoothVolume(handle: Long, targetGain: Float, rampMs: Float)
+    private external fun nativeSetGraphSnapshot(
+        handle: Long,
+        nodeTypes: IntArray,
+        enabled: BooleanArray,
+        wetMixes: FloatArray,
+    )
+    private external fun nativeGetGraphTelemetry(handle: Long, outTelemetry: FloatArray): Boolean
+    private external fun nativeLoadConvolverIr(handle: Long, irData: FloatArray, channels: Int, autoGain: Boolean): Boolean
+    private external fun nativeSetConvolverParams(handle: Long, enabled: Boolean, wetMix: Float, preGainDb: Float)
+    private external fun nativeLoadVdcText(handle: Long, vdcText: String): Boolean
+    private external fun nativeSetVdcParams(handle: Long, enabled: Boolean, wetMix: Float)
+    private external fun nativeSetLinearPhaseGeq(handle: Long, enabled: Boolean, gainsDb: FloatArray)
+    private external fun nativeSetIso226Loudness(handle: Long, enabled: Boolean, refPhon: Float, curPhon: Float, amount: Float)
+    private external fun nativeSetTruePeakLimiter(handle: Long, enabled: Boolean, ceilingDbfs: Float, releaseMs: Float, softClip: Boolean)
+    private external fun nativeSetDynamicAgc(handle: Long, enabled: Boolean, targetDbfs: Float, maxGainDb: Float, gateDbfs: Float)
+    private external fun nativeSetMultibandGlobal(handle: Long, enabled: Boolean, splitsHz: FloatArray)
+    private external fun nativeSetMultibandBand(
+        handle: Long, bandIdx: Int, threshDb: Float, ratio: Float, kneeDb: Float,
+        atkMs: Float, relMs: Float, makeupDb: Float, bypass: Boolean, solo: Boolean, mute: Boolean,
+    )
+    private external fun nativeSetFetComp(handle: Long, enabled: Boolean, driveDb: Float, ratio: Float, atkMs: Float, relMs: Float, wet: Float)
+    private external fun nativeSetTransientShaper(handle: Long, enabled: Boolean, attackAmt: Float, sustainAmt: Float)
+    private external fun nativeSetTubeTape(handle: Long, enabled: Boolean, mode: Int, driveDb: Float, warmth: Float, wet: Float, os: Int)
+    private external fun nativeSetSpectrumExciter(handle: Long, enabled: Boolean, intensity: Float, cutoffHz: Float, lossyOnly: Boolean, isLossless: Boolean)
+    private external fun nativeSetSubHarmonicBass(handle: Long, enabled: Boolean, subAmt: Float, dynBassDb: Float, xoverHz: Float)
+    private external fun nativeSetRoomReverb(handle: Long, enabled: Boolean, size: Float, damp: Float, width: Float, preMs: Float, wet: Float)
+    private external fun nativeSetStereoEcho(handle: Long, enabled: Boolean, delayMs: Float, fb: Float, damp: Float, wet: Float)
+    private external fun nativeSetVoiceAndPan(handle: Long, pan: Float, voiceOn: Boolean, voiceAmt: Float, voiceMode: Int)
+    private external fun nativeSetDynamicEqGlobal(handle: Long, enabled: Boolean, deltaListen: Boolean)
+    private external fun nativeSetDynamicEqBand(
+        handle: Long, idx: Int, enabled: Boolean, freqHz: Float, q: Float,
+        threshDb: Float, ratio: Float, maxGainDb: Float, atkMs: Float, relMs: Float,
+    )
+    private external fun nativeCompileLiveprog(handle: Long, script: String): String
+    private external fun nativeSetLiveprogEnabled(handle: Long, enabled: Boolean)
+    private external fun nativeSetLiveprogSlider(handle: Long, idx: Int, value: Float)
     private external fun nativeConfigureMediaProcessor(
         handle: Long,
         inputSampleRate: Int,
@@ -651,6 +785,7 @@ class NativeAudioEngine @Inject constructor(
         const val CLARITY_TRIM_MAX_DB = 12f
         const val SPECTRUM_BAND_COUNT = 16
         const val TELEMETRY_FLOAT_COUNT = 22
+        const val GRAPH_TELEMETRY_FLOAT_COUNT = 8 + 22 * 2
 
         val libraryLoaded = try {
             System.loadLibrary("lastwave_audio")

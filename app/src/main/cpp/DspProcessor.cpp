@@ -260,6 +260,25 @@ void DspProcessor::configure(double sampleRate) noexcept {
     currentAbDryWet_ = abCompareBypass_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
     currentAbCompGain_ = std::pow(10.0F, std::clamp(abCompareCompDb_.load(std::memory_order_acquire), -12.0F, 12.0F) / 20.0F);
     parametricEq_.configure(sampleRate_, 2);
+    graph_.configure(sampleRate_);
+    smoothVolume_.configure(sampleRate_);
+    convolver_.configure(sampleRate_);
+    vdc_.configure(sampleRate_);
+    linearPhaseGeq_.configure(sampleRate_);
+    iso226_.configure(sampleRate_);
+    truePeakLimiter_.configure(sampleRate_);
+    dynamicAgc_.configure(sampleRate_);
+    multibandComp_.configure(sampleRate_);
+    fetComp_.configure(sampleRate_);
+    transientShaper_.configure(sampleRate_);
+    tubeTape_.configure(sampleRate_);
+    spectrumExciter_.configure(sampleRate_);
+    subBass_.configure(sampleRate_);
+    roomReverb_.configure(sampleRate_);
+    stereoEcho_.configure(sampleRate_);
+    voiceAndPan_.configure(sampleRate_);
+    dynamicEq_.configure(sampleRate_);
+    liveprog_.configure(sampleRate_);
     reset();
 }
 
@@ -286,6 +305,24 @@ void DspProcessor::reset() noexcept {
     for (auto& filter : analyzerFilters_) filter.clear();
     analyzerEnv_.fill(0.0F);
     parametricEq_.reset();
+    graph_.reset();
+    convolver_.reset();
+    vdc_.reset();
+    linearPhaseGeq_.reset();
+    iso226_.reset();
+    truePeakLimiter_.reset();
+    dynamicAgc_.reset();
+    multibandComp_.reset();
+    fetComp_.reset();
+    transientShaper_.reset();
+    tubeTape_.reset();
+    spectrumExciter_.reset();
+    subBass_.reset();
+    roomReverb_.reset();
+    stereoEcho_.reset();
+    voiceAndPan_.reset();
+    dynamicEq_.reset();
+    liveprog_.reset();
     limiterGain_ = 1.0F;
     nightEnvelope_ = 0.0F;
     prevOutL_.fill(0.0F);
@@ -408,6 +445,10 @@ void DspProcessor::reconfigureCrossfeed(int topology, float intensity) noexcept 
     } else if (topology == 2) {
         cutoff = 700.0 + static_cast<double>(i) * 150.0;
         levelDb = 3.5 + static_cast<double>(i) * 3.5;
+    } else if (topology == 3) {
+        // Anti-Fatigue: warm 550 Hz crossfeed + 350 us ITD for hard-panned stereo
+        cutoff = 550.0 + static_cast<double>(i) * 100.0;
+        levelDb = 4.0 + static_cast<double>(i) * 3.5;
     }
     crossfeed_.configure(sampleRate_, cutoff, levelDb);
 }
@@ -419,7 +460,7 @@ void DspProcessor::setCrossfeed(bool enabled, float intensity) noexcept {
 }
 
 void DspProcessor::setCrossfeedTopology(int topology) noexcept {
-    targetCrossfeedTopology_.store(std::clamp(topology, 0, 2), std::memory_order_release);
+    targetCrossfeedTopology_.store(std::clamp(topology, 0, 3), std::memory_order_release);
 }
 
 void DspProcessor::setStereoWidth(float width) noexcept {
@@ -567,6 +608,324 @@ bool DspProcessor::broadcastReadTelemetry(float* out, std::size_t count) {
     return best->readTelemetry(out, count);
 }
 
+void DspProcessor::setSmoothVolume(float targetGain, float rampMs) noexcept {
+    smoothVolume_.setTarget(targetGain, rampMs);
+}
+
+void DspProcessor::setGraphSnapshot(const DspNodeSlot* slots, std::uint32_t count) noexcept {
+    graph_.publishSnapshot(slots, count);
+}
+
+bool DspProcessor::loadConvolverIr(
+    const float* irData,
+    std::size_t frameCount,
+    std::int32_t channels,
+    bool autoGain) noexcept {
+    return convolver_.loadImpulseResponse(irData, frameCount, channels, autoGain);
+}
+
+void DspProcessor::setConvolverParams(bool enabled, float wetMix, float preGainDb) noexcept {
+    convolver_.setParams(enabled, wetMix, preGainDb);
+}
+
+bool DspProcessor::loadVdcText(const std::string& text) noexcept {
+    std::vector<VdcRateBank> banks;
+    if (!VdcParser::parse(text, banks)) {
+        vdc_.clear();
+        return false;
+    }
+    return vdc_.loadBanks(banks);
+}
+
+void DspProcessor::setVdcParams(bool enabled, float wetMix) noexcept {
+    vdc_.setParams(enabled, wetMix);
+}
+
+void DspProcessor::setLinearPhaseGeq(bool enabled, const float* gainsDb, std::size_t count) noexcept {
+    linearPhaseGeq_.setBands(enabled, gainsDb, count);
+}
+
+void DspProcessor::setIso226Loudness(bool enabled, float refPhon, float currentPhon, float amount) noexcept {
+    iso226_.setParams(enabled, refPhon, currentPhon, amount);
+}
+
+void DspProcessor::setTruePeakLimiter(bool enabled, float ceilingDbfs, float releaseMs, bool softClip) noexcept {
+    truePeakLimiter_.setParams(enabled, ceilingDbfs, releaseMs, softClip);
+}
+
+void DspProcessor::setDynamicAgc(bool enabled, float targetDbfs, float maxGainDb, float gateDbfs) noexcept {
+    dynamicAgc_.setParams(enabled, targetDbfs, maxGainDb, gateDbfs);
+}
+
+void DspProcessor::setMultibandGlobal(bool enabled, const float* splitFreqsHz) noexcept {
+    multibandComp_.setGlobal(enabled, splitFreqsHz);
+}
+
+void DspProcessor::setMultibandBand(std::size_t bandIdx, const MultibandCompNode::BandParams& params) noexcept {
+    multibandComp_.setBand(bandIdx, params);
+}
+
+void DspProcessor::setFetComp(bool enabled, float driveDb, float ratio, float attackMs, float releaseMs, float wetMix) noexcept {
+    fetComp_.setParams(enabled, driveDb, ratio, attackMs, releaseMs, wetMix);
+}
+
+void DspProcessor::setTransientShaper(bool enabled, float attackAmount, float sustainAmount) noexcept {
+    transientShaper_.setParams(enabled, attackAmount, sustainAmount);
+}
+
+void DspProcessor::setTubeTape(bool enabled, int mode, float driveDb, float warmth, float wetMix, int oversample) noexcept {
+    tubeTape_.setParams(enabled, mode, driveDb, warmth, wetMix, oversample);
+}
+
+void DspProcessor::setSpectrumExciter(bool enabled, float intensity, float cutoffHz, bool lossyOnly, bool isLossless) noexcept {
+    spectrumExciter_.setParams(enabled, intensity, cutoffHz, lossyOnly, isLossless);
+}
+
+void DspProcessor::setSubHarmonicBass(bool enabled, float subAmount, float dynBassDb, float crossoverHz) noexcept {
+    subBass_.setParams(enabled, subAmount, dynBassDb, crossoverHz);
+}
+
+void DspProcessor::setRoomReverb(bool enabled, float roomSize, float damping, float width, float preDelayMs, float wetMix) noexcept {
+    roomReverb_.setParams(enabled, roomSize, damping, width, preDelayMs, wetMix);
+}
+
+void DspProcessor::setStereoEcho(bool enabled, float delayMs, float feedback, float damp, float wetMix) noexcept {
+    stereoEcho_.setParams(enabled, delayMs, feedback, damp, wetMix);
+}
+
+void DspProcessor::setVoiceAndPan(float pan, bool voiceEnabled, float voiceAmount, int voiceMode) noexcept {
+    voiceAndPan_.setPan(pan);
+    voiceAndPan_.setVoiceIsolation(voiceEnabled, voiceAmount, voiceMode);
+}
+
+void DspProcessor::setDynamicEqGlobal(bool enabled, bool deltaListen) noexcept {
+    dynamicEq_.setGlobal(enabled, deltaListen);
+}
+
+void DspProcessor::setDynamicEqBand(std::size_t idx, const DynamicEqNode::BandConfig& cfg) noexcept {
+    dynamicEq_.setBand(idx, cfg);
+}
+
+bool DspProcessor::compileLiveprog(
+    const std::string& script,
+    std::vector<LiveprogNode::SliderDecl>& outSliders,
+    std::string& outError) noexcept {
+    return liveprog_.compile(script, outSliders, outError);
+}
+
+void DspProcessor::setLiveprogEnabled(bool enabled) noexcept {
+    liveprog_.setEnabled(enabled);
+}
+
+void DspProcessor::setLiveprogSlider(std::size_t idx, float value) noexcept {
+    liveprog_.setSliderValue(idx, value);
+}
+
+bool DspProcessor::readGraphTelemetry(float* out, std::size_t count) noexcept {
+    return graph_.readTelemetry(out, count);
+}
+
+void DspProcessor::broadcastSmoothVolume(float targetGain, float rampMs) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setSmoothVolume(targetGain, rampMs);
+    }
+}
+
+void DspProcessor::broadcastGraphSnapshot(const DspNodeSlot* slots, std::uint32_t count) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setGraphSnapshot(slots, count);
+    }
+}
+
+bool DspProcessor::broadcastLoadConvolverIr(const float* irData, std::size_t frameCount, std::int32_t channels, bool autoGain) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    bool ok = false;
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) ok |= instance->loadConvolverIr(irData, frameCount, channels, autoGain);
+    }
+    return ok;
+}
+
+void DspProcessor::broadcastConvolverParams(bool enabled, float wetMix, float preGainDb) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setConvolverParams(enabled, wetMix, preGainDb);
+    }
+}
+
+bool DspProcessor::broadcastLoadVdcText(const std::string& text) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    bool ok = false;
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) ok |= instance->loadVdcText(text);
+    }
+    return ok;
+}
+
+void DspProcessor::broadcastVdcParams(bool enabled, float wetMix) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setVdcParams(enabled, wetMix);
+    }
+}
+
+void DspProcessor::broadcastLinearPhaseGeq(bool enabled, const float* gainsDb, std::size_t count) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setLinearPhaseGeq(enabled, gainsDb, count);
+    }
+}
+
+void DspProcessor::broadcastIso226Loudness(bool enabled, float refPhon, float currentPhon, float amount) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setIso226Loudness(enabled, refPhon, currentPhon, amount);
+    }
+}
+
+void DspProcessor::broadcastTruePeakLimiter(bool enabled, float ceilingDbfs, float releaseMs, bool softClip) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setTruePeakLimiter(enabled, ceilingDbfs, releaseMs, softClip);
+    }
+}
+
+void DspProcessor::broadcastDynamicAgc(bool enabled, float targetDbfs, float maxGainDb, float gateDbfs) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setDynamicAgc(enabled, targetDbfs, maxGainDb, gateDbfs);
+    }
+}
+
+void DspProcessor::broadcastMultibandGlobal(bool enabled, const float* splitFreqsHz) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setMultibandGlobal(enabled, splitFreqsHz);
+    }
+}
+
+void DspProcessor::broadcastMultibandBand(std::size_t bandIdx, const MultibandCompNode::BandParams& params) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setMultibandBand(bandIdx, params);
+    }
+}
+
+void DspProcessor::broadcastFetComp(bool enabled, float driveDb, float ratio, float attackMs, float releaseMs, float wetMix) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setFetComp(enabled, driveDb, ratio, attackMs, releaseMs, wetMix);
+    }
+}
+
+void DspProcessor::broadcastTransientShaper(bool enabled, float attackAmount, float sustainAmount) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setTransientShaper(enabled, attackAmount, sustainAmount);
+    }
+}
+
+void DspProcessor::broadcastTubeTape(bool enabled, int mode, float driveDb, float warmth, float wetMix, int oversample) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setTubeTape(enabled, mode, driveDb, warmth, wetMix, oversample);
+    }
+}
+
+void DspProcessor::broadcastSpectrumExciter(bool enabled, float intensity, float cutoffHz, bool lossyOnly, bool isLossless) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setSpectrumExciter(enabled, intensity, cutoffHz, lossyOnly, isLossless);
+    }
+}
+
+void DspProcessor::broadcastSubHarmonicBass(bool enabled, float subAmount, float dynBassDb, float crossoverHz) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setSubHarmonicBass(enabled, subAmount, dynBassDb, crossoverHz);
+    }
+}
+
+void DspProcessor::broadcastRoomReverb(bool enabled, float roomSize, float damping, float width, float preDelayMs, float wetMix) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setRoomReverb(enabled, roomSize, damping, width, preDelayMs, wetMix);
+    }
+}
+
+void DspProcessor::broadcastStereoEcho(bool enabled, float delayMs, float feedback, float damp, float wetMix) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setStereoEcho(enabled, delayMs, feedback, damp, wetMix);
+    }
+}
+
+void DspProcessor::broadcastVoiceAndPan(float pan, bool voiceEnabled, float voiceAmount, int voiceMode) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setVoiceAndPan(pan, voiceEnabled, voiceAmount, voiceMode);
+    }
+}
+
+void DspProcessor::broadcastDynamicEqGlobal(bool enabled, bool deltaListen) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setDynamicEqGlobal(enabled, deltaListen);
+    }
+}
+
+void DspProcessor::broadcastDynamicEqBand(std::size_t idx, const DynamicEqNode::BandConfig& cfg) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setDynamicEqBand(idx, cfg);
+    }
+}
+
+bool DspProcessor::broadcastCompileLiveprog(
+    const std::string& script,
+    std::vector<LiveprogNode::SliderDecl>& outSliders,
+    std::string& outError) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    bool ok = false;
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) ok |= instance->compileLiveprog(script, outSliders, outError);
+    }
+    return ok;
+}
+
+void DspProcessor::broadcastLiveprogEnabled(bool enabled) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setLiveprogEnabled(enabled);
+    }
+}
+
+void DspProcessor::broadcastLiveprogSlider(std::size_t idx, float value) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->setLiveprogSlider(idx, value);
+    }
+}
+
+bool DspProcessor::broadcastReadGraphTelemetry(float* out, std::size_t count) {
+    if (out == nullptr || count < kGraphTelemetryTotalFloats) return false;
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    DspProcessor* best = nullptr;
+    std::uint64_t bestEpoch = 0U;
+    for (auto* instance : clarityRegistry()) {
+        if (instance == nullptr) continue;
+        const auto ep = instance->telemetryEpoch_.load(std::memory_order_relaxed);
+        if (best == nullptr || ep > bestEpoch) {
+            best = instance;
+            bestEpoch = ep;
+        }
+    }
+    if (best == nullptr) return false;
+    return best->readGraphTelemetry(out, count);
+}
+
 void DspProcessor::updateTelemetry(
     const float* samples,
     std::int32_t frameCount,
@@ -712,7 +1071,16 @@ void DspProcessor::process(
     std::int32_t frameCount,
     std::int32_t channelCount) noexcept {
     if (samples == nullptr || frameCount <= 0 || (channelCount != 1 && channelCount != 2)) return;
+    FtzDazGuard ftzDazGuard;
     const bool telemetryRequested = telemetryActiveCounter_.load(std::memory_order_relaxed) > 0;
+    float inputPeakLinear = 0.0F;
+    if (telemetryRequested) {
+        const std::int32_t totalSamples = frameCount * channelCount;
+        for (std::int32_t i = 0; i < totalSamples; i += 4) {
+            const float ax = std::abs(samples[i]);
+            if (std::isfinite(ax) && ax > inputPeakLinear) inputPeakLinear = ax;
+        }
+    }
     const int toneMode = testToneMode_.load(std::memory_order_acquire);
     if (toneMode != 0) {
         renderTestTone(samples, frameCount, channelCount, toneMode);
@@ -732,6 +1100,7 @@ void DspProcessor::process(
     };
     if (bitPerfectEnabled_.load(std::memory_order_acquire)) {
         clampParametricOutput();
+        graph_.sanitizeAndMeterOutput(samples, frameCount, channelCount, inputPeakLinear, 0.0F, true);
         if (telemetryRequested) updateTelemetry(samples, frameCount, channelCount, 0.0F);
         return;
     }
@@ -743,7 +1112,7 @@ void DspProcessor::process(
         ? 1.0F
         : 0.0F;
     const float crossfeedTarget = targetCrossfeedEnabled_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
-    const int desiredCfTopology = std::clamp(targetCrossfeedTopology_.load(std::memory_order_acquire), 0, 2);
+    const int desiredCfTopology = std::clamp(targetCrossfeedTopology_.load(std::memory_order_acquire), 0, 3);
     const float widthTarget = std::clamp(targetStereoWidth_.load(std::memory_order_acquire), 0.50F, 1.50F);
     const float balanceTarget = std::clamp(targetBalanceDb_.load(std::memory_order_acquire), -6.0F, 6.0F);
     const float nightTarget = targetNightMode_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
@@ -833,6 +1202,8 @@ void DspProcessor::process(
     }
     const std::size_t cfItdFrames = (appliedCrossfeedTopology_ == 2)
         ? static_cast<std::size_t>(std::clamp<long>(std::llround(sampleRate_ * 0.0003), 1L, 240L))
+        : (appliedCrossfeedTopology_ == 3)
+        ? static_cast<std::size_t>(std::clamp<long>(std::llround(sampleRate_ * 0.00035), 1L, 240L))
         : 0U;
 
     // Once per block: an acquire load per frame is a barrier on ARM.
@@ -1327,7 +1698,29 @@ void DspProcessor::process(
         nightEnvelope_ = 0.0F;
         nightChainActive_ = false;
     }
-    const float reductionDb = -20.0F * std::log10(std::max(limiterGain_, 1.0e-4F));
+    vdc_.process(samples, frameCount, channelCount);
+    linearPhaseGeq_.process(samples, frameCount, channelCount);
+    dynamicEq_.process(samples, frameCount, channelCount);
+    iso226_.process(samples, frameCount, channelCount);
+    convolver_.process(samples, frameCount, channelCount);
+    tubeTape_.process(samples, frameCount, channelCount);
+    subBass_.process(samples, frameCount, channelCount);
+    spectrumExciter_.process(samples, frameCount, channelCount);
+    multibandComp_.process(samples, frameCount, channelCount);
+    fetComp_.process(samples, frameCount, channelCount);
+    transientShaper_.process(samples, frameCount, channelCount);
+    roomReverb_.process(samples, frameCount, channelCount);
+    stereoEcho_.process(samples, frameCount, channelCount);
+    voiceAndPan_.process(samples, frameCount, channelCount);
+    liveprog_.process(samples, frameCount, channelCount);
+    dynamicAgc_.process(samples, frameCount, channelCount);
+    truePeakLimiter_.process(samples, frameCount, channelCount);
+    graph_.recordNodeMetrics(DspNodeType::kParametricEq, 0.0f, linearPhaseGeq_.latencySamples());
+    graph_.recordNodeMetrics(DspNodeType::kLimiter, 0.0f, truePeakLimiter_.latencySamples());
+    smoothVolume_.process(samples, frameCount, channelCount);
+    const float legacyGrDb = -20.0F * std::log10(std::max(limiterGain_, 1.0e-4F));
+    const float reductionDb = std::max(legacyGrDb, truePeakLimiter_.gainReductionDb());
+    graph_.sanitizeAndMeterOutput(samples, frameCount, channelCount, inputPeakLinear, reductionDb, false);
     if (telemetryRequested) {
         updateTelemetry(samples, frameCount, channelCount, reductionDb);
     }

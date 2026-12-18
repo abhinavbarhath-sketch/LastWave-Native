@@ -801,10 +801,10 @@
     <string name="menu_cast_short">Cast</string>
     <string name="settings_jam_title">LastWave Jam</string>
     <string name="settings_jam_sub">Listen together in real-time \u2022 Host or join with code</string>
-    <string name="settings_otherworldly_title">Otherworldly</string>
-    <string name="settings_otherworldly_sub">Feel the beat, a DJ that knows you, hearing help &amp; experiments</string>
     <string name="settings_sound_quality_title">Sound quality</string>
     <string name="settings_sound_quality_sub">Real quality, measured — no fake hi-res, no wasted data</string>
+    <string name="binaural_circle_title">8D &amp; Binaural Experience</string>
+    <string name="binaural_circle_sub">360° head-orbiting 8D audio and interactive binaural demo</string>
 
     <!-- Playlists screen -->
     <string name="pl_sort_newest">Newest first</string>

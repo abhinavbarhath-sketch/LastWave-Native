@@ -13,6 +13,7 @@ import java.util.LinkedHashMap
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import androidx.compose.material3.Surface
 
 internal object WaveWidgetGraphics {
     private val cache = object : LinkedHashMap<String, Bitmap>(16, 0.75f, true) {

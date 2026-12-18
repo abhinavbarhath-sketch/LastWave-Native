@@ -77,9 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lastwave.app.R
-import com.lastwave.app.ui.theme.LocalUseBoldFont
-import com.lastwave.app.ui.theme.lyricsLeadFontFamily
-import com.lastwave.app.ui.theme.lyricsSubLineFontFamily
 import java.util.Locale
 import kotlin.math.sin
 import kotlinx.coroutines.delay
@@ -165,12 +162,9 @@ internal fun LyricsSignatureCard(
 ) {
     val signature = LocalLyricsSignature.current ?: return
     val animate = !rememberReduceMotion()
-    val useAppFont = MaterialTheme.typography.bodyLarge.fontFamily != FontFamily.Default
-    val boldFont = LocalUseBoldFont.current
-    val titleFont = if (useAppFont) lyricsLeadFontFamily(boldFont) else FontFamily.Default
-    val subFont = if (useAppFont) lyricsSubLineFontFamily(boldFont) else FontFamily.Default
-    // The wordmark always takes the heaviest cut: it outranks the song title.
-    val markFont = if (useAppFont) lyricsLeadFontFamily(bold = true) else FontFamily.Default
+    val titleFont = FontFamily.Default
+    val subFont = FontFamily.Default
+    val markFont = FontFamily.Default
     // Centred cards sit alone in the pane, so the title gets a little more size;
     // shared bounds rescale it smoothly when it moves up into the intro zone.
     val titleSize = if (mode == SignatureMode.Intro) 28f else 32f

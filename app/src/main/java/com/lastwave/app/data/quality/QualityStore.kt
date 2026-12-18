@@ -18,8 +18,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * Persisted "honest quality" switches (features 1-18). One JSON blob like
- * OtherworldlyStore. Defaults favour truth (badges, anti-fraud, manifests)
+ * Persisted "honest quality" switches (features 1-18). One JSON blob.
+ * Defaults favour truth (badges, anti-fraud, manifests)
  * and never spend metered data behind the user's back (deep preload off).
  */
 @Serializable

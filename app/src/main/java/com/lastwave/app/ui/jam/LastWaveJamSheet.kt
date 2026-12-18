@@ -87,6 +87,8 @@ import com.lastwave.app.data.jam.JamProtocolConstants
 import com.lastwave.app.data.jam.JamRepository
 import com.lastwave.app.data.jam.ParticipantPayload
 import com.lastwave.app.ui.common.ArtworkImage
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 
 private fun formatMs(ms: Long): String {
     if (ms <= 0L) return "00:00"

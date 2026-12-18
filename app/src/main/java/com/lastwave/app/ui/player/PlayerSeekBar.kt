@@ -116,7 +116,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import com.lastwave.app.ui.common.adaptiveContentWidth
 import com.lastwave.app.ui.common.isTabletOrWideScreen
-import com.lastwave.app.ui.theme.LocalMd3NavBar
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -305,19 +304,7 @@ import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
-import com.lastwave.app.ui.theme.LocalLiquidGlass
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
-import com.lastwave.app.ui.theme.LiquidGlassSurface
-import com.lastwave.app.ui.theme.liquidGlass
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
-import com.lastwave.app.ui.theme.liquidGlassSource
-import com.lastwave.app.ui.theme.isLiquidGlassBackdropSupported
-import com.lastwave.app.ui.theme.LocalLiquidGlassBackdrop
-import com.lastwave.app.ui.theme.LocalLiquidGlassOverlayBackdrop
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.Backdrop
-import com.lastwave.app.ui.theme.rememberLayerBackdrop
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -708,22 +695,16 @@ internal fun SeekBar(
     // (or while dragging), so SeekBar composition stays off the 60 ms ticker.
     val sliderValue = (dragFraction ?: sliderFraction.floatValue).coerceIn(0f, 1f)
 
-    val isGlassActive = LocalLiquidGlass.current &&
-        isLiquidGlassBackdropSupported() &&
-        LocalLiquidGlassBackdrop.current != null
     val effectivePrimary = when {
-        isGlassActive -> playerForeground.copy(alpha = 0.95f)
         isTranslucent -> playerForeground
         playerForeground.luminance() < 0.5f -> MaterialTheme.colorScheme.primary
         else -> primaryColor.ensureLuminousForDarkBackground(0.38f)
     }
     val inactiveColor = when {
-        isGlassActive -> playerForeground.copy(alpha = 0.20f)
         isTranslucent -> playerForeground.copy(alpha = 0.24f)
         else -> playerForeground.copy(alpha = 0.24f)
     }
     val textColor = when {
-        isGlassActive -> playerForeground.copy(alpha = 0.90f)
         isTranslucent -> playerForeground.copy(alpha = 0.85f)
         else -> playerForeground.copy(alpha = 0.82f)
     }

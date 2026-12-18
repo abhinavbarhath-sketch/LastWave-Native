@@ -108,26 +108,12 @@ class AutoEqController @Inject constructor(
     private val deviceRefreshGen = AtomicLong(0L)
     @Volatile private var appliedProfileDeviceKey: String? = null
 
-    /**
-     * Otherworldly overlay (cabin/hearing/voice/master-fix): appended after
-     * the user's own filters at publish time, capped at [PeqSettings.MAX_FILTERS].
-     * Single writer by design — this controller stays the only publisher, so
-     * overlay features can never fight the user's AutoEQ setting.
-     */
-    private val _overlayFilters = MutableStateFlow<List<PeqFilter>>(emptyList())
-    val overlayFilters: StateFlow<List<PeqFilter>> = _overlayFilters.asStateFlow()
-
-    /** Replaces the overlay. Callers merge their active features into one list. */
-    fun setOverlayFilters(filters: List<PeqFilter>) {
-        _overlayFilters.value = filters.take(PeqSettings.MAX_FILTERS)
-    }
-
     init {
         scope.launch {
-            combine(enabled, state, overlayFilters) { on, current, overlay ->
-                Triple(on, current.settings, overlay)
+            combine(enabled, state) { on, current ->
+                on to current.settings
             }.distinctUntilChanged()
-                .collect { (on, settings, overlay) -> publish(on, settings, overlay) }
+                .collect { (on, settings) -> publish(on, settings) }
         }
         scope.launch {
             deviceLabels.value = data.first()[KEY_DEVICE_LABELS]
@@ -148,9 +134,8 @@ class AutoEqController @Inject constructor(
         refreshDevice()
     }
 
-    private fun publish(on: Boolean, settings: PeqSettings, overlay: List<PeqFilter> = emptyList()) {
-        // Overlay-only sessions must not resurrect a profile the user toggled off.
-        val merged = ((if (on) settings.filters else emptyList()) + overlay).take(PeqSettings.MAX_FILTERS)
+    private fun publish(on: Boolean, settings: PeqSettings) {
+        val merged = (if (on) settings.filters else emptyList()).take(PeqSettings.MAX_FILTERS)
         val mergedSettings = settings.copy(filters = merged)
         ParametricEqNative.publish(
             enabled = !mergedSettings.isFlat,

@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +49,6 @@ import com.lastwave.app.data.local.db.RecommendationExclusionEntity
 import com.lastwave.app.ui.common.ExpressiveHeader
 import com.lastwave.app.ui.common.GlassHeaderLayout
 import com.lastwave.app.ui.common.adaptiveContentWidth
-import com.lastwave.app.ui.common.LiquidGlassCard
 import com.lastwave.app.ui.common.safeDrawingBottomPadding
 import com.lastwave.app.ui.player.LocalMiniPlayerScrollClearance
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -88,10 +90,9 @@ fun ExcludedSongsScreen(
                 .fillMaxSize()
                 .adaptiveContentWidth(maxWidth = 860.dp)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-            header = { headerModifier, headerBackdrop ->
+            header = { headerModifier ->
         ExpressiveHeader(
             modifier = headerModifier,
-            backdrop = headerBackdrop,
             title = "Excluded Songs",
             subtitle = "${exclusions.size} song${if (exclusions.size == 1) "" else "s"} hidden from recommendations",
             onBack = onBack,
@@ -175,9 +176,15 @@ private fun ExcludedSongRow(
     val date = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
         .format(Date(exclusion.excludedAtMillis))
 
-    LiquidGlassCard(
+    Card(
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
     ) {
+        Column(Modifier.padding(16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -226,6 +233,7 @@ private fun ExcludedSongRow(
                 Spacer(Modifier.width(5.dp))
                 Text(stringResource(R.string.excluded_restore))
             }
+        }
         }
     }
 }

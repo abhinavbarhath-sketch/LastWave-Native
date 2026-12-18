@@ -299,20 +299,7 @@ import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
-import com.lastwave.app.ui.theme.LocalLiquidGlass
-import com.lastwave.app.ui.theme.LocalMd3NavBar
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
-import com.lastwave.app.ui.theme.LiquidGlassSurface
-import com.lastwave.app.ui.theme.liquidGlass
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
-import com.lastwave.app.ui.theme.liquidGlassSource
-import com.lastwave.app.ui.theme.isLiquidGlassBackdropSupported
-import com.lastwave.app.ui.theme.LocalLiquidGlassBackdrop
-import com.lastwave.app.ui.theme.LocalLiquidGlassOverlayBackdrop
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.Backdrop
-import com.lastwave.app.ui.theme.rememberLayerBackdrop
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -357,6 +344,8 @@ val LocalMiniPlayerScrollClearance = compositionLocalOf { 0.dp }
 val LocalMiniPlayerSnackbarClearance = compositionLocalOf { 0.dp }
 
 
+typealias BottomNavigationContent = @Composable () -> Unit
+
 val LocalBottomNavSlot = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.MutableState<BottomNavigationContent>> {
     error("LocalBottomNavSlot not provided")
 }
@@ -366,7 +355,6 @@ val LocalBottomNavSlot = androidx.compose.runtime.staticCompositionLocalOf<andro
 fun PlayerHost(
     viewModel: PlayerViewModel = hiltViewModel(),
     hasBottomNavigation: Boolean = false,
-    material3NavigationEnabled: Boolean = false,
     hideMiniPlayer: Boolean = false,
     /**
      * A screen built around a WebView (Spotify / YouTube sign-in). The mini player is
@@ -486,15 +474,6 @@ fun PlayerHost(
     val miniPlayerInUse = state.current != null && !settings.buttonNowPlayingEnabled && !hideMiniPlayer
     val miniPlayerVisible = miniPlayerInUse && !expanded
 
-    // Sibling pattern: ONE backdrop capturing feed content,
-    // consumed by the sibling MiniPlayer. Unconditional remember keeps composition stable.
-    val miniBackdropColor = MaterialTheme.colorScheme.background
-    val miniBackdrop = rememberLayerBackdrop {
-        drawRect(miniBackdropColor)
-        drawContent()
-    }
-    val miniGlass = LocalLiquidGlass.current && isLiquidGlassBackdropSupported() && !webContentScreen
-
     // Player presentation (open / close): driven by sheet expansion progress (0..1).
     // The player slides smoothly from the bottom over the content like a native
     // sheet with spring physics (matching PixelMusic), while the page behind
@@ -535,9 +514,9 @@ fun PlayerHost(
     var miniCardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val morphCardColor = MaterialTheme.colorScheme.surfaceContainerHigh
 
-    val bottomNavSlot = remember { mutableStateOf<BottomNavigationContent>({ _ -> }) }
+    val bottomNavSlot = remember { mutableStateOf<BottomNavigationContent>({ }) }
     // Off: progress stays at 0, which is the classic full bar + full mini player layout.
-    val chromeCollapse = rememberChromeCollapseState(enabled = hasBottomNavigation && settings.collapsingNavBar)
+    val chromeCollapse = rememberChromeCollapseState(enabled = hasBottomNavigation)
     // While docking, the card slides down over the fading bar, not under it.
     val chromeDocking by remember { derivedStateOf { chromeCollapse.progress() > 0f } }
     LaunchedEffect(viewModel) {
@@ -545,15 +524,7 @@ fun PlayerHost(
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    val miniBottomPadding = if (hasBottomNavigation) {
-        when {
-            material3NavigationEnabled -> 84.dp
-            !LocalLiquidGlass.current -> 94.dp
-            else -> 80.dp
-        }
-    } else {
-        14.dp
-    }
+    val miniBottomPadding = if (hasBottomNavigation) 94.dp else 14.dp
     SupportPromptHost(artworkVisible = expanded && currentTab == FullPlayerTab.NOW_PLAYING && !playerLyrics) {
     CompositionLocalProvider(
         LocalMusicPlayer provides viewModel.player,
@@ -568,7 +539,6 @@ fun PlayerHost(
         },
         LocalBottomNavSlot provides bottomNavSlot,
         LocalChromeCollapse provides chromeCollapse,
-        LocalLiquidGlassBackdrop provides (if (miniGlass) miniBackdrop else null),
     ) {
         Box(
             Modifier
@@ -589,7 +559,7 @@ fun PlayerHost(
                         }
                     },
             ) {
-                Box(Modifier.fillMaxSize().liquidGlassSource(if (miniGlass) miniBackdrop else null)) {
+                Box(Modifier.fillMaxSize()) {
                     com.lastwave.app.ui.common.AmbientAnimationsGate(visible = { !contentCovered }) {
                         content()
                     }
@@ -606,8 +576,7 @@ fun PlayerHost(
                     onClose = viewModel.player::stopAndClear,
                     bottomPadding = miniBottomPadding,
                     edgeToEdge = !hasBottomNavigation,
-                    timelineEnabled = settings.miniPlayerTimelineEnabled && !LocalLiquidGlass.current,
-                    backdrop = if (miniGlass) miniBackdrop else null,
+                    timelineEnabled = settings.miniPlayerTimelineEnabled,
                     onCardBounds = { rootBounds ->
                         if (playerExpansion.value == 0f) {
                             miniCardBounds = rootBounds.translate(-hostOrigin)
@@ -741,9 +710,7 @@ fun PlayerHost(
                             translationY = e * 96.dp.toPx()
                         },
                 ) {
-                    CompositionLocalProvider(LocalMd3NavBar provides material3NavigationEnabled) {
-                        bottomNavSlot.value(material3NavigationEnabled)
-                    }
+                    bottomNavSlot.value()
                 }
             }
             
@@ -813,7 +780,6 @@ internal fun ExpandedPlayer(
         seekbarStyle = settings.seekbarStyle,
         wavySeekbarEnabled = settings.wavySeekbarEnabled,
         nowPlayingBackgroundStyle = settings.nowPlayingBackgroundStyle,
-        nowPlayingMediaGlassEnabled = settings.nowPlayingMediaGlassEnabled,
         nowPlayingDesign = settings.nowPlayingDesign,
         musicVideoFullBleed = settings.musicVideoFullBleed,
         nowPlayingMonetMode = settings.nowPlayingMonetMode,

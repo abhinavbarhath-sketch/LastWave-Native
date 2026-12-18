@@ -31,10 +31,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -53,13 +57,10 @@ import com.lastwave.app.R
 import com.lastwave.app.playback.InternalDirectAvailability
 import com.lastwave.app.playback.InternalDirectStream
 import com.lastwave.app.playback.InternalRoute
+import com.lastwave.app.playback.NativeAudioEngine
 import com.lastwave.app.playback.SignalPathReport
 import com.lastwave.app.playback.internalFailureDetail
 import com.lastwave.app.playback.signalMode
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.LocalLiquidGlass
-import com.lastwave.app.ui.theme.LocalLiquidGlassOverlayBackdrop
-import com.lastwave.app.ui.theme.liquidGlassChrome
 import java.util.Locale
 
 /**
@@ -81,24 +82,24 @@ fun SignalPathDialog(
     internalUnderruns: Long? = null,
     usbDiagnostic: (() -> String)? = null,
 ) {
+    val musicPlayer = LocalMusicPlayer.current
+    var graphTelemetry by remember { mutableStateOf<FloatArray?>(null) }
+    LaunchedEffect(musicPlayer) {
+        val buf = FloatArray(NativeAudioEngine.GRAPH_TELEMETRY_FLOAT_COUNT)
+        while (true) {
+            if (musicPlayer.nativeAudioEngine.get().getGraphTelemetry(buf)) {
+                graphTelemetry = buf.copyOf()
+            }
+            delay(250)
+        }
+    }
     Dialog(onDismissRequest = onDismiss) {
-        val glass = LocalLiquidGlass.current
         Surface(
             shape = RoundedCornerShape(24.dp),
-            // Dense diagnostic text: keep this dialog opaque even when liquid
-            // glass is on. liquidGlassContainerColor goes fully transparent
-            // under glass (ModalSheet chrome is a no-op), which lets the
-            // player artwork/title bleed through the rows and makes them
-            // unreadable.
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = if (glass) 0.dp else 6.dp,
-            modifier = Modifier.liquidGlassChrome(
-                RoundedCornerShape(24.dp),
-                glass,
-                LiquidGlassPreset.ModalSheet,
-                LocalLiquidGlassOverlayBackdrop.current,
-            ),
+            tonalElevation = 6.dp,
+            modifier = Modifier,
         ) {
             Column(
                 modifier = Modifier
@@ -206,6 +207,30 @@ fun SignalPathDialog(
                     Text(stringResource(R.string.sig_buffers_value, (report.appRateHz * 0.05).toInt()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     Text(stringResource(R.string.sig_latency), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.SemiBold)
                     Text("${report.outputLatencyMs * 2} ms", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    graphTelemetry?.let { gt ->
+                        val graphLatMs = gt[1]
+                        val cpuPct = gt[2]
+                        val inPeak = gt[3]
+                        val outPeak = gt[4]
+                        val grDb = gt[5]
+                        val nanCount = gt[6].toInt()
+                        val bypassed = gt[7] >= 0.5f
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (bypassed) {
+                                "DSP GRAPH: BIT-PERFECT BYPASSED"
+                            } else {
+                                String.format(
+                                    Locale.US,
+                                    "DSP GRAPH: %.2f ms • %.1f%% CPU • In %.1f / Out %.1f dBFS • GR %.1f dB • NaN %d",
+                                    graphLatMs, cpuPct, inPeak, outPeak, grDb, nanCount,
+                                )
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 // 3. Volume Control Stage

@@ -82,6 +82,67 @@ Java_com_lastwave_app_playback_eq_ParametricEqNative_nativePublish(
         static_cast<std::size_t>(count));
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_eq_ParametricEqNative_nativePublishPerChannel(
+    JNIEnv* env,
+    jobject,
+    jboolean enabled,
+    jboolean linkLR,
+    jfloat preampDb,
+    jintArray lTypes,
+    jfloatArray lFreqs,
+    jfloatArray lGains,
+    jfloatArray lQs,
+    jbooleanArray lEnabled,
+    jintArray rTypes,
+    jfloatArray rFreqs,
+    jfloatArray rGains,
+    jfloatArray rQs,
+    jbooleanArray rEnabled) {
+    if (lTypes == nullptr || lFreqs == nullptr || lGains == nullptr || lQs == nullptr || lEnabled == nullptr) {
+        ParametricEq::publish(false, 0.0F, nullptr, nullptr, nullptr, nullptr, nullptr, 0);
+        return;
+    }
+    const jsize lCount = env->GetArrayLength(lTypes);
+    std::vector<jint> lT(static_cast<std::size_t>(lCount));
+    std::vector<jfloat> lF(static_cast<std::size_t>(lCount));
+    std::vector<jfloat> lG(static_cast<std::size_t>(lCount));
+    std::vector<jfloat> lQ(static_cast<std::size_t>(lCount));
+    std::vector<jboolean> lOn(static_cast<std::size_t>(lCount));
+    if (lCount > 0) {
+        env->GetIntArrayRegion(lTypes, 0, lCount, lT.data());
+        env->GetFloatArrayRegion(lFreqs, 0, lCount, lF.data());
+        env->GetFloatArrayRegion(lGains, 0, lCount, lG.data());
+        env->GetFloatArrayRegion(lQs, 0, lCount, lQ.data());
+        env->GetBooleanArrayRegion(lEnabled, 0, lCount, lOn.data());
+    }
+    std::vector<std::int32_t> lTInts(lT.begin(), lT.end());
+    std::vector<std::uint8_t> lOnBytes(lOn.begin(), lOn.end());
+
+    const jsize rCount = (rTypes != nullptr) ? env->GetArrayLength(rTypes) : 0;
+    std::vector<jint> rT(static_cast<std::size_t>(rCount));
+    std::vector<jfloat> rF(static_cast<std::size_t>(rCount));
+    std::vector<jfloat> rG(static_cast<std::size_t>(rCount));
+    std::vector<jfloat> rQ(static_cast<std::size_t>(rCount));
+    std::vector<jboolean> rOn(static_cast<std::size_t>(rCount));
+    if (rCount > 0 && rFreqs != nullptr && rGains != nullptr && rQs != nullptr && rEnabled != nullptr) {
+        env->GetIntArrayRegion(rTypes, 0, rCount, rT.data());
+        env->GetFloatArrayRegion(rFreqs, 0, rCount, rF.data());
+        env->GetFloatArrayRegion(rGains, 0, rCount, rG.data());
+        env->GetFloatArrayRegion(rQs, 0, rCount, rQ.data());
+        env->GetBooleanArrayRegion(rEnabled, 0, rCount, rOn.data());
+    }
+    std::vector<std::int32_t> rTInts(rT.begin(), rT.end());
+    std::vector<std::uint8_t> rOnBytes(rOn.begin(), rOn.end());
+
+    ParametricEq::publishPerChannel(
+        enabled == JNI_TRUE,
+        linkLR == JNI_TRUE,
+        preampDb,
+        lTInts.data(), lF.data(), lG.data(), lQ.data(), lOnBytes.data(), static_cast<std::size_t>(lCount),
+        rTInts.data(), rF.data(), rG.data(), rQ.data(), rOnBytes.data(), static_cast<std::size_t>(rCount));
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_lastwave_app_playback_eq_ParametricEqNative_nativeIsEngaged(JNIEnv*, jobject) {
     return ParametricEq::isEngaged() ? JNI_TRUE : JNI_FALSE;

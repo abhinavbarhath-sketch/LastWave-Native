@@ -62,10 +62,9 @@ fun PodcastsScreen(
         Modifier
             .fillMaxSize()
             .adaptiveContentWidth(maxWidth = 860.dp),
-        header = { headerModifier, headerBackdrop ->
+        header = { headerModifier ->
         ExpressiveHeader(
             modifier = headerModifier,
-            backdrop = headerBackdrop,
             title = stringResource(R.string.podcasts_title),
             subtitle = stringResource(R.string.podcasts_subtitle),
             onBack = onBack,

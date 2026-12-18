@@ -5,6 +5,8 @@ import androidx.room.Room
 import androidx.room.migration.Migration
 import com.lastwave.app.data.local.db.AppDatabase
 import com.lastwave.app.data.local.db.COMPANION_PLAYLIST_MIGRATION
+import com.lastwave.app.data.local.db.DSP_CHAIN_PRESETS_V19_MIGRATION
+import com.lastwave.app.data.local.db.DspChainPresetDao
 import com.lastwave.app.data.local.db.ArtworkCacheDao
 import com.lastwave.app.data.local.db.SavedPlaylistDao
 import com.lastwave.app.data.local.db.RecommendationExclusionDao
@@ -339,12 +341,17 @@ object DatabaseModule {
                 com.lastwave.app.data.local.db.LISTENING_HISTORY_MIGRATION,
                 COMPANION_PLAYLIST_MIGRATION,
                 com.lastwave.app.data.local.db.DOWNLOADED_TRACKS_V18_MIGRATION,
+                DSP_CHAIN_PRESETS_V19_MIGRATION,
             )
             .build()
 
     @Provides
     @Singleton
     fun provideArtworkCacheDao(database: AppDatabase): ArtworkCacheDao = database.artworkCacheDao()
+
+    @Provides
+    @Singleton
+    fun provideDspChainPresetDao(database: AppDatabase): DspChainPresetDao = database.dspChainPresetDao()
 
     @Provides
     @Singleton

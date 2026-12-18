@@ -96,11 +96,7 @@ internal fun OldPlainLyricsView(
             Text(
                 text = plainLyrics,
                 style = MaterialTheme.typography.bodyLarge.copy(
-                    fontFamily = if (MaterialTheme.typography.bodyLarge.fontFamily != androidx.compose.ui.text.font.FontFamily.Default) {
-                        com.lastwave.app.ui.theme.lyricsBackingFontFamily(com.lastwave.app.ui.theme.LocalUseBoldFont.current)
-                    } else {
-                        androidx.compose.ui.text.font.FontFamily.Default
-                    },
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Default,
                     fontSize = (28f * lyricsFontScale).sp,
                     lineHeight = (40f * lyricsFontScale).sp,
                     fontWeight = FontWeight.Bold,

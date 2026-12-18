@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.toIntSize
 import androidx.compose.ui.unit.toSize
 import androidx.core.splashscreen.SplashScreenViewProvider
 import com.lastwave.app.R
-import com.lastwave.app.data.local.AppIcon
 import kotlinx.coroutines.delay
 
 @Stable
@@ -125,7 +124,6 @@ private fun flightFraction(progress: Float) =
 @Composable
 internal fun LaunchBrandHost(
     splash: SplashScreenViewProvider?,
-    appIcon: AppIcon,
     hasHeader: Boolean,
     content: @Composable () -> Unit,
 ) {
@@ -134,10 +132,10 @@ internal fun LaunchBrandHost(
     val progress = remember { Animatable(0f) }
     val background = MaterialTheme.colorScheme.background
     val splashBackground = colorResource(R.color.splash_background)
-    val iconBackground = colorResource(appIcon.backgroundRes)
-    val iconForeground = colorResource(appIcon.foregroundRes)
+    val iconBackground = colorResource(R.color.ic_launcher_background)
+    val iconForeground = colorResource(R.color.splash_logo_foreground)
     val headerForeground = MaterialTheme.colorScheme.onSurface
-    val glyph = painterResource(appIcon.logoRes)
+    val glyph = painterResource(R.drawable.ic_launcher_logo)
     val glyphLayer = rememberGraphicsLayer()
     val viewportScale = if (Build.VERSION.SDK_INT >= 31) 1.5f else 1f
     val splashIconSize = dimensionResource(androidx.core.splashscreen.R.dimen.splashscreen_icon_size_no_background)

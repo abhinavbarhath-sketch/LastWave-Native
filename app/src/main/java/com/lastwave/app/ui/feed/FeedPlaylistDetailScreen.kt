@@ -94,10 +94,9 @@ fun FeedPlaylistDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .adaptiveContentWidth(maxWidth = 860.dp),
-            header = { headerModifier, headerBackdrop ->
+            header = { headerModifier ->
         ExpressiveHeader(
             modifier = headerModifier,
-            backdrop = headerBackdrop,
             title = playlist?.title?.takeIf(String::isNotBlank) ?: "Playlist",
             subtitle = playlist?.author ?: "YouTube Music",
             onBack = onBack,

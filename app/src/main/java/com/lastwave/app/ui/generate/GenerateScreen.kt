@@ -121,10 +121,9 @@ fun GenerateScreen(
                 .fillMaxSize()
                 .adaptiveContentWidth(maxWidth = 760.dp)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-            header = { headerModifier, headerBackdrop ->
+            header = { headerModifier ->
         ExpressiveHeader(
             modifier = headerModifier,
-            backdrop = headerBackdrop,
             title = "Generator",
             subtitle = "Choose a mode to generate a playlist",
             onBack = onBack,

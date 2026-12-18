@@ -27,7 +27,13 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "AdvancedNodes.h"
+#include "ColorationNodes.h"
+#include "ConvolverNode.h"
+#include "DspGraph.h"
+#include "DynamicsNodes.h"
 #include "ParametricEq.h"
+#include "VdcParser.h"
 
 namespace lastwave::audio {
 
@@ -85,7 +91,33 @@ public:
     void setPolarityInvert(bool invert) noexcept;
     void setAbCompareBypass(bool bypass, float compensationDb) noexcept;
     void setTestToneMode(int mode) noexcept;
+    void setSmoothVolume(float targetGain, float rampMs) noexcept;
+    void setGraphSnapshot(const DspNodeSlot* slots, std::uint32_t count) noexcept;
+    bool loadConvolverIr(const float* irData, std::size_t frameCount, std::int32_t channels, bool autoGain) noexcept;
+    void setConvolverParams(bool enabled, float wetMix, float preGainDb) noexcept;
+    bool loadVdcText(const std::string& text) noexcept;
+    void setVdcParams(bool enabled, float wetMix) noexcept;
+    void setLinearPhaseGeq(bool enabled, const float* gainsDb, std::size_t count) noexcept;
+    void setIso226Loudness(bool enabled, float refPhon, float currentPhon, float amount) noexcept;
+    void setTruePeakLimiter(bool enabled, float ceilingDbfs, float releaseMs, bool softClip) noexcept;
+    void setDynamicAgc(bool enabled, float targetDbfs, float maxGainDb, float gateDbfs) noexcept;
+    void setMultibandGlobal(bool enabled, const float* splitFreqsHz) noexcept;
+    void setMultibandBand(std::size_t bandIdx, const MultibandCompNode::BandParams& params) noexcept;
+    void setFetComp(bool enabled, float driveDb, float ratio, float attackMs, float releaseMs, float wetMix) noexcept;
+    void setTransientShaper(bool enabled, float attackAmount, float sustainAmount) noexcept;
+    void setTubeTape(bool enabled, int mode, float driveDb, float warmth, float wetMix, int oversample) noexcept;
+    void setSpectrumExciter(bool enabled, float intensity, float cutoffHz, bool lossyOnly, bool isLossless) noexcept;
+    void setSubHarmonicBass(bool enabled, float subAmount, float dynBassDb, float crossoverHz) noexcept;
+    void setRoomReverb(bool enabled, float roomSize, float damping, float width, float preDelayMs, float wetMix) noexcept;
+    void setStereoEcho(bool enabled, float delayMs, float feedback, float damp, float wetMix) noexcept;
+    void setVoiceAndPan(float pan, bool voiceEnabled, float voiceAmount, int voiceMode) noexcept;
+    void setDynamicEqGlobal(bool enabled, bool deltaListen) noexcept;
+    void setDynamicEqBand(std::size_t idx, const DynamicEqNode::BandConfig& cfg) noexcept;
+    bool compileLiveprog(const std::string& script, std::vector<LiveprogNode::SliderDecl>& outSliders, std::string& outError) noexcept;
+    void setLiveprogEnabled(bool enabled) noexcept;
+    void setLiveprogSlider(std::size_t idx, float value) noexcept;
     bool readTelemetry(float* out, std::size_t count) noexcept;
+    bool readGraphTelemetry(float* out, std::size_t count) noexcept;
 
     // Process-wide broadcast helpers for the JNI layer, which owns the
     // engine handle but not the individual DSP instances. Each call
@@ -108,7 +140,33 @@ public:
     static void broadcastPolarityInvert(bool invert);
     static void broadcastAbCompare(bool bypass, float compensationDb);
     static void broadcastTestToneMode(int mode);
+    static void broadcastSmoothVolume(float targetGain, float rampMs);
+    static void broadcastGraphSnapshot(const DspNodeSlot* slots, std::uint32_t count);
+    static bool broadcastLoadConvolverIr(const float* irData, std::size_t frameCount, std::int32_t channels, bool autoGain);
+    static void broadcastConvolverParams(bool enabled, float wetMix, float preGainDb);
+    static bool broadcastLoadVdcText(const std::string& text);
+    static void broadcastVdcParams(bool enabled, float wetMix);
+    static void broadcastLinearPhaseGeq(bool enabled, const float* gainsDb, std::size_t count);
+    static void broadcastIso226Loudness(bool enabled, float refPhon, float currentPhon, float amount);
+    static void broadcastTruePeakLimiter(bool enabled, float ceilingDbfs, float releaseMs, bool softClip);
+    static void broadcastDynamicAgc(bool enabled, float targetDbfs, float maxGainDb, float gateDbfs);
+    static void broadcastMultibandGlobal(bool enabled, const float* splitFreqsHz);
+    static void broadcastMultibandBand(std::size_t bandIdx, const MultibandCompNode::BandParams& params);
+    static void broadcastFetComp(bool enabled, float driveDb, float ratio, float attackMs, float releaseMs, float wetMix);
+    static void broadcastTransientShaper(bool enabled, float attackAmount, float sustainAmount);
+    static void broadcastTubeTape(bool enabled, int mode, float driveDb, float warmth, float wetMix, int oversample);
+    static void broadcastSpectrumExciter(bool enabled, float intensity, float cutoffHz, bool lossyOnly, bool isLossless);
+    static void broadcastSubHarmonicBass(bool enabled, float subAmount, float dynBassDb, float crossoverHz);
+    static void broadcastRoomReverb(bool enabled, float roomSize, float damping, float width, float preDelayMs, float wetMix);
+    static void broadcastStereoEcho(bool enabled, float delayMs, float feedback, float damp, float wetMix);
+    static void broadcastVoiceAndPan(float pan, bool voiceEnabled, float voiceAmount, int voiceMode);
+    static void broadcastDynamicEqGlobal(bool enabled, bool deltaListen);
+    static void broadcastDynamicEqBand(std::size_t idx, const DynamicEqNode::BandConfig& cfg);
+    static bool broadcastCompileLiveprog(const std::string& script, std::vector<LiveprogNode::SliderDecl>& outSliders, std::string& outError);
+    static void broadcastLiveprogEnabled(bool enabled);
+    static void broadcastLiveprogSlider(std::size_t idx, float value);
     static bool broadcastReadTelemetry(float* out, std::size_t count);
+    static bool broadcastReadGraphTelemetry(float* out, std::size_t count);
     void process(
         float* interleaved,
         std::int32_t frameCount,
@@ -263,6 +321,25 @@ private:
     float dcBlockerR_{0.999F};
     std::array<double, 2> dcXPrev_{};
     std::array<double, 2> dcYPrev_{};
+    DspGraph graph_{};
+    SmoothVolumeController smoothVolume_{};
+    ConvolverNode convolver_{};
+    VdcNode vdc_{};
+    LinearPhaseGeqNode linearPhaseGeq_{};
+    Iso226LoudnessNode iso226_{};
+    TruePeakLimiterNode truePeakLimiter_{};
+    DynamicAgcNode dynamicAgc_{};
+    MultibandCompNode multibandComp_{};
+    FetCompNode fetComp_{};
+    TransientShaperNode transientShaper_{};
+    TubeTapeNode tubeTape_{};
+    SpectrumExciterNode spectrumExciter_{};
+    SubHarmonicBassNode subBass_{};
+    RoomReverbNode roomReverb_{};
+    StereoEchoNode stereoEcho_{};
+    VoiceAndPanNode voiceAndPan_{};
+    DynamicEqNode dynamicEq_{};
+    LiveprogNode liveprog_{};
     std::int32_t microFadeFrameCount_{96};
     std::int32_t microFadePosition_{0};
     bool clarityChainActive_{false};

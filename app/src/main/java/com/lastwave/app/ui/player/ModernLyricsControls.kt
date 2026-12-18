@@ -73,10 +73,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
-import com.lastwave.app.ui.theme.LocalLiquidGlass
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -439,9 +435,9 @@ internal fun ModernLyricsControls(
                             scaleY = playerScale
                         }
                         .clip(CircleShape)
-                        .liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.FloatingControls, interactionSource = playerInteraction)
+                        
                         .background(
-                            liquidGlassContainerColor(playerForeground.copy(alpha = 0.14f)),
+                            playerForeground.copy(alpha = 0.14f),
                         ),
                 ) {
                     Icon(
@@ -474,9 +470,9 @@ internal fun ModernLyricsControls(
                         scaleY = moreScale
                     }
                     .clip(CircleShape)
-                    .liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.FloatingControls, interactionSource = moreInteraction)
+                    
                     .background(
-                        liquidGlassContainerColor(playerForeground.copy(alpha = 0.14f)),
+                        playerForeground.copy(alpha = 0.14f),
                     ),
             ) {
                 Icon(
@@ -620,8 +616,8 @@ internal fun ModernLyricsControls(
                         .size(46.dp)
                         .graphicsLayer { scaleX = prevScale; scaleY = prevScale }
                         .clip(CircleShape)
-                        .liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.FloatingControls, interactionSource = prevInteraction)
-                        .background(liquidGlassContainerColor(playerForeground.copy(alpha = 0.14f))),
+                        
+                        .background(playerForeground.copy(alpha = 0.14f)),
                 ) {
                     Icon(
                         Icons.Rounded.SkipPrevious,
@@ -662,8 +658,8 @@ internal fun ModernLyricsControls(
                             scaleY = s
                         }
                         .clip(playShape)
-                        .liquidGlassChrome(playShape, LocalLiquidGlass.current, LiquidGlassPreset.FloatingControls, interactionSource = playInteraction)
-                        .background(liquidGlassContainerColor(playerForeground.copy(alpha = 0.18f))),
+                        
+                        .background(playerForeground.copy(alpha = 0.18f)),
                 ) {
                     if (state.isBuffering) {
                         ExpressiveInlineLoadingIndicator(
@@ -693,8 +689,8 @@ internal fun ModernLyricsControls(
                         .size(46.dp)
                         .graphicsLayer { scaleX = nextScale; scaleY = nextScale }
                         .clip(CircleShape)
-                        .liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.FloatingControls, interactionSource = nextInteraction)
-                        .background(liquidGlassContainerColor(playerForeground.copy(alpha = 0.14f))),
+                        
+                        .background(playerForeground.copy(alpha = 0.14f)),
                 ) {
                     Icon(
                         Icons.Rounded.SkipNext,

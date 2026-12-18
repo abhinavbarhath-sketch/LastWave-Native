@@ -109,7 +109,9 @@ import com.lastwave.app.ui.common.HeaderActionIcon
 import com.lastwave.app.ui.common.PredictiveBackScreen
 import com.lastwave.app.ui.common.adaptiveContentWidth
 import com.lastwave.app.ui.theme.LocalIsDarkTheme
-import com.lastwave.app.ui.theme.liquidGlassChrome
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Surface
 
 private fun formatMs(ms: Long): String {
     if (ms <= 0L) return "00:00"
@@ -175,11 +177,10 @@ fun JamScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .adaptiveContentWidth(maxWidth = 860.dp),
-                header = { headerModifier, headerBackdrop ->
+                header = { headerModifier ->
                 // Top Header with live status badge
                 ExpressiveHeader(
                     modifier = headerModifier,
-                    backdrop = headerBackdrop,
                     title = "Jam",
                     subtitle = if (uiState.isConnected) (uiState.roomName.ifEmpty { "Room ${uiState.roomCode}" }) else "Listen together in real time",
                     onBack = onBack,

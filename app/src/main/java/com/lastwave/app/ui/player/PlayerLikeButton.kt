@@ -35,11 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lastwave.app.ui.common.ExpressiveMotion
 import com.lastwave.app.ui.common.LocalAmbientAnimationsActive
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.LiquidGlassSurface
-import com.lastwave.app.ui.theme.LocalLiquidGlass
-import com.lastwave.app.ui.theme.liquidGlassChrome
-import com.lastwave.app.ui.theme.liquidGlassContainerColor
+import androidx.compose.material3.Surface
 
 internal val PlayerLikedColor = Color(0xFFE91E63) // Vibrant pink-red
 private val LikedBg = Color.White.copy(alpha = 0.92f)
@@ -101,13 +97,7 @@ internal fun PlayerLikeButton(
         label = "heartForeground",
     )
 
-    LiquidGlassSurface(
-        glassModifier = Modifier.liquidGlassChrome(
-            CircleShape,
-            LocalLiquidGlass.current,
-            LiquidGlassPreset.PlayerControls,
-            interactionSource = interaction,
-        ),
+    Surface(
         onClick = {
             if (overlayHandlesUnlike) {
                 if (liked) likeMotion?.triggerUnlike() else likeMotion?.cancelUnlike()
@@ -116,7 +106,7 @@ internal fun PlayerLikeButton(
         },
         interactionSource = interaction,
         shape = CircleShape,
-        color = liquidGlassContainerColor(background),
+        color = background,
         contentColor = foreground,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
@@ -134,8 +124,7 @@ internal fun PlayerLikeButton(
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
-            },
-    ) {
+            }) {
         val iconSize = size * 0.52f
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val outlineVisible = if (overlayHandlesUnlike && !liked) true else fillProgress < 1f
