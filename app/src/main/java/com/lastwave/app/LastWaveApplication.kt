@@ -60,6 +60,7 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         // ANRs, native crashes and low-memory kills, keeping the last 10 as
         // separate readable files instead of one truncating log.
         com.lastwave.app.diagnostics.Diagnostics.install(this)
+        com.lastwave.app.diagnostics.SafeModeGuard.onAppAttach(this)
         StartupTrail.begin(this)
         StartupTrail.mark("app.attach")
     }
@@ -95,6 +96,7 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         }
         applicationScope.launch(Dispatchers.IO) {
             delay(OPTIONAL_STARTUP_DELAY_MS)
+            com.lastwave.app.diagnostics.SafeModeGuard.markStartupStable(this@LastWaveApplication)
             // A process kill can bypass TrackDownloadManager's finally block
             // and strand a full lossless track in cache. Remove only old temp
             // files so cleanup cannot race a newly started download.
@@ -140,6 +142,7 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         )
         applicationScope.launch(Dispatchers.IO) {
             delay(OPTIONAL_STARTUP_DELAY_MS)
+            com.lastwave.app.diagnostics.SafeModeGuard.markStartupStable(this@LastWaveApplication)
             runCatching { com.lastwave.app.data.newreleases.NewReleaseNotifications.schedule(this@LastWaveApplication) }
                 .onFailure { com.lastwave.app.diagnostics.AppLog.e("LastWaveStartup", "New release notifications unavailable", it) }
             runCatching { com.lastwave.app.data.download.DownloadHeal.schedule(this@LastWaveApplication) }
@@ -149,6 +152,7 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         // asynchronously on startup so offline playback works immediately.
         applicationScope.launch(Dispatchers.IO) {
             delay(OPTIONAL_STARTUP_DELAY_MS)
+            com.lastwave.app.diagnostics.SafeModeGuard.markStartupStable(this@LastWaveApplication)
             runCatching { trackDownloadManager.get().restoreDownloadsAfterReinstall() }
             runCatching { trackDownloadManager.get().syncDownloadsFromStorage() }
                 .onFailure { com.lastwave.app.diagnostics.AppLog.e("LastWaveStartup", "Download sync startup failed", it) }
@@ -175,6 +179,7 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         // toggles, font) rebuilt every placed widget.
         applicationScope.launch(Dispatchers.IO) {
             delay(OPTIONAL_STARTUP_DELAY_MS)
+            com.lastwave.app.diagnostics.SafeModeGuard.markStartupStable(this@LastWaveApplication)
             try {
                 themeRepository.get().uiState
                     .map { it.colorScheme.primary to it.colorScheme.onPrimary }

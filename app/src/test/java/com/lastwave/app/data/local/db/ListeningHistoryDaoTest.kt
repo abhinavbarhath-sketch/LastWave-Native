@@ -98,6 +98,7 @@ class ListeningHistoryDaoTest {
             .addMigrations(
                 LISTENING_HISTORY_MIGRATION, COMPANION_PLAYLIST_MIGRATION, DOWNLOADED_TRACKS_V18_MIGRATION,
                 DSP_CHAIN_PRESETS_V19_MIGRATION,
+                EXPANSION_V20_MIGRATION,
             ).allowMainThreadQueries().build()
         database = after
         assertThat(after.songPlayStatsDao().find("song|artist")).isEqualTo(old)
