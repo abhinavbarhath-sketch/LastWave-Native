@@ -18,6 +18,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Target audio playback and known music players without requiring QUERY_ALL_PACKAGES -->
@@ -218,6 +219,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".ui.player.LockscreenPlayerActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
+
         <!-- Dynamic App Icon Launcher Aliases -->
         <!-- Legacy launcher alias (.MainActivity): 100% matches existing home screen shortcuts so they never open App Info! -->
         <activity-alias
@@ -334,6 +342,16 @@
 
         <service
             android:name=".data.scrobbler.LastFmTransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".data.download.UserInitiatedTransferJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".data.download.ForegroundTransferService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

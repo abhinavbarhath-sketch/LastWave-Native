@@ -339,6 +339,8 @@
     <string name="home_section_infinite_radio_sub">Instant radio based on your taste</string>
     <string name="home_section_quick_tiles_title">Quick access</string>
     <string name="home_section_quick_tiles_sub">Shortcut tiles</string>
+    <string name="home_section_favorite_playlists_title">Favorite Playlists</string>
+    <string name="home_section_favorite_playlists_sub">Pinned playlists for one-tap launch</string>
     <string name="home_section_taste_strip_title">My genres</string>
     <string name="home_section_taste_strip_sub">Genre and mood quick radio</string>
     <string name="home_section_discover_title">Discover new music</string>
