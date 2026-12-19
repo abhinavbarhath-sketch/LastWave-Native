@@ -133,19 +133,35 @@ class LikedSongsManager @Inject constructor(
                 val account = likeSync.captureLocalChanges()
                 val saved = playlistRepository.getLikedSongs() ?: playlistRepository.ensureLikedSongs()
                 val liked = desired ?: !saved.tracks.any { it.sameSongAs(track) }
+                val preTapKeys = _likedTrackKeys.value
+                var tapGeneration = 0L
                 synchronized(heartLock) {
                     pendingHeartTaps++
                     heartTapGeneration++
+                    tapGeneration = heartTapGeneration
                     val optimistic = if (liked) listOf(track) + saved.tracks.filterNot { it.sameSongAs(track) } else saved.tracks.filterNot { it.sameSongAs(track) }
                     _likedTrackKeys.value = optimistic.flatMapTo(mutableSetOf()) { it.likedMarkers() }
                 }
+                var landed = false
                 try {
                     writeLikedPlaylist(track, liked)
+                    landed = true
                     likeSync.recordIntent(track, liked, account)
                     liked
                 } finally {
                     synchronized(heartLock) { pendingHeartTaps-- }
-                    refresh()
+                    val reconciled = refresh()
+                    if (!reconciled && !landed) {
+                        // The write never landed and the read-back failed too:
+                        // keeping the optimistic keys would leave a phantom
+                        // like showing (#1015). Restore the pre-tap keys; a
+                        // newer tap (generation moved) owns the heart instead.
+                        synchronized(heartLock) {
+                            if (pendingHeartTaps == 0 && heartTapGeneration == tapGeneration) {
+                                _likedTrackKeys.value = preTapKeys
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -310,7 +326,12 @@ class LikedSongsManager @Inject constructor(
         }
     }
 
-    private suspend fun refresh() {
+    /**
+     * Re-reads Room into the heart keys. Returns false when the read failed
+     * and the last known keys were kept, so a caller whose own write did not
+     * land can roll its optimistic keys back instead of leaving a phantom.
+     */
+    private suspend fun refresh(): Boolean {
         // Runs after the mutation already landed: a failed read-back must
         // neither fail the like nor blank the heart state, so keep the last
         // known keys instead.
@@ -322,7 +343,7 @@ class LikedSongsManager @Inject constructor(
                 throw cancellation
             } catch (error: Exception) {
                 android.util.Log.w("LikedSongsManager", "Liked Songs refresh failed", error)
-                return
+                return false
             }
             liked?.tracks?.flatMapTo(mutableSetOf()) { it.likedMarkers() }.orEmpty()
         }
@@ -333,6 +354,7 @@ class LikedSongsManager @Inject constructor(
                 _likedTrackKeys.value = keys
             }
         }
+        return true
     }
 
     private suspend fun bootstrapForInstalledVersion() {
