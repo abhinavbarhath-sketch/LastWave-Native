@@ -26,8 +26,19 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.lastwave.app.R
+import com.lastwave.app.data.local.StreamingConfigStore
 import com.lastwave.app.data.local.StreamingExpansionConfig
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -160,9 +171,24 @@ class TransferScheduler @Inject constructor(
 }
 
 /**
+ * Hilt entry point for the manifest-declared transfer components. WorkManager
+ * and JobScheduler construct these reflectively, so field injection via
+ * @AndroidEntryPoint is unreliable; EntryPointAccessors resolves explicitly.
+ */
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface TransferEntryPoint {
+    fun transferScheduler(): TransferScheduler
+    fun streamingConfigStore(): StreamingConfigStore
+    fun downloadQueueController(): DownloadQueueController
+}
+
+/**
  * API 34+ User-Initiated Data Transfer JobService.
  */
 class UserInitiatedTransferJobService : JobService() {
+    private val jobScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onStartJob(params: JobParameters): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             setNotification(
@@ -172,14 +198,23 @@ class UserInitiatedTransferJobService : JobService() {
                 JOB_END_NOTIFICATION_POLICY_DETACH,
             )
         }
-        // Work is coordinated by DownloadQueueController / WorkManager fallback on stop
-        jobFinished(params, false)
-        return false
+        // The UIDT slot itself has no data channel: hand the queued work to the
+        // constraint-aware WorkManager worker and release the job cleanly.
+        val entryPoint = EntryPointAccessors.fromApplication(this, TransferEntryPoint::class.java)
+        jobScope.launch {
+            val config = runCatching { entryPoint.streamingConfigStore().config.first() }
+                .getOrDefault(StreamingExpansionConfig.FACTORY_DEFAULT)
+            entryPoint.transferScheduler().enqueueWorkManagerTransfer(config)
+            jobFinished(params, false)
+        }
+        return true
     }
 
-    override fun onStopJob(params: JobParameters): Boolean {
-        // Reschedule via WorkManager if interrupted by system constraints
-        return true
+    override fun onStopJob(params: JobParameters): Boolean = true
+
+    override fun onDestroy() {
+        super.onDestroy()
+        jobScope.cancel()
     }
 
     companion object {
@@ -189,6 +224,8 @@ class UserInitiatedTransferJobService : JobService() {
 
 /**
  * WorkManager worker for condition- & schedule-aware background transfers.
+ * Dependencies come from [TransferEntryPoint]: this class is constructed by
+ * WorkManager reflection, outside any Hilt lifecycle injection point.
  */
 class ScheduledDownloadWorker(
     appContext: Context,
@@ -196,7 +233,11 @@ class ScheduledDownloadWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        // Battery & overnight checks are verified before resuming queued items
+        val entryPoint = EntryPointAccessors.fromApplication(
+            applicationContext,
+            TransferEntryPoint::class.java,
+        )
+        val config = entryPoint.streamingConfigStore().config.first()
         val batteryIntent = applicationContext.registerReceiver(
             null,
             IntentFilter(Intent.ACTION_BATTERY_CHANGED),
@@ -208,9 +249,23 @@ class ScheduledDownloadWorker(
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
 
-        if (!DownloadScheduleEvaluator.meetsBatteryFloor(pct, minBatteryPercent = 15, isCharging = charging)) {
+        if (!DownloadScheduleEvaluator.meetsBatteryFloor(pct, config.minBatteryPercent, charging)) {
             return Result.retry()
         }
+        if (config.overnightScheduleEnabled) {
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            if (!DownloadScheduleEvaluator.isWithinOvernightWindow(
+                    hour, config.overnightStartHour, config.overnightEndHour,
+                )
+            ) {
+                return Result.success()
+            }
+        }
+        val queue = entryPoint.downloadQueueController()
+        val failed = queue.queueFlow.first().filter {
+            it.status == DownloadQueueController.STATUS_FAILED
+        }
+        if (failed.isNotEmpty()) queue.retryAllFailed(failed)
         return Result.success()
     }
 }

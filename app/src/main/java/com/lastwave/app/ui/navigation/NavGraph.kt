@@ -8,6 +8,15 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -35,6 +44,10 @@ import com.lastwave.app.data.model.AuthState
 import com.lastwave.app.ui.auth.AuthViewModel
 import com.lastwave.app.ui.auth.LoginScreen
 import com.lastwave.app.ui.settings.SettingsScreen
+import com.lastwave.app.ui.settings.ExpansionSettingsViewModel
+import com.lastwave.app.ui.settings.StreamingDownloadsExpansionScreen
+import com.lastwave.app.ui.settings.ExtraUiExpansionScreen
+import com.lastwave.app.ui.player.NetworkDiagnosticsSheet
 import com.lastwave.app.ui.search.SearchScreen
 import com.lastwave.app.ui.discover.DiscoverScreen
 import com.lastwave.app.ui.genres.GenresScreen
@@ -287,7 +300,22 @@ private val restoredMotionRoutes = setOf(
     Screen.Downloads.route, Screen.ProviderModules.route, Screen.HomeSections.route,
     Screen.ExcludedSongs.route, Screen.YouTubeImport.route, Screen.YouTubeLogin.route,
     Screen.SpotifyLogin.route, Screen.SpotifyTokenImport.route, Screen.ExternalPlaylistImport.route,
+    Screen.StreamingExpansion.route, Screen.ExtraUiExpansion.route, Screen.NetworkDiagnostics.route,
 )
+
+/** Shared top bar for the opt-in expansion pages. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpansionTopBar(title: String, onBack: () -> Unit) {
+    TopAppBar(
+        title = { Text(title) },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+            }
+        },
+    )
+}
 
 @Composable
 private fun RootNavHost(navController: NavHostController) {
@@ -455,6 +483,8 @@ private fun RootNavHost(navController: NavHostController) {
                     onOpenSoundQuality = { navController.navigate(Screen.SoundQuality.route) },
                     onOpenBinauralCircle = { navController.navigate(Screen.BinauralCircle.route) },
                     onOpenDspChain = { navController.navigate(Screen.DspChain.route) },
+                    onOpenStreamingExpansion = { navController.navigate(Screen.StreamingExpansion.route) },
+                    onOpenExtraUiExpansion = { navController.navigate(Screen.ExtraUiExpansion.route) },
                 )
             }
         }
@@ -482,6 +512,60 @@ private fun RootNavHost(navController: NavHostController) {
                     onBack = { navController.safePopBackStack(backStackEntry) },
                 )
             }
+        }
+
+        composable(Screen.StreamingExpansion.route) { backStackEntry ->
+            val vm: ExpansionSettingsViewModel = hiltViewModel()
+            val config by vm.streamingConfig.collectAsStateWithLifecycle()
+            val usage by vm.usageSummary.collectAsStateWithLifecycle()
+            val orphanReport by vm.orphanReport.collectAsStateWithLifecycle()
+            val onBack: () -> Unit = { navController.safePopBackStack(backStackEntry) }
+            PredictiveBackScreen(onBack = onBack) {
+                Scaffold(topBar = { ExpansionTopBar("Streaming & Downloads", onBack) }) { padding ->
+                    StreamingDownloadsExpansionScreen(
+                        config = config,
+                        usageSummary = usage,
+                        orphanReportText = orphanReport?.let {
+                            "Scanned ${it.candidates.size} files — ${String.format("%.1f", it.reclaimableMb)} MB reclaimable"
+                        }.orEmpty(),
+                        onDeleteOrphans = vm::deleteScannedOrphans,
+                        onUpdate = vm::updateStreaming,
+                        onScanOrphans = vm::scanOrphans,
+                        onOpenDiagnostics = { navController.navigate(Screen.NetworkDiagnostics.route) },
+                        onResetDefaults = vm::resetStreamingDefaults,
+                        modifier = Modifier.padding(padding),
+                    )
+                }
+            }
+        }
+
+        composable(Screen.ExtraUiExpansion.route) { backStackEntry ->
+            val vm: ExpansionSettingsViewModel = hiltViewModel()
+            val config by vm.extraUiConfig.collectAsStateWithLifecycle()
+            val onBack: () -> Unit = { navController.safePopBackStack(backStackEntry) }
+            PredictiveBackScreen(onBack = onBack) {
+                Scaffold(topBar = { ExpansionTopBar("Extra UI & Appearance", onBack) }) { padding ->
+                    ExtraUiExpansionScreen(
+                        config = config,
+                        isSafeModeActive = com.lastwave.app.diagnostics.SafeModeGuard.isSafeModeActive,
+                        onClearSafeMode = vm::clearSafeMode,
+                        onUpdate = vm::updateExtraUi,
+                        onCopyWidgetStyleJson = vm::copyWidgetStyleJson,
+                        onPasteWidgetStyleJson = vm::pasteWidgetStyleJson,
+                        onResetDefaults = vm::resetExtraUiDefaults,
+                        modifier = Modifier.padding(padding),
+                    )
+                }
+            }
+        }
+
+        composable(Screen.NetworkDiagnostics.route) { backStackEntry ->
+            val vm: ExpansionSettingsViewModel = hiltViewModel()
+            val snapshot by vm.diagnostics.collectAsStateWithLifecycle()
+            NetworkDiagnosticsSheet(
+                snapshot = snapshot,
+                onDismiss = { navController.safePopBackStack(backStackEntry) },
+            )
         }
 
         composable(Screen.DesktopRemote.route) { backStackEntry ->

@@ -133,6 +133,11 @@ class TrackDownloadManager internal constructor(
     internal val losslessMusicApi: LosslessMusicApi,
     internal val cachedPlaybackProvider: ((title: String, artist: String, videoId: String?, requestedQuality: Int, targetFile: File) -> com.lastwave.app.playback.CachedPlaybackMatch?)? = null,
 ) {
+    // Member injection keeps the hand-built test constructor unchanged while
+    // the production @Inject constructor still gets the opt-in ledger writer.
+    @Inject
+    internal lateinit var dataUsageRecorder: com.lastwave.app.data.usage.DataUsageRecorder
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -2626,6 +2631,11 @@ class TrackDownloadManager internal constructor(
                                 formatBadge = formatBadge,
                             ),
                         )
+                        if (progress == 100 && ::dataUsageRecorder.isInitialized) {
+                            applicationScope.launch(Dispatchers.IO) {
+                                runCatching { dataUsageRecorder.recordDownloadedBytes(downloadedBytes) }
+                            }
+                        }
                         if (progress == 100 || now - lastNotifTime >= 250L) {
                             lastNotifTime = now
                             runCatching {

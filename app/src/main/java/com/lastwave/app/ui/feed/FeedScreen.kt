@@ -218,6 +218,7 @@ fun FeedScreen(
         viewModel.selectChip(null)
     }
     val discoveryTracks by viewModel.discoveryTracks.collectAsStateWithLifecycle()
+    val favoritePlaylists by viewModel.favoritePlaylists.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -982,6 +983,22 @@ fun FeedScreen(
                                                 else -> viewModel.handleQuickTileClick(tile)
                                             }
                                         },
+                                    )
+                                }
+                            }
+                        }
+
+                        // Opt-in Favorite Playlists (Issue #426): only renders when
+                        // enabled in Extra UI settings with pinned ids (VM-gated),
+                        // and honors the Home Sections hidden list like every section.
+                        if (showSynthetic && favoritePlaylists.isNotEmpty() &&
+                            isSectionVisible(HomeSection.FAVORITE_PLAYLISTS)
+                        ) {
+                            feedSectionItem(key = "favorite_playlists", contentType = "favorite_playlists") {
+                                HomeContainerSection(shape = RoundedCornerShape(28.dp)) {
+                                    FavoritePlaylistsSection(
+                                        playlists = favoritePlaylists,
+                                        onOpenPlaylist = onOpenFeedPlaylist,
                                     )
                                 }
                             }

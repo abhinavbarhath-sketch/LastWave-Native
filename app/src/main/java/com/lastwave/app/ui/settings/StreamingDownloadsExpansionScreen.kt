@@ -35,8 +35,10 @@ import kotlin.math.roundToInt
 fun StreamingDownloadsExpansionScreen(
     config: StreamingExpansionConfig,
     usageSummary: DataUsageSummary,
-    onUpdate: ((StreamingExpansionConfig) -> StreamingExpansionConfig) -> Unit,
+    orphanReportText: String = "",
     onScanOrphans: () -> Unit,
+    onDeleteOrphans: () -> Unit = {},
+    onUpdate: ((StreamingExpansionConfig) -> StreamingExpansionConfig) -> Unit,
     onOpenDiagnostics: () -> Unit,
     onResetDefaults: () -> Unit,
     modifier: Modifier = Modifier,
@@ -211,6 +213,16 @@ fun StreamingDownloadsExpansionScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Scan Orphan & Temp Files")
+            }
+            if (orphanReportText.isNotBlank()) {
+                Text(
+                    text = orphanReportText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = onDeleteOrphans, modifier = Modifier.fillMaxWidth()) {
+                    Text("Delete Scanned Orphans")
+                }
             }
         }
 

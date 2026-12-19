@@ -502,6 +502,8 @@ fun SettingsScreen(
     onOpenSoundQuality: () -> Unit = {},
     onOpenBinauralCircle: () -> Unit = {},
     onOpenDspChain: () -> Unit = {},
+    onOpenStreamingExpansion: () -> Unit = {},
+    onOpenExtraUiExpansion: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
 ) {
@@ -1116,6 +1118,28 @@ fun SettingsScreen(
                                 onClick = onOpenSoundQuality,
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "audio.sound_quality"),
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.CloudDownload,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Streaming & Downloads Engine",
+                                subtitle = "Opt-in network tiers, waterfall, cache pools & data ledger",
+                                onClick = onOpenStreamingExpansion,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.Colorize,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "Extra UI & Appearance",
+                                subtitle = "Opt-in widget, list, badge, row & chrome options",
+                                onClick = onOpenExtraUiExpansion,
+                                position = position,
                             )
                         }
                         add { position ->

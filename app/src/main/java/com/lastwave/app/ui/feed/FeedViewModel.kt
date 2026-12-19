@@ -110,6 +110,10 @@ class FeedViewModel @Inject constructor(
     private val songPlayStatsDao: SongPlayStatsDao,
     private val tasteProfileProvider: TasteProfileProvider,
     private val previewQueueRepository: com.lastwave.app.data.queue.PreviewQueueRepository? = null,
+    // Trailing nullable deps: production gets real instances from Hilt, manual
+    // test constructors omit them and the Favorite Playlists section stays empty.
+    private val ytMusicLibraryManager: com.lastwave.app.data.ytmusic.YtMusicLibraryManager? = null,
+    private val extraUiConfigStore: com.lastwave.app.data.local.ExtraUiConfigStore? = null,
 ) : ViewModel() {
 
     val previewQueues: StateFlow<List<com.lastwave.app.data.queue.PreviewQueue>> = combine(
@@ -129,6 +133,32 @@ class FeedViewModel @Inject constructor(
     ) { saved, active ->
         if (active == null) saved else listOf(active) + saved.filterNot {
             com.lastwave.app.data.queue.samePreviewTracks(it.tracks, active.tracks)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Opt-in Favorite Playlists home section (Issue #426). Empty unless the
+     * user enabled it in Extra UI settings AND pinned at least one account
+     * playlist id, so factory defaults render nothing new.
+     */
+    val favoritePlaylists: StateFlow<List<PinnedPlaylistItem>> = combine(
+        ytMusicLibraryManager?.accountPlaylists ?: MutableStateFlow(emptyList()),
+        extraUiConfigStore?.config ?: MutableStateFlow(com.lastwave.app.data.local.ExtraUiConfig.FACTORY_DEFAULT),
+    ) { accounts, config ->
+        if (!config.showFavoritePlaylistsSection || config.favoritePlaylistIds.isEmpty()) {
+            emptyList()
+        } else {
+            val all = accounts.map { summary ->
+                PinnedPlaylistItem(
+                    id = summary.id,
+                    title = summary.title,
+                    subtitle = summary.trackCountText ?: summary.author.orEmpty(),
+                    artworkUrl = summary.artworkUrl,
+                )
+            }
+            val pinnedIds = config.favoritePlaylistIds.toSet()
+            FavoritePlaylistsOrderer.orderPinnedFirst(all, config.favoritePlaylistIds)
+                .filter { it.id in pinnedIds }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
