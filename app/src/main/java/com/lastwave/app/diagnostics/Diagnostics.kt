@@ -57,7 +57,16 @@ object Diagnostics {
             // records them itself and this surfaces them as crash files.
             runCatching { ExitReasonReader.recordHistoricalExits(context) }
 
-            if (uncleanSession != null) {
+            if (uncleanSession != null && isRoutineIdleBackgroundEnd(uncleanSession)) {
+                // Idle in the background when the process went away: Android
+                // reclaims these constantly, so filing each as a crash would
+                // drown real crashes in routine exits. Keep the evidence in
+                // the launch trail instead.
+                AppLog.i(
+                    TAG,
+                    "Previous session ended without a clean marker (idle in background): $uncleanSession",
+                )
+            } else if (uncleanSession != null) {
                 // Not a crash on its own: the marker cannot tell a system kill
                 // from the user swiping the app away, and says so.
                 CrashRecorder.record(
