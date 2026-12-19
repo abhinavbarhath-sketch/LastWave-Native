@@ -42,6 +42,56 @@ object ArtistHelper {
         RegexOption.IGNORE_CASE
     )
 
+    // Counter words YouTube Music prints in place of an artist, per UI language.
+    // English and French were covered first; the other languages leaked the whole
+    // counter into the artist field, so an album row read "7,2 Mln riproduzioni •
+    // Track 1" and a download searched for that string instead of the artist
+    // (issue #991). CJK/Korean/Hindi counters have no spaces, so they are matched
+    // as substrings of the lowered text like the rest.
+    private val LOCALIZED_STAT_WORDS = listOf(
+        // Italian
+        "riproduzion", "visualizzazion", "ascoltator", "iscritt",
+        // Spanish
+        "reproduccion", "visualizacion", "oyentes", "suscriptor", "seguidor",
+        // Portuguese
+        "reproduç", "reproduc", "visualizaç", "visualizac", "ouvintes", "inscritos",
+        // German
+        "wiedergabe", "aufruf", "hörer", "abonnent",
+        // Dutch
+        "weergave", "keer bekeken", "abonnee", "luisteraar",
+        // Polish
+        "wyświetle", "wyswietle", "odsłon", "odslon", "słuchacz", "subskrybent",
+        // Russian
+        "просмотр", "прослушиван", "подписчик", "слушател",
+        // Turkish
+        "görüntüle", "goruntule", "dinlenme", "abone", "takipçi",
+        // Indonesian / Malay
+        "pemutaran", "tayangan", "pendengar", "pelanggan",
+        // Japanese / Korean / Chinese
+        "回再生", "回視聴", "再生回数", "회 재생", "조회수", "次播放", "次观看", "播放次数",
+        // Hindi
+        "बार सुना", "व्यूज़",
+    )
+
+    // Localized release-type labels YouTube Music prints in bylines ("Álbum • 2020"
+    // in pt-BR). Exact match only: "The Album Leaf" and "Singles Only" are names,
+    // not labels (issue #733). Keys are the canonical English values callers
+    // compare against.
+    private val RELEASE_TYPE_LABELS: Map<String, String> = mapOf(
+        "Album" to "album|álbum|albüm|альбом|アルバム|앨범|专辑|ألبوم|एल्बम|অ্যালবাম",
+        "Single" to "single|sencillo|tekli|сингл|シングル|싱글|单曲",
+        "EP" to "ep",
+        "Playlist" to "playlist|プレイリスト|재생목록|播放清单|قائمة التشغيل|प्लेलिस्ट",
+        "Compilation" to "compilation|compilação|compilación|derleme|сборник|コンピレーション",
+    ).flatMap { (canonical, labels) -> labels.split('|').map { it to canonical } }.toMap()
+
+    /** Canonical release type ("Album"/"Single"/"EP"/"Playlist"/"Compilation")
+     *  for a localized byline label, or null when [raw] is not exactly a label. */
+    fun canonicalReleaseType(raw: String?): String? =
+        raw?.trim()?.lowercase()?.let { RELEASE_TYPE_LABELS[it] }
+
+    fun isReleaseTypeLabel(raw: String?): Boolean = canonicalReleaseType(raw) != null
+
     /**
      * Detects strings like "973 plays", "3.4K plays", "4.1K views", "15M listens",
      * "15 ml listens", "2.3M monthly listeners", "10K subscribers", "Track 16"
@@ -108,6 +158,10 @@ object ArtistHelper {
                 return true
             }
         }
+        // Localized counters ("7,2 Mln riproduzioni", "1,2万回再生", "조회수 1.2억회").
+        // A counter always carries a number; real artists that start or end with
+        // digits ("21 Savage", "Blink-182", "6ix9ine") carry none of these words.
+        if (trimmed.any(Char::isDigit) && LOCALIZED_STAT_WORDS.any { it in lower }) return true
         // Durations ("3:45") and years ("2024") are never artists here.
         if (trimmed.matches(DURATION)) return true
         if (trimmed.matches(YEAR)) return true

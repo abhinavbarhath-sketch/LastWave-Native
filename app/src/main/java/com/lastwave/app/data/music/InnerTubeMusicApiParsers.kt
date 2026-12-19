@@ -217,7 +217,7 @@ internal fun InnerTubeMusicApi.parseCarouselShelf(carouselRenderer: JsonObject):
                 val author = subtitleRuns.firstOrNull {
                     it.obj("navigationEndpoint")?.obj("browseEndpoint")?.string("browseId")?.startsWith("UC") == true
                 }?.string("text") ?: subtitleRuns.firstOrNull()?.string("text")
-                    ?.takeUnless { it.equals("Playlist", ignoreCase = true) }
+                    ?.takeUnless { com.lastwave.app.util.ArtistHelper.isReleaseTypeLabel(it) }
                 val artwork = extractThumbnailsUrl(twoRow)
 
                 val pageType = nav?.obj("browseEndpointContextSupportedConfigs")
@@ -775,7 +775,8 @@ internal fun InnerTubeMusicApi.parseEntity(renderer: JsonObject, kind: YouTubeMu
             val nameLower = name.lowercase()
             val isRelease = subtitleLower.contains("album") || subtitleLower.contains("single") ||
                 subtitleLower.contains("ep") || subtitleLower.contains("disc") ||
-                (subtitleLower.contains("playlist") && (nameLower.contains("album") || nameLower.contains("ep")))
+                (subtitleLower.contains("playlist") && (nameLower.contains("album") || nameLower.contains("ep"))) ||
+                details.any { com.lastwave.app.util.ArtistHelper.canonicalReleaseType(it.string("text")) != null }
             if (!isRelease) return null
         }
 
@@ -783,7 +784,8 @@ internal fun InnerTubeMusicApi.parseEntity(renderer: JsonObject, kind: YouTubeMu
             extractArtistLine(details)
         } else null
         val subtitle = details.mapNotNull { it.string("text")?.trim() }
-            .filter { it.isNotBlank() && it !in setOf("•", "·", "Artist", "Album", "EP", "Single") }
+            .filter { it.isNotBlank() && it !in setOf("•", "·", "Artist") &&
+                !com.lastwave.app.util.ArtistHelper.isReleaseTypeLabel(it) }
             .joinToString(" \u2022 ")
             .trim()
             .takeIf(String::isNotBlank)
@@ -826,7 +828,8 @@ internal fun InnerTubeMusicApi.parseTwoRowEntity(renderer: JsonObject, kind: You
             val nameLower = name.lowercase()
             val isRelease = subtitleLower.contains("album") || subtitleLower.contains("single") ||
                 subtitleLower.contains("ep") || subtitleLower.contains("disc") ||
-                (subtitleLower.contains("playlist") && (nameLower.contains("album") || nameLower.contains("ep")))
+                (subtitleLower.contains("playlist") && (nameLower.contains("album") || nameLower.contains("ep"))) ||
+                subtitleRuns.any { com.lastwave.app.util.ArtistHelper.canonicalReleaseType(it.string("text")) != null }
             if (!isRelease) return null
         }
 
@@ -834,7 +837,8 @@ internal fun InnerTubeMusicApi.parseTwoRowEntity(renderer: JsonObject, kind: You
             extractArtistLine(subtitleRuns)
         } else null
         val subtitle = subtitleRuns.mapNotNull { it.string("text")?.trim() }
-            .filter { it.isNotBlank() && it !in setOf("•", "·", "Artist", "Album", "EP", "Single") }
+            .filter { it.isNotBlank() && it !in setOf("•", "·", "Artist") &&
+                !com.lastwave.app.util.ArtistHelper.isReleaseTypeLabel(it) }
             .joinToString(" \u2022 ")
             .trim()
             .takeIf(String::isNotBlank)
@@ -909,7 +913,7 @@ internal fun InnerTubeMusicApi.parsePlaylistRenderers(root: JsonElement): List<Y
             val author = subtitleRuns?.firstOrNull {
                 it.obj("navigationEndpoint")?.obj("browseEndpoint")?.string("browseId")?.startsWith("UC") == true
             }?.string("text") ?: subtitleRuns?.firstOrNull()?.string("text")
-                ?.takeUnless { it.equals("Playlist", ignoreCase = true) }
+                ?.takeUnless { com.lastwave.app.util.ArtistHelper.isReleaseTypeLabel(it) }
 
             val trackCountText = subtitleRuns?.mapNotNull { it.asObject()?.string("text") }?.lastOrNull { "song" in it.lowercase() || "track" in it.lowercase() }
 
@@ -965,9 +969,7 @@ internal fun String.isUsefulDetail(): Boolean =
 internal fun String.isLikelyArtistDetail(): Boolean {
         val value = trim()
         if (!value.isUsefulDetail()) return false
-        if (value.equals("Album", true) || value.equals("Single", true) ||
-            value.equals("EP", true) || value.equals("Playlist", true)
-        ) return false
+        if (com.lastwave.app.util.ArtistHelper.isReleaseTypeLabel(value)) return false
         if (parseDuration(value) != null || value.matches(com.lastwave.app.util.ArtistHelper.YEAR)) return false
         // Centralized stat detection covers "15M listens", "15 ml listens",
         // "2.3M monthly listeners", "10K subscribers", "Track 16", etc.

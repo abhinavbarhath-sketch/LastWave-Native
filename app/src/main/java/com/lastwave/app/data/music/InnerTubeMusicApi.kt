@@ -2148,10 +2148,7 @@ class InnerTubeMusicApi @Inject constructor(
                     val txt = run.string("text")?.trim().orEmpty()
                     !txt.matches(com.lastwave.app.util.ArtistHelper.YEAR) &&
                         txt != "•" && txt != "·" &&
-                        !txt.equals("Playlist", ignoreCase = true) &&
-                        !txt.equals("Album", ignoreCase = true) &&
-                        !txt.equals("EP", ignoreCase = true) &&
-                        !txt.equals("Single", ignoreCase = true) &&
+                        !com.lastwave.app.util.ArtistHelper.isReleaseTypeLabel(txt) &&
                         !txt.contains("song", ignoreCase = true) &&
                         !txt.contains("min", ignoreCase = true)
                 }.mapNotNull { it.string("text")?.trim() }.filter { it.isNotBlank() && it != "," && it != "&" }
@@ -2170,12 +2167,7 @@ class InnerTubeMusicApi @Inject constructor(
 
         val releaseYear = subRuns.mapNotNull { it.string("text") }.firstOrNull { it.trim().matches(com.lastwave.app.util.ArtistHelper.YEAR) }
         val releaseType = subRuns.mapNotNull { it.string("text")?.trim() }
-            .firstOrNull {
-                it.equals("Album", ignoreCase = true) ||
-                    it.equals("Single", ignoreCase = true) ||
-                    it.equals("EP", ignoreCase = true) ||
-                    it.equals("Compilation", ignoreCase = true)
-            }
+            .firstNotNullOfOrNull { com.lastwave.app.util.ArtistHelper.canonicalReleaseType(it) }
 
         val secondSubtitleRuns = header?.obj("secondSubtitle")?.array("runs")?.mapNotNull { it.asObject()?.string("text") }.orEmpty()
         val durationText = secondSubtitleRuns.firstOrNull { "min" in it.lowercase() || "hour" in it.lowercase() || "sec" in it.lowercase() }
