@@ -18,7 +18,7 @@ class SharedMedia3LoadControlTest {
             isWifi = true,
         )
         assertThat(loadControl.backBufferDurationUs).isEqualTo(15_000_000L)
-        assertThat(loadControl.retainBackBufferFromKeyframe).isTrue()
+        assertThat(loadControl.retainBackBufferFromKeyframe()).isTrue()
     }
 
     @Test
@@ -32,6 +32,6 @@ class SharedMedia3LoadControlTest {
         )
         val loadControl = SharedMedia3LoadControl.buildLoadControl(config, isWifi = false)
         assertThat(loadControl.backBufferDurationUs).isEqualTo(15_000_000L)
-        assertThat(loadControl.retainBackBufferFromKeyframe).isTrue()
+        assertThat(loadControl.retainBackBufferFromKeyframe()).isTrue()
     }
 }

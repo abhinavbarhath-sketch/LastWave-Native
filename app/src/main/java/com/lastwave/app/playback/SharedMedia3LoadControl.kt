@@ -27,7 +27,11 @@ object SharedMedia3LoadControl {
         isWifi: Boolean,
     ): LoadControl {
         if (!config.customLoadControlEnabled) {
-            return DefaultLoadControl.Builder().build()
+            // Same baseline back buffer as the app player: 15 s, retained
+            // across keyframe seeks.
+            return DefaultLoadControl.Builder()
+                .setBackBuffer(15_000, true)
+                .build()
         }
         val minMs = config.minBufferMs.coerceIn(2_500, 60_000)
         val maxMs = if (config.fullTrackBufferOnWifi && isWifi) {

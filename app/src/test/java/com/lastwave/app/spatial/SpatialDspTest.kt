@@ -194,12 +194,12 @@ class SpatialDspTest {
 
         // At 0.5 m: gain > 1.0 (closer → louder, clamped at 1.5 max)
         val gain05 = SpatialTrajectory.distanceGain(0.5f)
-        assertThat(gain05).isGreaterThan(1.0)
+        assertThat(gain05).isGreaterThan(1.0f)
         assertThat(gain05).isAtMost(1.5f)
 
         // At 10.0 m: gain < 1.0 (farther → quieter, clamped at 0.15 min)
         val gain10 = SpatialTrajectory.distanceGain(10.0f)
-        assertThat(gain10).isLessThan(1.0)
+        assertThat(gain10).isLessThan(1.0f)
         assertThat(gain10).isAtLeast(0.15f)
     }
 }
