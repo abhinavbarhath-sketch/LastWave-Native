@@ -5,6 +5,7 @@ import com.lastwave.app.data.local.awaitLoadedSession
 import com.lastwave.app.data.network.LastFmApiService
 import com.lastwave.app.data.network.LastFmRateGuard
 import com.lastwave.app.data.network.LastFmSigner
+import com.lastwave.app.data.network.lastFmBodyText
 import com.lastwave.app.data.scrobbler.ExtraScrobblers
 import com.lastwave.app.data.scrobbler.Listen
 import android.os.SystemClock
@@ -259,7 +260,7 @@ class ScrobbleRepository @Inject constructor(
                     return@withLock Result.Failed("Last.fm rate limited (429)", retryable = true)
                 }
 
-                val text = response.body()?.string() ?: return@withLock Result.Failed("Empty response from Last.fm")
+                val text = response.lastFmBodyText() ?: return@withLock Result.Failed("Last.fm HTTP ${response.code()}")
                 val parsed = json.parseToJsonElement(text).jsonObject
                 val errorCode = (parsed["error"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull
                 if (errorCode != null) {

@@ -1,9 +1,24 @@
 package com.lastwave.app.data.network
 
+import okhttp3.ResponseBody
+import retrofit2.Response
+
 /** Thrown for any Last.fm API-level error (HTTP-200-with-error-body,
  *  network failure, or malformed response). [message] is already the
  *  user-friendly string — show it directly. */
 class LastFmException(message: String, val code: Int? = null) : Exception(message)
+
+/**
+ * Body text for a Last.fm call: the payload on 2xx, the JSON error document
+ * on non-2xx. Retrofit puts non-2xx payloads in `errorBody()` while `body()`
+ * is always null there, so reading only `body()` turned every HTTP 4xx/5xx
+ * (the Dec-1 Pro cutoff, private-profile error 17) into a misleading
+ * "Empty response from Last.fm" (#830). Callers already parse the
+ * `error`/`message` fields of the returned text.
+ * Call once — the underlying stream can be consumed a single time.
+ */
+fun Response<ResponseBody>.lastFmBodyText(): String? =
+    (if (isSuccessful) body() else errorBody())?.string()?.takeIf { it.isNotBlank() }
 
 /** Port of _lfmFriendlyError() in app.js — see last.fm/api/errorcodes. */
 object LastFmErrors {
@@ -22,6 +37,7 @@ object LastFmErrors {
         14 to "Unauthorized token — please authorize the app in the browser first.",
         15 to "This token has expired — please sign in again.",
         16 to "Service temporarily unavailable — try again in a few seconds.",
+        17 to "That profile is private.",
         26 to "Suspended API key — contact Last.fm support.",
         29 to "Rate limit exceeded — please wait a moment then try again.",
     )

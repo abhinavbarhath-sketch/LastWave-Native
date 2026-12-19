@@ -10,6 +10,7 @@ import com.lastwave.app.data.local.db.SongPlayStatsDao
 import com.lastwave.app.data.music.TextMatch
 import com.lastwave.app.data.music.YouTubeMusicTrack
 import com.lastwave.app.data.network.LastFmApiService
+import com.lastwave.app.data.network.lastFmBodyText
 import com.lastwave.app.data.playlist.PlaylistRepository
 import com.lastwave.app.data.recommend.RecommendationRepository
 import com.lastwave.app.data.scrobbler.ExtraScrobblerPreferences
@@ -112,11 +113,12 @@ class GenerateRepository @Inject constructor(
                 val response = withTimeout(GENERATE_REQUEST_TIMEOUT_MS) {
                     lastFmRequestGate.withPermit { api.get(requestParams) }
                 }
-                val body = response.body()?.string()
-                if (!response.isSuccessful || body.isNullOrBlank()) {
+                val body = response.lastFmBodyText()
+                if (body.isNullOrBlank()) {
                     throw IllegalStateException("Last.fm request failed (${response.code()})")
                 }
-                val parsed = json.parseToJsonElement(body).jsonObject
+                val parsed = runCatching { json.parseToJsonElement(body).jsonObject }
+                    .getOrElse { throw IllegalStateException("Last.fm request failed (${response.code()})") }
                 parsed["error"]?.let {
                     throw IllegalStateException(parsed["message"]?.toString() ?: "Last.fm error")
                 }
