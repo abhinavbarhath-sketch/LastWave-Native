@@ -6578,7 +6578,26 @@ class MusicPlayer @Inject constructor(
                 return
             }
         }
-        if (nextIndex == currentIndex || nextIndex !in 0 until player.mediaItemCount) return
+        if (nextIndex == currentIndex) {
+            // Single-item queue on repeat-all: getNextWindowIndex wraps to the
+            // current item itself, which used to return here without replaying
+            // (#754: loop-all appeared to do nothing at the queue end, while
+            // loop-one — manually replayed above — looped forever). Replay the
+            // current item exactly like the repeat-one branches; when the
+            // deck's own repeat handling already looped, this path never runs.
+            val repeatAll = player.repeatMode == Player.REPEAT_MODE_ALL ||
+                _state.value.repeatMode == Player.REPEAT_MODE_ALL
+            if (!repeatAll) return
+            runCatching {
+                player.seekTo(currentIndex, 0L)
+                player.prepare()
+                player.play()
+            }
+            resetPlayhead(0L, mediaId)
+            _state.update { it.copy(positionMs = 0L, isPlaying = true) }
+            return
+        }
+        if (nextIndex !in 0 until player.mediaItemCount) return
         // Never land on a track already proven unavailable in this session.
         var guard = 0
         while (guard++ < player.mediaItemCount) {
