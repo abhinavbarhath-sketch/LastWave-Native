@@ -108,6 +108,7 @@ jobs:
           --tests 'com.lastwave.app.util.ArtistHelperTest'
           --tests 'com.lastwave.app.data.network.LastFmHttpErrorHandlingTest'
           --tests 'com.lastwave.app.diagnostics.SessionEndClassificationTest'
+          --tests 'com.lastwave.app.data.playlist.LikedSongsManagerTest'
           :core:testDebugUnitTest --tests 'com.lastwave.core.*'
           -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g"
           -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC"

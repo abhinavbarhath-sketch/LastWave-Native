@@ -56,6 +56,18 @@ class LikedSongsManagerTest {
     }
 
     @Test
+    fun failedWriteAndFailedRefreshRollBackOptimisticHeart() = runTest {
+        val store = Store(emptyList())
+        store.failWriteAndReads = true
+        val manager = store.manager(backgroundScope)
+        val thrown = runCatching { manager.toggle(song) }.exceptionOrNull()
+        assertThat(thrown).isInstanceOf(IllegalStateException::class.java)
+        assertThat(store.saved.tracks).isEmpty()
+        // The write never landed, so the optimistic heart must not stick.
+        assertThat(manager.likedTrackKeys.value).isEmpty()
+    }
+
+    @Test
     fun compareAndSwapConflictRetriesWithoutLosingAnotherSong() = runTest {
         val store = Store(emptyList())
         val other = GeneratedTrack("Other", "Artist", url = "https://music.youtube.com/watch?v=lmnopqrstuv")
@@ -68,12 +80,22 @@ class LikedSongsManagerTest {
     private class Store(tracks: List<GeneratedTrack>) {
         var saved = SavedPlaylist(1L, "Liked Songs", "", LIKED_SONGS_MODE, tracks, 0L)
         var conflictOnce: GeneratedTrack? = null
+        /** When true, CAS writes never land and every later read fails too. */
+        var failWriteAndReads = false
+        private var readsFail = false
         private val repository = mockk<PlaylistRepository>()
 
         init {
-            coEvery { repository.getLikedSongs() } answers { saved }
+            coEvery { repository.getLikedSongs() } answers {
+                if (readsFail) throw IllegalStateException("read-back failed")
+                saved
+            }
             coEvery { repository.ensureLikedSongs() } answers { saved }
             coEvery { repository.replaceTracksForSync(any(), any(), any()) } answers {
+                if (failWriteAndReads) {
+                    readsFail = true
+                    null
+                } else {
                 val conflict = conflictOnce
                 if (conflict != null) {
                     conflictOnce = null
@@ -84,6 +106,7 @@ class LikedSongsManagerTest {
                 } else {
                     saved = saved.copy(tracks = secondArg())
                     saved
+                }
                 }
             }
         }
