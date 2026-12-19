@@ -2023,7 +2023,7 @@ class MusicPlayer @Inject constructor(
                     exclusiveUsb = if (handleAudioFocus) exclusiveUsbOutput else null,
                     internalDirect = internalDirectOutput,
                     loudness = loudnessStage,
-                    spatial8d = spatial8dStage.createProcessor(),
+                    spatial8d = spatial8dStage,
                 ).also { createdSink ->
                     createdSink.setUsbVolumeMode(
                         forceSoftware = exclusiveUsbOutput.isForceSoftwareVolume(),

@@ -87,8 +87,12 @@ class NativeProcessingAudioSink(
     private val internalDirect: InternalDirectOutput? = null,
     /** Loudness normalization; only touches the processed (non-bit-perfect) output. */
     private val loudness: LoudnessStage? = null,
-    /** Real-time 8D binaural orbit; only touches the processed (non-bit-perfect) output. */
-    private val spatial8d: com.lastwave.app.spatial.Spatial8dProcessor? = null,
+    /**
+     * 8D stage holder (config + live azimuth for UI). The binaural rendering
+     * itself is the native Spatial8DNode inside DspProcessor; this reference
+     * only receives the azimuth publish on the live deck.
+     */
+    private val spatial8d: com.lastwave.app.spatial.Spatial8dStage? = null,
 ) : AudioSink {
     private var activeDelegate: DefaultAudioSink = fallbackDelegate
     // Read on the main thread for the signal-path verdict, written on the
@@ -1308,21 +1312,12 @@ class NativeProcessingAudioSink(
         if (bitPerfectRequested) return
         loudness?.process(output, outputChannelCount, processor.nativeOutputSampleRate)
         val isLiveDeck = com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink === this
-        if (processor.isAvailable) {
-            // Native Spatial8DNode already ran inside DspProcessor (processed
-            // and converted routes alike); only the UI azimuth publish
-            // remains. If the native handle dies mid-playback, isAvailable
-            // flips and the Kotlin stage below resumes seamlessly — one
-            // spatializer or the other, never both.
-            if (isLiveDeck) spatial8d?.publishAzimuth(processor.spatial8dAzimuthDeg())
-        } else {
-            spatial8d?.process(
-                buffer = output,
-                channelCount = outputChannelCount,
-                sampleRate = processor.nativeOutputSampleRate,
-                publishAzimuth = isLiveDeck,
-            )
-        }
+        // Native Spatial8DNode already ran inside DspProcessor (processed and
+        // converted routes alike; raw routes bypass it structurally). The
+        // Kotlin stage is config + azimuth publish only since M2 — if the
+        // native handle is unavailable the getter returns 0 and 8D is simply
+        // absent, never double-rendered.
+        if (isLiveDeck) spatial8d?.publishAzimuth(processor.spatial8dAzimuthDeg())
         val mediaUs = presentationTimeUs - streamOffsetUs
         // Before the EQ: a deck coming in with its bass cut still shows its kicks.
         autoMixTaps.kicks.process(output, outputChannelCount, processor.nativeOutputSampleRate, mediaUs)
@@ -2260,7 +2255,6 @@ class NativeProcessingAudioSink(
         resetOutputTracking(anchorNow = playing)
         runCatching { hapticsAnalyzer?.flush() }
         runCatching { rhythmAnalyzer.flush() }
-        spatial8d?.reset()
         autoMixTaps.eq.resetFilter()
         autoMixTaps.kicks.reset()
         clearPending()
@@ -2321,7 +2315,6 @@ class NativeProcessingAudioSink(
         hapticsBuffer = null
         runCatching { hapticsAnalyzer?.reset() }
         runCatching { rhythmAnalyzer.reset() }
-        spatial8d?.reset()
         usbOutput?.setFormat(null)
         if (usbExclusive && exclusiveWanted) {
             exclusiveUsb?.prepareForNextItem()

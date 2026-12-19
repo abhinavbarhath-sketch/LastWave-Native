@@ -513,6 +513,14 @@
     <string name="signal_detail_dsp_off">Bit-Perfect off — enable it in Settings</string>
     <string name="signal_detail_dsp_crossfade">Crossfade is mixing two streams</string>
     <string name="signal_detail_dsp_bypass">Bypassed — EQ, clarity &amp; effects off</string>
+    <string name="signal_label_spatial8d">8D spatial</string>
+    <string name="signal_detail_spatial8d_off">Off</string>
+    <string name="signal_detail_spatial8d_orbit">Orbit · %1$s Hz · depth %2$d%%</string>
+    <string name="signal_detail_spatial8d_static">Static · %1$d°</string>
+    <string name="signal_detail_spatial8d_fir">Measured HRTF (FIR)</string>
+    <string name="signal_detail_spatial8d_bypassed">Bypassed on this route (bit-perfect/raw)</string>
+    <string name="signal_detail_spatial8d_vetoed">Bypassed — platform spatial content</string>
+    <string name="signal_detail_spatial8d_unavailable">Unavailable — native engine offline</string>
     <string name="signal_detail_tempo_ok">1.00x — no pitch processing</string>
     <string name="signal_detail_tempo_active">%1$sx — resampling active</string>
     <string name="signal_detail_gain_unity">0.0 dB — unity gain</string>

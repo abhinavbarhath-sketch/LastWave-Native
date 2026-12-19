@@ -227,6 +227,16 @@ class DspChainRepository @Inject constructor(
         val voice = node(DspNodeId.VOICE_ISOLATION)
         eng.setVoiceAndPan(p.pan, voice?.enabled == true, p.voiceIsolationAmount, p.voiceIsolationMode)
 
+        val binaural = node(DspNodeId.BINAURAL_UPMIX)
+        eng.setSpatial8d(
+            mode = if (binaural?.enabled == true) p.spatialMode.coerceIn(1, 2) else 0,
+            azimuthDeg = p.spatialAzimuthDeg,
+            speedHz = p.spatialSpeedHz,
+            intensity = binaural?.wetMix ?: 0.80f,
+            roomMix = p.spatialRoomMix,
+            backend = 0,
+        )
+
         val conv = node(DspNodeId.CONVOLVER)
         eng.setConvolverParams(conv?.enabled == true, conv?.wetMix ?: 1f, 0f)
 

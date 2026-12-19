@@ -692,6 +692,9 @@ internal fun MusicPlayer.updateSignalPath() {
         val btCodec = BluetoothCodecHelper.readActiveCodec(appContext)
         val telBuf = FloatArray(NativeAudioEngine.TELEMETRY_FLOAT_COUNT)
         val hasTel = runCatching { nativeAudioEngine.get().getAudioTelemetry(telBuf) }.getOrDefault(false)
+        val spatialBuf = FloatArray(NativeAudioEngine.SPATIAL8D_STATE_FLOAT_COUNT)
+        val spatialEngine = runCatching { nativeAudioEngine.get() }.getOrNull()
+        val hasSpatialState = spatialEngine?.getSpatial8dState(spatialBuf) == true
         val xruns = runCatching { nativeAudioEngine.get().underrunCount }.getOrDefault(0L)
         _signalPath.value = evaluateSignalPath(
             SignalPathInput(
@@ -747,6 +750,15 @@ internal fun MusicPlayer.updateSignalPath() {
                 underrunCount = xruns,
                 lossyBtGuardActive = btCodec?.isLossyTransport == true && latestPlaybackSettings.lossyBluetoothProtection,
                 truePeakHeadroomDb = loudnessStage.lastTruePeakHeadroomDb,
+                spatial8dRequested = latestPlaybackSettings.spatial8dEnabled,
+                spatial8dActive = hasSpatialState && spatialBuf[2] >= 0.5f,
+                spatial8dMode = if (latestPlaybackSettings.spatial8dEnabled) 1 else 0,
+                spatial8dAzimuthDeg = if (hasSpatialState) spatialBuf[0] else 0f,
+                spatial8dSpeedHz = latestPlaybackSettings.spatial8dSpeedHz,
+                spatial8dIntensity = latestPlaybackSettings.spatial8dIntensity,
+                spatial8dBackend = if (hasSpatialState) spatialBuf[1].toInt() else 0,
+                spatial8dVetoed = isSpatialAudioCodec(snapshot.audioCodec),
+                spatial8dNativeUnavailable = spatialEngine?.isAvailable != true,
             ),
         )
     }
