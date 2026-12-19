@@ -67,6 +67,7 @@ jobs:
           --tests 'com.lastwave.app.data.download.YouTubeDownloadResolverTest'
           --tests 'com.lastwave.app.data.download.TrackDownloadTransferTest'
           --tests 'com.lastwave.app.data.download.DownloadPayloadValidationTest'
+          --tests 'com.lastwave.app.data.download.AudioTagWriterTest'
           --tests 'com.lastwave.app.data.music.AwaitSharedStreamTest'
           --tests 'com.lastwave.app.data.music.YtMusicRecommendationsTest'
           --tests 'com.lastwave.app.data.discover.*'

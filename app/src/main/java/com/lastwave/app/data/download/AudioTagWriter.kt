@@ -25,6 +25,7 @@ class AudioTagWriter @Inject constructor(
         private const val FRAME_ARTIST = "TPE1"
         private const val FRAME_ALBUM_ARTIST = "TPE2"
         private const val FRAME_ALBUM = "TALB"
+        private const val FRAME_TRACK_NUMBER = "TRCK"
         private const val FRAME_LYRICS = "USLT"
         private const val FRAME_PICTURE = "APIC"
         private const val PIC_TYPE_COVER_FRONT: Byte = 0x03
@@ -80,6 +81,7 @@ class AudioTagWriter @Inject constructor(
         artworkUrl: String? = null,
         lyrics: String? = null,
         year: String? = null,
+        trackNumber: Int? = null,
         artworkFallbackUrl: String? = null,
     ): Boolean {
         if (!audioFile.exists() || audioFile.length() <= 0) return false
@@ -95,12 +97,12 @@ class AudioTagWriter @Inject constructor(
                 // A FLAC whose metadata chain doesn't parse cleanly is left
                 // untouched — prepending ID3 there is nonstandard and can
                 // break strict extractors' format sniffing.
-                ContainerKind.FLAC -> embedIntoFlac(audioFile, title, artist, album, artworkBytes, lyrics, year)
+                ContainerKind.FLAC -> embedIntoFlac(audioFile, title, artist, album, artworkBytes, lyrics, year, trackNumber)
                 // Keep MP4/WebM metadata native; ID3 prepends corrupt their container contract.
-                ContainerKind.MP4 -> embedIntoMp4(audioFile, title, artist, album, artworkBytes, lyrics, year)
+                ContainerKind.MP4 -> embedIntoMp4(audioFile, title, artist, album, artworkBytes, lyrics, year, trackNumber)
                 ContainerKind.WEBM -> embedIntoWebm(audioFile, title, artist, album, artworkBytes, lyrics, year)
-                ContainerKind.OGG -> embedIntoOggOpus(audioFile, title, artist, album, artworkBytes, lyrics, year)
-                else -> embedId3Prepend(audioFile, title, artist, album, artworkBytes, lyrics, year)
+                ContainerKind.OGG -> embedIntoOggOpus(audioFile, title, artist, album, artworkBytes, lyrics, year, trackNumber)
+                else -> embedId3Prepend(audioFile, title, artist, album, artworkBytes, lyrics, year, trackNumber)
             }
             if (ok) {
                 Log.d(TAG, "Embedded ${kind.name} tags into ${audioFile.name}")
@@ -152,6 +154,7 @@ class AudioTagWriter @Inject constructor(
         artworkBytes: ByteArray?,
         lyrics: String?,
         year: String? = null,
+        trackNumber: Int? = null,
     ): Boolean {
         val id3TagBytes = buildId3v2Tag(
             title = title,
@@ -160,6 +163,7 @@ class AudioTagWriter @Inject constructor(
             artworkBytes = artworkBytes,
             lyrics = lyrics,
             year = year,
+            trackNumber = trackNumber,
         )
 
         // Read original audio payload (skipping existing ID3v2 header if present)
@@ -192,6 +196,7 @@ class AudioTagWriter @Inject constructor(
         artworkBytes: ByteArray?,
         lyrics: String? = null,
         year: String? = null,
+        trackNumber: Int? = null,
     ): ByteArray {
         val framesOut = ByteArrayOutputStream()
 
@@ -207,6 +212,9 @@ class AudioTagWriter @Inject constructor(
         }
         if (!year.isNullOrBlank()) {
             writeTextFrame(framesOut, "TYER", year)
+        }
+        if (trackNumber != null && trackNumber > 0) {
+            writeTextFrame(framesOut, FRAME_TRACK_NUMBER, trackNumber.toString())
         }
         if (!lyrics.isNullOrBlank()) {
             writeLyricsFrame(framesOut, lyrics)
@@ -325,6 +333,7 @@ class AudioTagWriter @Inject constructor(
         artworkBytes: ByteArray?,
         lyrics: String?,
         year: String? = null,
+        trackNumber: Int? = null,
     ): Boolean {
         val blocks = mutableListOf<FlacBlockRef>()
         var framesStart = -1L
@@ -376,6 +385,7 @@ class AudioTagWriter @Inject constructor(
             if (!album.isNullOrBlank()) add("ALBUM")
             if (!lyrics.isNullOrBlank()) addAll(setOf("LYRICS", "UNSYNCEDLYRICS"))
             if (!year.isNullOrBlank()) addAll(setOf("DATE", "YEAR"))
+            if (trackNumber != null && trackNumber > 0) add("TRACKNUMBER")
             if (artworkBytes != null) {
                 addAll(setOf("METADATA_BLOCK_PICTURE", "COVERART", "COVERARTMIME"))
             }
@@ -392,6 +402,7 @@ class AudioTagWriter @Inject constructor(
             comments += "DATE=$year"
             comments += "YEAR=$year"
         }
+        if (trackNumber != null && trackNumber > 0) comments += "TRACKNUMBER=$trackNumber"
 
         data class OutBlock(val type: Int, val fromSource: FlacBlockRef?, val generated: ByteArray?)
         val outChain = mutableListOf<OutBlock>()
@@ -549,11 +560,12 @@ class AudioTagWriter @Inject constructor(
         artworkBytes: ByteArray?,
         lyrics: String?,
         year: String? = null,
+        trackNumber: Int? = null,
     ): Boolean {
         val pages = readOggPages(audioFile)
         if (pages.isEmpty()) return false
         val location = findOpusTags(audioFile, pages) ?: return false
-        val newPacket = buildOpusTagsPacket(location.packet, title, artist, album, artworkBytes, lyrics, year)
+        val newPacket = buildOpusTagsPacket(location.packet, title, artist, album, artworkBytes, lyrics, year, trackNumber)
         if (newPacket.isEmpty()) return false
 
         val tempFile = File.createTempFile("tagged_", ".opus", audioFile.parentFile)
@@ -736,6 +748,7 @@ class AudioTagWriter @Inject constructor(
         artworkBytes: ByteArray?,
         lyrics: String?,
         year: String? = null,
+        trackNumber: Int? = null,
     ): ByteArray {
         val replacedFields = buildSet {
             if (title.isNotBlank()) add("TITLE")
@@ -743,6 +756,7 @@ class AudioTagWriter @Inject constructor(
             if (!album.isNullOrBlank()) add("ALBUM")
             if (!lyrics.isNullOrBlank()) addAll(setOf("LYRICS", "UNSYNCEDLYRICS"))
             if (!year.isNullOrBlank()) addAll(setOf("DATE", "YEAR"))
+            if (trackNumber != null && trackNumber > 0) add("TRACKNUMBER")
             if (artworkBytes != null) {
                 addAll(setOf("METADATA_BLOCK_PICTURE", "COVERART", "COVERARTMIME"))
             }
@@ -761,6 +775,7 @@ class AudioTagWriter @Inject constructor(
             comments += "DATE=$year"
             comments += "YEAR=$year"
         }
+        if (trackNumber != null && trackNumber > 0) comments += "TRACKNUMBER=$trackNumber"
         if (artworkBytes != null && artworkBytes.isNotEmpty()) {
             comments += "METADATA_BLOCK_PICTURE=${base64NoWrap(buildFlacPictureBody(artworkBytes))}"
         }
@@ -1186,6 +1201,7 @@ class AudioTagWriter @Inject constructor(
         artworkBytes: ByteArray?,
         lyrics: String?,
         year: String? = null,
+        trackNumber: Int? = null,
     ): Boolean {
         // Phase 1 — walk top-level boxes via headers only.
         var moovStart = -1L
@@ -1238,6 +1254,7 @@ class AudioTagWriter @Inject constructor(
             if (!album.isNullOrBlank()) add("\u00A9alb")
             if (!lyrics.isNullOrBlank()) add("\u00A9lyr")
             if (!year.isNullOrBlank()) add("\u00A9day")
+            if (trackNumber != null && trackNumber > 0) add("trkn")
             if (artworkBytes != null) add("covr")
         }
         val ilstItems = ByteArrayOutputStream()
@@ -1248,6 +1265,7 @@ class AudioTagWriter @Inject constructor(
         if (!album.isNullOrBlank()) addMp4TextItem(ilstItems, "\u00A9alb", album)
         if (!lyrics.isNullOrBlank()) addMp4TextItem(ilstItems, "\u00A9lyr", lyrics)
         if (!year.isNullOrBlank()) addMp4TextItem(ilstItems, "\u00A9day", year)
+        if (trackNumber != null && trackNumber > 0) addMp4TrackNumberItem(ilstItems, trackNumber)
         if (artworkBytes != null && artworkBytes.isNotEmpty()) {
             addMp4CoverItem(ilstItems, artworkBytes)
         }
@@ -1523,6 +1541,25 @@ class AudioTagWriter @Inject constructor(
         out.write((8 + dataBox.size) ushr 8 and 0xFF)
         out.write((8 + dataBox.size) and 0xFF)
         out.write(nameBytes)
+        out.write(dataBox)
+    }
+
+    /** iTunes `trkn` atom: binary payload 0, track(2), total(2), 0. */
+    private fun addMp4TrackNumberItem(out: ByteArrayOutputStream, trackNumber: Int) {
+        val dataBody = ByteArrayOutputStream()
+        dataBody.write(0x00); dataBody.write(0x00); dataBody.write(0x00); dataBody.write(0x00) // version+flags: implicit
+        dataBody.write(0x00); dataBody.write(0x00); dataBody.write(0x00); dataBody.write(0x00) // locale
+        dataBody.write(0x00); dataBody.write(0x00)                                         // reserved
+        dataBody.write((trackNumber shr 8) and 0xFF); dataBody.write(trackNumber and 0xFF) // track
+        dataBody.write(0x00); dataBody.write(0x00)                                         // total
+        dataBody.write(0x00); dataBody.write(0x00)                                         // reserved
+        val dataBox = wrapBox("data", dataBody.toByteArray())
+        val name = "trkn".toByteArray(StandardCharsets.US_ASCII)
+        out.write((8 + dataBox.size) ushr 24 and 0xFF)
+        out.write((8 + dataBox.size) ushr 16 and 0xFF)
+        out.write((8 + dataBox.size) ushr 8 and 0xFF)
+        out.write((8 + dataBox.size) and 0xFF)
+        out.write(name)
         out.write(dataBox)
     }
 

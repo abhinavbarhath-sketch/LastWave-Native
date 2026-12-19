@@ -160,6 +160,7 @@ class AutoSaveLikedManager internal constructor(
                         artist = track.artist,
                         album = track.album,
                         artworkUrl = track.artworkUrl,
+                        trackNumber = track.trackNumber,
                         videoId = videoId,
                         durationMs = durationMs,
                         qualityOverride = quality,

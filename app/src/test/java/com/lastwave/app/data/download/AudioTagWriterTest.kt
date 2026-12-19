@@ -42,6 +42,7 @@ class AudioTagWriterTest {
             artworkBytes = sampleArtwork,
             lyrics = "[00:01.00]Is this the real life?",
             year = "1975",
+            trackNumber = 11,
         )
 
         assertThat(id3Bytes.size).isGreaterThan(10)
@@ -58,6 +59,7 @@ class AudioTagWriterTest {
         assertThat(str).contains("TYER")
         assertThat(str).contains("USLT")
         assertThat(str).contains("APIC")
+        assertThat(str).contains("TRCK")
     }
 
     @Test
@@ -83,6 +85,7 @@ class AudioTagWriterTest {
             artworkUrl = null,
             lyrics = "I'm tryna put you in the worst mood",
             year = "2016",
+            trackNumber = 7,
         )
 
         assertThat(success).isTrue()
@@ -94,6 +97,7 @@ class AudioTagWriterTest {
         assertThat(taggedStr).contains("ARTIST=The Weeknd")
         assertThat(taggedStr).contains("ALBUM=Starboy")
         assertThat(taggedStr).contains("DATE=2016")
+        assertThat(taggedStr).contains("TRACKNUMBER=7")
     }
 
     @Test
@@ -167,6 +171,7 @@ class AudioTagWriterTest {
             artworkUrl = null,
             lyrics = "I said, ooh, I'm blinded by the lights",
             year = "2020",
+            trackNumber = 2,
         )
 
         assertThat(success).isTrue()
@@ -181,5 +186,6 @@ class AudioTagWriterTest {
         assertThat(taggedStr).contains("\u00A9day")
         assertThat(taggedStr).contains("\u00A9lyr")
         assertThat(taggedStr).contains("ilst")
+        assertThat(taggedStr).contains("trkn")
     }
 }

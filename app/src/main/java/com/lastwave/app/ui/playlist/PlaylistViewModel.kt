@@ -1025,6 +1025,7 @@ class PlaylistViewModel @Inject constructor(
                 }
                 trackDownloadManager.downloadTrack(
                     track.name, track.artist, track.album, track.artworkUrl,
+                    trackNumber = track.trackNumber,
                     qualityOverride = qualityOverride,
                 )
                 queued++

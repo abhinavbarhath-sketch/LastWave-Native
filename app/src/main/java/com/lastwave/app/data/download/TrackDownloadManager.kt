@@ -733,6 +733,7 @@ class TrackDownloadManager internal constructor(
         album: String? = null,
         artworkUrl: String? = null,
         year: String? = null,
+        trackNumber: Int? = null,
         videoId: String? = null,
         durationMs: Long? = null,
         qualityOverride: Int? = null,
@@ -760,6 +761,7 @@ class TrackDownloadManager internal constructor(
                     album = album,
                     artworkUrl = artworkUrl,
                     year = year,
+                    trackNumber = trackNumber,
                     videoId = videoId,
                     durationMs = durationMs,
                     qualityOverride = qualityOverride,
@@ -781,6 +783,7 @@ class TrackDownloadManager internal constructor(
         album: String?,
         artworkUrl: String?,
         year: String?,
+        trackNumber: Int?,
         videoId: String?,
         durationMs: Long?,
         qualityOverride: Int?,
@@ -2011,6 +2014,7 @@ class TrackDownloadManager internal constructor(
                         preloadedBestMatch = preloadedBestMatch,
                         resolvedYtVideoId = resolvedYtVideoId,
                         year = year,
+                        trackNumber = trackNumber,
                     )
                     durationMs = preparedMeta.durationMs
                     resolvedAlbum = preparedMeta.album
@@ -2224,6 +2228,7 @@ class TrackDownloadManager internal constructor(
         preloadedBestMatch: YouTubeMusicTrack?,
         resolvedYtVideoId: String?,
         year: String?,
+        trackNumber: Int? = null,
     ): PreparedTrackMetadata {
         var durationMs = initialDurationMs
         var resolvedAlbum = initialAlbum
@@ -2301,6 +2306,7 @@ class TrackDownloadManager internal constructor(
             artworkFallbackUrl = preloadedBestMatch?.artworkUrl,
             lyrics = if (shouldDownloadLyrics) (syncedLyrics ?: plainLyrics) else null,
             year = year,
+            trackNumber = trackNumber,
         )
         if (!metadataEmbedded) {
             android.util.Log.w("TrackDownloadManager", "Could not safely embed audio metadata; preserving audio file")

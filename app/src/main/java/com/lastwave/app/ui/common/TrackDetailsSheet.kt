@@ -694,6 +694,7 @@ class TrackDetailsViewModel @Inject constructor(
             artist = artist,
             album = album,
             artworkUrl = artworkUrl,
+            trackNumber = _specs.value?.trackNumber,
             videoId = videoId,
             durationMs = durationMs,
         )
