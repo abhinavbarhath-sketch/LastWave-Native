@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.lastwave.app.data.local.StreamingExpansionConfig
 import com.lastwave.app.data.local.WaterfallSource
 import com.lastwave.app.data.lossless.LosslessMusicApi
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
@@ -41,30 +42,56 @@ class NetworkResilienceEngineTest {
     }
 
     @Test
-    fun `waterfall falls back to next available source and records origin`() = runBlocking {
-        var attemptOrder = mutableListOf<WaterfallSource>()
-        val order = listOf(
-            WaterfallSource.LOCAL_DOWNLOAD,
-            WaterfallSource.PRIMARY_FLAC_ADDON,
-            WaterfallSource.YOUTUBE_OPUS,
+    fun `executeWaterfall walks the configured chain and records the fallback origin`() = runBlocking {
+        val engine = NetworkResilienceEngine(
+            mockk(relaxed = true),
+            ProxyCredentialStore(mockk(relaxed = true)),
         )
-        var firstAttempted: WaterfallSource? = null
-        var selected: WaterfallSource? = null
-        for (src in order) {
-            if (firstAttempted == null) firstAttempted = src
-            attemptOrder += src
-            val hit = if (src == WaterfallSource.YOUTUBE_OPUS) "stream-url" else null
-            if (hit != null) {
-                selected = src
-                break
-            }
+        val attempted = mutableListOf<WaterfallSource>()
+        val order = StreamingExpansionConfig.DEFAULT_WATERFALL_ORDER
+
+        val (streamUrl, attempt) = engine.executeWaterfall(order) { source ->
+            attempted += source
+            if (source == WaterfallSource.YOUTUBE_OPUS) "stream-url" else null
         }
-        assertThat(attemptOrder).containsExactly(
-            WaterfallSource.LOCAL_DOWNLOAD,
-            WaterfallSource.PRIMARY_FLAC_ADDON,
-            WaterfallSource.YOUTUBE_OPUS,
-        ).inOrder()
-        assertThat(selected).isEqualTo(WaterfallSource.YOUTUBE_OPUS)
-        assertThat(firstAttempted).isEqualTo(WaterfallSource.LOCAL_DOWNLOAD)
+
+        assertThat(attempted).containsExactlyElementsIn(order).inOrder()
+        assertThat(streamUrl).isEqualTo("stream-url")
+        assertThat(attempt.selectedSource).isEqualTo(WaterfallSource.YOUTUBE_OPUS)
+        assertThat(attempt.fellBackFrom).isEqualTo(WaterfallSource.LOCAL_DOWNLOAD)
+        assertThat(engine.diagnostics.value.activeSource).isEqualTo(WaterfallSource.YOUTUBE_OPUS)
+    }
+
+    @Test
+    fun `route ceiling honors bit-perfect purity and opt-in ceiling`() {
+        val engine = NetworkResilienceEngine(
+            mockk(relaxed = true),
+            ProxyCredentialStore(mockk(relaxed = true)),
+        )
+        val max = LosslessMusicApi.QUALITY_MAX_HI_RES
+        val off = StreamingExpansionConfig.FACTORY_DEFAULT
+        assertThat(engine.resolveRouteCeiling(AudioRouteKind.SPEAKER, off, isBitPerfectActive = true))
+            .isEqualTo(max)
+        assertThat(engine.resolveRouteCeiling(AudioRouteKind.SPEAKER, off, isBitPerfectActive = false))
+            .isEqualTo(max)
+        val on = off.copy(routeQualityCeilingEnabled = true, speakerMaxTier = 5)
+        assertThat(engine.resolveRouteCeiling(AudioRouteKind.SPEAKER, on, isBitPerfectActive = true))
+            .isEqualTo(5)
+    }
+
+    @Test
+    fun `expansion caps only ever lower and nulls are no-ops`() {
+        val max = LosslessMusicApi.QUALITY_MAX_HI_RES
+        val mp3 = LosslessMusicApi.QUALITY_MP3_320
+        val cd = LosslessMusicApi.QUALITY_CD_LOSSLESS
+
+        // All features off: tier passes through untouched.
+        assertThat(ExpansionQualityCaps.apply(max, null, null, null)).isEqualTo(max)
+        // A cap above the base never raises it.
+        assertThat(ExpansionQualityCaps.apply(mp3, max, null, null)).isEqualTo(mp3)
+        // The tightest cap wins regardless of order.
+        assertThat(ExpansionQualityCaps.apply(max, cd, mp3, null)).isEqualTo(mp3)
+        assertThat(ExpansionQualityCaps.apply(max, null, mp3, cd)).isEqualTo(mp3)
+        assertThat(ExpansionQualityCaps.apply(max, null, null, cd)).isEqualTo(cd)
     }
 }

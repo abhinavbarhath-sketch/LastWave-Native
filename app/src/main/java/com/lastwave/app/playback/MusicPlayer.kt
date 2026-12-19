@@ -48,6 +48,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -85,6 +86,10 @@ import com.lastwave.app.data.local.CacheStoragePolicy
 import com.lastwave.app.data.local.AdaptiveCacheEvictor
 import com.lastwave.app.data.local.EqualizerPreferences
 import com.lastwave.app.data.local.SettingsPreferences
+import com.lastwave.app.data.local.RoamingPolicy
+import com.lastwave.app.data.local.StreamingConfigStore
+import com.lastwave.app.data.local.StreamingExpansionConfig
+import com.lastwave.app.data.local.WaterfallSource
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
 import com.lastwave.app.data.music.DeferredStreamProbe
 import com.lastwave.app.data.music.InnerTubeMusicApi
@@ -396,6 +401,42 @@ class MusicPlayer @Inject constructor(
     private data class AdaptiveQualityTarget(val network: Network, val profile: Int, val quality: Int)
     @Volatile private var adaptiveTargetQuality: AdaptiveQualityTarget? = null
     private val adaptiveController = AdaptiveQualityController()
+
+    // --- Streaming/Download expansion (Track A, opt-in; defaults = baseline) ---
+    // Member-injected like TrackDownloadManager's ledger writer so the manual
+    // @Inject constructor stays untouched; every use is isInitialized-guarded.
+    @Inject
+    internal lateinit var streamingConfigStore: StreamingConfigStore
+
+    @Inject
+    internal lateinit var networkResilienceEngine: NetworkResilienceEngine
+
+    @Volatile
+    private var expansionConfigCache: StreamingExpansionConfig = StreamingExpansionConfig.FACTORY_DEFAULT
+    private val expansionSyncStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Starts mirroring the expansion config into [expansionConfigCache] once, after member injection. */
+    private fun ensureExpansionConfigSync() {
+        if (!::streamingConfigStore.isInitialized) return
+        if (expansionSyncStarted.compareAndSet(false, true)) {
+            applicationScope.launch {
+                streamingConfigStore.config.collect { expansionConfigCache = it }
+            }
+        }
+    }
+
+    @Volatile private var antiStallState: AntiStallHysteresis.State? = null
+    @Volatile private var expansionRetryCount: Int = 0
+    @Volatile private var expansionLastError: String? = null
+    @Volatile private var lastExpansionFallbackFrom: WaterfallSource? = null
+    private var lastExpansionDiagMs: Long = 0L
+
+    @Volatile private var expansionProxyClient: OkHttpClient? = null
+    @Volatile private var expansionProxyConfig: StreamingExpansionConfig? = null
+
+    @Volatile private var sharedPreloadManager: DefaultPreloadManager? = null
+    private var preloadItems: List<androidx.media3.common.MediaItem> = emptyList()
+    private var preloadSyncJob: kotlinx.coroutines.Job? = null
     private data class MeasuredBandwidth(val network: Network?, val kbps: Int, val atMs: Long)
     @Volatile private var measuredBandwidth: MeasuredBandwidth? = null
 
@@ -1022,21 +1063,53 @@ class MusicPlayer @Inject constructor(
      * other way round. No factory User-Agent either, since Media3 appends it
      * after the per-request one.
      */
-    private val httpUpstreamFactory: OkHttpDataSource.Factory by lazy {
-        OkHttpDataSource.Factory(mediaHttpClient)
-            .setUserAgent(null)
-            .setContentTypePredicate(MEDIA_CONTENT_TYPES)
-            .setDefaultRequestProperties(NEUTRAL_MEDIA_HEADERS)
+    /**
+     * Media client for playback loads. The factory lambda runs per load, so an
+     * opt-in proxy/DoH/timeout profile applies live and is cached until the
+     * config changes; with proxy off this returns [mediaHttpClient] unchanged.
+     */
+    private fun effectiveStreamingHttpClient(): OkHttpClient {
+        val config = expansionConfigCache
+        if (!config.proxyEnabled || !::networkResilienceEngine.isInitialized) return mediaHttpClient
+        expansionProxyClient?.takeIf { expansionProxyConfig == config }?.let { return it }
+        return synchronized(this) {
+            expansionProxyClient?.takeIf { expansionProxyConfig == config } ?: run {
+                val built = networkResilienceEngine.buildConfiguredOkHttpClient(mediaHttpClient, config)
+                expansionProxyClient = built
+                expansionProxyConfig = config
+                built
+            }
+        }
+    }
+
+    /**
+     * Chunked-range upstream for every playback load. The seamless 403/410
+     * URL refresher stays attached unless the user explicitly disables signed
+     * URL auto-refresh; the default keeps today's behavior byte-identical.
+     */
+    private val chunkedRangeFactory: androidx.media3.datasource.DataSource.Factory by lazy {
+        androidx.media3.datasource.DataSource.Factory {
+            val httpFactory = OkHttpDataSource.Factory(effectiveStreamingHttpClient())
+                .setUserAgent(null)
+                .setContentTypePredicate(MEDIA_CONTENT_TYPES)
+                .setDefaultRequestProperties(NEUTRAL_MEDIA_HEADERS)
+            val upstream = androidx.media3.datasource.DefaultDataSource.Factory(appContext, httpFactory)
+                .createDataSource()
+            ChunkedRangeDataSource(
+                upstream,
+                refresher = if (expansionConfigCache.signedUrlAutoRefreshEnabled) {
+                    ::refreshRejectedYouTubeUrl
+                } else {
+                    null
+                },
+            )
+        }
     }
 
     internal val cacheDataSourceFactory: CacheDataSource.Factory by lazy {
-        val defaultDataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(appContext, httpUpstreamFactory)
-        val chunkedUpstreamFactory = androidx.media3.datasource.DataSource.Factory {
-            ChunkedRangeDataSource(defaultDataSourceFactory.createDataSource(), refresher = ::refreshRejectedYouTubeUrl)
-        }
         CacheDataSource.Factory()
             .setCache(mediaCache)
-            .setUpstreamDataSourceFactory(chunkedUpstreamFactory)
+            .setUpstreamDataSourceFactory(chunkedRangeFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
@@ -1888,7 +1961,16 @@ class MusicPlayer @Inject constructor(
         handleAudioFocus: Boolean = true,
     ): ExoPlayer {
         playbackBandwidthSampling.value
-        val resolving = ResolvingDataSource.Factory(cacheDataSourceFactory) { dataSpec ->
+        ensureExpansionConfigSync()
+        // Stream-to-cache capture (opt-in flag, on by default = today's cache
+        // path). Off = chunked upstream only: no cache reads or writes. Applies
+        // to players built from now on; existing decks keep their factory.
+        val upstreamFactory = if (expansionConfigCache.streamToCacheCaptureEnabled) {
+            cacheDataSourceFactory
+        } else {
+            chunkedRangeFactory
+        }
+        val resolving = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
             val placeholder = dataSpec.uri.takeIf { it.scheme == "lastwave" }
             val resolvedPlaceholder = placeholder?.let { uri ->
                 val videoId = uri.lastPathSegment.takeIf { uri.host == "youtube" }
@@ -2003,16 +2085,25 @@ class MusicPlayer @Inject constructor(
         // AutoMix / stream-upgrade swap and stays active for the following
         // songs, so it needs the same deep buffer: the old 15-30s window ran
         // dry on any network dip and stalled songs mid-way.
-        val baseLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ 45_000,
-                /* maxBufferMs = */ 120_000,
-                /* bufferForPlaybackMs = */ 250,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_500,
+        val baseLoadControl = if (expansionConfigCache.customLoadControlEnabled) {
+            // Opt-in custom windows; the builder keeps the same 15 s back
+            // buffer and a 48 MB target cap so the app can never OOM on it.
+            SharedMedia3LoadControl.buildLoadControl(
+                expansionConfigCache,
+                isWifi = NetworkTierClassifier.detectTier(appContext) == NetworkTier.WIFI,
             )
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(15_000, true)
-            .build()
+        } else {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 45_000,
+                    /* maxBufferMs = */ 120_000,
+                    /* bufferForPlaybackMs = */ 250,
+                    /* bufferForPlaybackAfterRebufferMs = */ 1_500,
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .setBackBuffer(15_000, true)
+                .build()
+        }
         var builtSink: NativeProcessingAudioSink? = null
         var builtPlayerRef: ExoPlayer? = null
         // One haptics analyser per player sink. It is fed from
@@ -2183,7 +2274,7 @@ class MusicPlayer @Inject constructor(
             setMediaCodecSelector(accurateAudioMediaCodecSelector)
         }
 
-        return ExoPlayer.Builder(appContext, renderersFactory)
+        val builtPlayer = ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(createAudioMediaSourceFactory(resolving))
             .setLoadControl(baseLoadControl)
             // Decode from a sync point but discard audio before the requested time.
@@ -2350,9 +2441,103 @@ class MusicPlayer @Inject constructor(
                         musicHapticsController.onAudioSessionIdChanged(audioSessionId)
                     }
                 })
-            }.also { playerInstance ->
-                builtSink?.let { s -> playerToSink[playerInstance] = s }
             }
+        builtSink?.let { s -> playerToSink[builtPlayer] = s }
+        setupSharedPreload(builtPlayer, renderersFactory, baseLoadControl, resolving, handleAudioFocus)
+        return builtPlayer
+    }
+
+    /**
+     * Opt-in Next-N prefetch (default count 0 = today's behavior: no preload
+     * manager exists). The manager shares this deck's renderers factory,
+     * load control, cache, media-source factory and playback looper — the
+     * same components the player itself uses — so preloaded bytes land in
+     * the same cache the player reads, and placeholder items resolve (and
+     * stage prepared streams) ahead of the playhead. Main deck only: the
+     * AutoMix secondary deck (handleAudioFocus=false) never preloads.
+     * Applies when a player is built; toggling the count needs a rebuild.
+     */
+    private fun setupSharedPreload(
+        player: ExoPlayer,
+        renderersFactory: androidx.media3.exoplayer.RenderersFactory,
+        loadControl: androidx.media3.exoplayer.LoadControl,
+        resolving: androidx.media3.datasource.DataSource.Factory,
+        handleAudioFocus: Boolean,
+    ) {
+        // Secondary decks must not touch the main deck's manager (built after
+        // it when AutoMix initializes its dual deck).
+        if (!handleAudioFocus) return
+        preloadSyncJob?.cancel()
+        preloadSyncJob = null
+        sharedPreloadManager?.release()
+        sharedPreloadManager = null
+        preloadItems = emptyList()
+        val windowCount = expansionConfigCache.preloadNextNCount
+        if (windowCount <= 0) return
+        val manager = runCatching {
+            DefaultPreloadManager.Builder(
+                appContext,
+                SlidingWindowPreloadControl(windowCount) { _state.value.currentIndex },
+            )
+                .setRenderersFactory(renderersFactory)
+                .setLoadControl(loadControl)
+                .setCache(mediaCache)
+                .setMediaSourceFactory(createAudioMediaSourceFactory(resolving))
+                .setPreloadLooper(player.applicationLooper)
+                .setBandwidthMeter(
+                    androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(appContext),
+                )
+                .build()
+        }.getOrElse { error ->
+            android.util.Log.w("MusicPlayer", "[EXPANSION] preload manager unavailable; continuing without", error)
+            return
+        }
+        sharedPreloadManager = manager
+        preloadSyncJob = applicationScope.launch {
+            _state
+                .map { state -> state.currentIndex to state.queue.map { it.mediaIdKey() } }
+                .distinctUntilChanged()
+                .collect { (index, _) ->
+                    if (sharedPreloadManager !== manager) return@collect
+                    syncPreloadQueue(manager, _state.value.queue, index)
+                }
+        }
+    }
+
+    private fun syncPreloadQueue(
+        manager: DefaultPreloadManager,
+        queue: List<PlayableTrack>,
+        currentIndex: Int,
+    ) {
+        val items = queue.map { it.toMediaItem() }
+        if (preloadItems.isNotEmpty()) {
+            runCatching { manager.removeMediaItems(preloadItems) }
+        }
+        preloadItems = items
+        if (items.isNotEmpty()) {
+            runCatching {
+                manager.addMediaItems(items, items.indices.toList())
+                manager.setCurrentPlayingIndex(currentIndex.coerceIn(items.indices))
+            }
+        }
+        if (expansionConfigCache.prefetchMetadataAndLyrics) {
+            prewarmUpcomingArtwork(queue, currentIndex)
+        }
+    }
+
+    /** Warms the artwork cache for upcoming tracks; skipped on roaming cache-only links. */
+    private fun prewarmUpcomingArtwork(queue: List<PlayableTrack>, currentIndex: Int) {
+        if (expansionRoamingCachedOnly()) return
+        val count = expansionConfigCache.preloadNextNCount
+        if (count <= 0) return
+        queue.drop(currentIndex + 1).take(count).forEach { track ->
+            val url = track.artworkUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+            runCatching {
+                appContext.imageLoader.enqueue(
+                    ImageRequest.Builder(appContext).data(url).build(),
+                )
+            }
+        }
     }
 
     private fun onDecodedPcmFormatConfigured(rateHz: Int) {
@@ -7416,7 +7601,9 @@ class MusicPlayer @Inject constructor(
         val provider = if (wantProvider && (preparedProvider != null || !losslessMusicApi.isCoolingDown || miscSnapshot.jioSaavnEnabled)) {
             val resolveScope = if (canPromote) applicationScope else this
             resolveScope.async(Dispatchers.IO + addonMatched, start = CoroutineStart.LAZY) {
-                preparedProvider ?: try {
+                // Roaming cache-only (opt-in): an already-prepared local stream
+                // still wins above, but no new network resolve starts here.
+                preparedProvider ?: if (expansionRoamingCachedOnly()) null else try {
                     resolveLosslessTrackAudioStream(
                         track = track,
                         misc = miscSnapshot,
@@ -7469,6 +7656,8 @@ class MusicPlayer @Inject constructor(
                 val cached = prepared?.takeIf { it.youtubeCandidate != null }
                 val stream = if (cached != null && vpnYoutubeLoginRequiredExceptionOrNull() == null) {
                     cached
+                } else if (expansionRoamingCachedOnly()) {
+                    throw java.io.IOException("Roaming cache-only: track is not downloaded")
                 } else {
                     kotlinx.coroutines.withTimeout(STARTUP_FALLBACK_KEEPALIVE_MS) {
                         resolveYoutubeTrackAudioStream(track, videoId, claimPlayback, requestedQuality)
@@ -7532,6 +7721,7 @@ class MusicPlayer @Inject constructor(
                         name,
                         "tier=${streamQualityTier(winner)} codec=${winner.audioCodec} kbps=${winner.bitrateKbps} requested=$requestedQuality",
                     )
+                    recordExpansionWaterfall(name, providerAttempted = provider != null)
                 }
             }
         } finally {
@@ -7698,6 +7888,18 @@ class MusicPlayer @Inject constructor(
             return
         }
         val currentTier = streamQualityTier(currentStream)
+        // Opt-in anti-stall stepping + diagnostics feed (both no-op by default).
+        // A stepped-down tier goes through the same hot-swap request path as
+        // an adaptive downshift below.
+        val antiStallTier = sampleExpansionAntiStall(route, requestedQuality, currentTier, currentStream, now)
+        updateExpansionDiagnostics(route, track, positionMs, bufferedPositionMs)
+        if (antiStallTier != null &&
+            StreamingQualityPolicy.rank(antiStallTier) < StreamingQualityPolicy.rank(currentTier)
+        ) {
+            enforceProfileOnUpcoming()
+            requestQuality(antiStallTier)
+            return
+        }
         // One promotion per track and target: a track with no better source
         // must not re-run the provider search on every tick or cooldown.
         fun attempted(quality: Int) = activeUpgradeMediaId == item.mediaId && activeUpgradeTargetQuality == quality
@@ -7742,6 +7944,163 @@ class MusicPlayer @Inject constructor(
             atmosSupported = isSpatialAudioSupportedOnDevice(),
         )
 
+    /**
+     * Opt-in expansion caps over the already-composed tier (user selection,
+     * per-playlist policy, spectral truth). Factory defaults disable every
+     * cap, so [baseTier] passes through unchanged. The route ceiling keeps
+     * the bit-perfect purity invariant inside the engine: with USB-exclusive
+     * bit-perfect active and the ceiling itself off there is no cap at all.
+     */
+    private fun expansionQualityCap(baseTier: Int, track: PlayableTrack): Int {
+        if (!::streamingConfigStore.isInitialized) return baseTier
+        ensureExpansionConfigSync()
+        val config = expansionConfigCache
+        if (!config.networkTierProfilesEnabled && !config.routeQualityCeilingEnabled &&
+            !config.antiStallSteppingEnabled && !config.flagSuspectedLossyTranscodes
+        ) {
+            return baseTier
+        }
+        val networkTierCap = if (config.networkTierProfilesEnabled) {
+            val selected = selectedStreamingQuality(latestPlaybackSettings)
+            NetworkTierClassifier.resolveDecision(
+                tier = NetworkTierClassifier.detectTier(appContext),
+                config = config,
+                fallbackWifiQuality = selected,
+                fallbackCellularQuality = selected,
+            ).qualityTier
+        } else {
+            null
+        }
+        val routeCeiling = if (config.routeQualityCeilingEnabled && ::networkResilienceEngine.isInitialized) {
+            networkResilienceEngine.resolveRouteCeiling(
+                route = networkResilienceEngine.detectActiveRoute(),
+                config = config,
+                isBitPerfectActive = bitPerfectEnabled || exclusiveUsbOutput.isActive(),
+            )
+        } else {
+            null
+        }
+        val antiStallTier = if (config.antiStallSteppingEnabled) antiStallState?.currentTier else null
+        var capped = ExpansionQualityCaps.apply(baseTier, networkTierCap, routeCeiling, antiStallTier)
+        if (config.flagSuspectedLossyTranscodes) {
+            // Heuristic flag only labels/caps; it never deletes or blocks a file.
+            spectralVerdicts[track.mediaIdKey()]?.let { verdict ->
+                capped = QualityTiers.capTo(capped, verdict.effectiveTier)
+            }
+        }
+        return capped
+    }
+
+    /** True only for the opt-in roaming rule: profiles on + CACHED_ONLY policy + roaming link. */
+    private fun expansionRoamingCachedOnly(): Boolean {
+        if (!::streamingConfigStore.isInitialized) return false
+        val config = expansionConfigCache
+        if (!config.networkTierProfilesEnabled || config.roamingPolicy != RoamingPolicy.CACHED_ONLY) {
+            return false
+        }
+        return NetworkTierClassifier.detectTier(appContext) == NetworkTier.ROAMING
+    }
+
+    /**
+     * Records the winning source of the existing startup race for the
+     * diagnostics panel and the (Milestone 5) fallback pill. Execution order
+     * deliberately stays with the tuned local/provider/YouTube race — a
+     * sequential waterfall would regress cold-start latency — so this only
+     * observes and reports when the opt-in chain is enabled.
+     */
+    private fun recordExpansionWaterfall(name: String, providerAttempted: Boolean) {
+        val source = when (name) {
+            "local" -> WaterfallSource.LOCAL_DOWNLOAD
+            "youtube" -> WaterfallSource.YOUTUBE_OPUS
+            else -> WaterfallSource.PRIMARY_FLAC_ADDON
+        }
+        lastExpansionFallbackFrom =
+            if (name == "youtube" && providerAttempted) WaterfallSource.PRIMARY_FLAC_ADDON else null
+        if (!expansionConfigCache.waterfallEnabled || !::networkResilienceEngine.isInitialized) return
+        val fellBackFrom = lastExpansionFallbackFrom
+        networkResilienceEngine.updateDiagnostics { snapshot ->
+            snapshot.copy(
+                activeSource = source,
+                fellBackFrom = fellBackFrom,
+                lastError = if (fellBackFrom != null) {
+                    "Provider unavailable — fell back to YouTube"
+                } else {
+                    snapshot.lastError
+                },
+            )
+        }
+    }
+
+    /**
+     * Feeds one measured-throughput sample into the opt-in anti-stall
+     * hysteresis (starve/recovery windows from config: no flapping by
+     * construction). Returns the stepped-down tier only on the tick it steps.
+     * The adaptive-buffer tick never runs under bit-perfect/USB-exclusive
+     * output, so the purity invariant holds without extra checks here.
+     */
+    private fun sampleExpansionAntiStall(
+        route: NetworkMonitor.ActiveRoute,
+        requestedQuality: Int,
+        currentTier: Int,
+        currentStream: ResolvedStream,
+        nowMs: Long,
+    ): Int? {
+        if (!::streamingConfigStore.isInitialized) return null
+        ensureExpansionConfigSync()
+        val config = expansionConfigCache
+        if (!config.antiStallSteppingEnabled) {
+            antiStallState = null
+            return null
+        }
+        val measuredKbps = adaptiveBandwidthKbps(route) ?: return null
+        val machine = AntiStallHysteresis(
+            starveWindowMs = config.antiStallStarveWindowSec * 1000L,
+            recoveryWindowMs = config.antiStallRecoveryWindowSec * 1000L,
+        )
+        val previous = antiStallState
+        val baseState = if (previous == null) {
+            AntiStallHysteresis.State(currentTier = requestedQuality, maxAllowedTier = requestedQuality)
+        } else {
+            previous.copy(
+                maxAllowedTier = requestedQuality,
+                currentTier = StreamingQualityPolicy.capTo(previous.currentTier, requestedQuality),
+            )
+        }
+        val requiredKbps = currentStream.bitrateKbps?.toDouble()?.takeIf { it > 0.0 }
+            ?: QualityTiers.typicalBitrateKbps(currentTier).toDouble()
+        val next = machine.onThroughputSample(baseState, measuredKbps.toDouble(), requiredKbps, nowMs)
+        antiStallState = next
+        return next.currentTier.takeIf {
+            StreamingQualityPolicy.rank(it) < StreamingQualityPolicy.rank(baseState.currentTier)
+        }
+    }
+
+    /** Throttled (1 s) push of live player/network state into the diagnostics snapshot. */
+    private fun updateExpansionDiagnostics(
+        route: NetworkMonitor.ActiveRoute,
+        track: PlayableTrack,
+        positionMs: Long,
+        bufferedPositionMs: Long,
+    ) {
+        if (!::networkResilienceEngine.isInitialized) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastExpansionDiagMs < 1_000L) return
+        lastExpansionDiagMs = now
+        val ema = antiStallState?.emaThroughputKbps?.toInt()
+        val measured = adaptiveBandwidthKbps(route)
+        networkResilienceEngine.updateDiagnostics { snapshot ->
+            snapshot.copy(
+                trackTitle = track.title,
+                throughputEmaKbps = ema ?: measured ?: snapshot.throughputEmaKbps,
+                bufferAheadMs = (bufferedPositionMs - positionMs).coerceAtLeast(0L),
+                recentRetryCount = expansionRetryCount,
+                lastError = expansionLastError ?: snapshot.lastError,
+                activeRoute = networkResilienceEngine.detectActiveRoute(),
+                networkTier = NetworkTierClassifier.detectTier(appContext),
+            )
+        }
+    }
+
     private suspend fun resolveLosslessTrackAudioStream(
         track: PlayableTrack,
         misc: MiscSettings,
@@ -7756,12 +8115,15 @@ class MusicPlayer @Inject constructor(
         // before any bytes are pulled.
         val playlistCapped = QualityRuntime.current.policyFor(track.contextPlaylistId)
             ?.let { it.applyTo(baseEffectiveQuality) } ?: baseEffectiveQuality
-        val effectiveQuality = if (QualityRuntime.current.spectralTruthStreaming) {
+        val spectralCapped = if (QualityRuntime.current.spectralTruthStreaming) {
             spectralVerdicts[track.mediaIdKey()]
                 ?.let { QualityTiers.capTo(playlistCapped, it.effectiveTier) } ?: playlistCapped
         } else {
             playlistCapped
         }
+        // Opt-in expansion caps (network tier / route ceiling / anti-stall /
+        // suspected-lossy heuristic) compose last and only ever lower.
+        val effectiveQuality = expansionQualityCap(spectralCapped, track)
         suspend fun resolveNativeSaavn(): ResolvedStream? {
             if (!misc.jioSaavnEnabled || effectiveQuality == LosslessMusicApi.QUALITY_YOUTUBE) return null
             val saavn = jioSaavnService.resolveStream(
@@ -9873,6 +10235,8 @@ class MusicPlayer @Inject constructor(
                         error
                     }
                     lastFailure = failure
+                    expansionRetryCount += 1
+                    expansionLastError = failure.message
                     if (attempt == 0 && failure is java.io.IOException) {
                         delay(PLAYBACK_RETRY_BASE_DELAY_MS + Random.nextLong(PLAYBACK_RETRY_JITTER_MS + 1L))
                     } else {

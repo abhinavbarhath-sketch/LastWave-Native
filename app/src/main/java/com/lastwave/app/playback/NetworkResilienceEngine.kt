@@ -21,10 +21,13 @@ import okhttp3.Credentials
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -114,6 +117,27 @@ internal class AntiStallHysteresis(
             starvedSinceMs = null,
             recoveredSinceMs = null,
         )
+    }
+}
+
+/**
+ * Pure composition of the opt-in quality caps (network tier, audio-route
+ * ceiling, anti-stall tier) over a base tier. Each cap only lowers (never
+ * raises), and a null cap means that feature is off. Kept separate from
+ * MusicPlayer so the composition itself is unit-testable.
+ */
+internal object ExpansionQualityCaps {
+    fun apply(
+        baseTier: Int,
+        networkTierCap: Int?,
+        routeCeiling: Int?,
+        antiStallTier: Int?,
+    ): Int {
+        var capped = baseTier
+        networkTierCap?.let { capped = StreamingQualityPolicy.capTo(capped, it) }
+        routeCeiling?.let { capped = StreamingQualityPolicy.capTo(capped, it) }
+        antiStallTier?.let { capped = StreamingQualityPolicy.capTo(capped, it) }
+        return capped
     }
 }
 
@@ -365,8 +389,9 @@ class NetworkResilienceEngine @Inject constructor(
                 .takeIf { it.startsWith("https://") && it.toHttpUrlOrNull() != null }
         }
         if (dohEndpoint != null) {
-            // Safe DoH-ready DNS hook; falls back to system DNS if DoH lookup fails.
-            builder.dns(SafeFallbackDns(Dns.SYSTEM))
+            // baseClient keeps system DNS for the DoH endpoint itself, preventing
+            // a resolution loop through the DoH resolver being configured.
+            builder.dns(DohDns(dohEndpoint, baseClient))
         }
         return builder.build()
     }
@@ -375,7 +400,59 @@ class NetworkResilienceEngine @Inject constructor(
         _diagnostics.update(transform)
     }
 
-    private class SafeFallbackDns(private val delegate: Dns) : Dns {
-        override fun lookup(hostname: String): List<InetAddress> = delegate.lookup(hostname)
+    /**
+     * RFC 8484 JSON-api DoH resolver. Queries A and AAAA, merges the answers
+     * with system results (system first), and falls back to system DNS for any
+     * provider/network failure. The endpoint itself is resolved by [client],
+     * which uses system DNS, so no lookup loop is possible.
+     */
+    private class DohDns(
+        private val endpoint: String,
+        private val client: OkHttpClient,
+    ) : Dns {
+        // OkHttp consults Dns on (pooled) connects; without a cache every
+        // connection would cost two HTTPS round trips to the DoH provider.
+        private val cache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+
+        override fun lookup(hostname: String): List<InetAddress> {
+            val now = System.currentTimeMillis()
+            cache[hostname]?.takeIf { now - it.first < CACHE_TTL_MS }?.let { return it.second }
+            val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
+            val baseUrl = endpoint.toHttpUrlOrNull() ?: return system
+            val resolved = LinkedHashSet<InetAddress>()
+            for (type in arrayOf("A", "AAAA")) {
+                val url = baseUrl.newBuilder()
+                    .addQueryParameter("name", hostname)
+                    .addQueryParameter("type", type)
+                    .build()
+                val request = Request.Builder().url(url).header("Accept", "application/dns-json").build()
+                val json = runCatching {
+                    client.newCall(request).execute().use { response ->
+                        if (response.isSuccessful) response.body?.string() else null
+                    }
+                }.getOrNull() ?: continue
+                resolved += parseDohJsonAnswers(json)
+            }
+            val merged = (system + resolved).distinct()
+            if (merged.isNotEmpty()) cache[hostname] = now to merged
+            return merged
+        }
+
+        private companion object {
+            const val CACHE_TTL_MS = 60_000L
+        }
     }
+}
+
+/** Parses RFC 8484 JSON answers ("data" holds the literal IP; AAAA may be [ipv6]). */
+internal fun parseDohJsonAnswers(json: String): List<InetAddress> {
+    val answers = runCatching { JSONObject(json).optJSONArray("Answer") }.getOrNull() ?: return emptyList()
+    val resolved = LinkedHashSet<InetAddress>()
+    for (index in 0 until answers.length()) {
+        val data = answers.optJSONObject(index)?.optString("data")?.trim().orEmpty()
+        val literal = data.trim('[', ']')
+        if (literal.isBlank()) continue
+        runCatching { InetAddress.getByName(literal) }.getOrNull()?.let { resolved += it }
+    }
+    return resolved.toList()
 }
