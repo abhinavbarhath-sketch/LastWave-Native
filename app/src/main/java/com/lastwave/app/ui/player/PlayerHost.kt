@@ -26,6 +26,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.lastwave.app.ui.common.PredictiveBackScreen
+import com.lastwave.app.ui.common.LocalBackCoveredByPlayer
 import com.lastwave.app.playback.haptics.MusicHapticsConfig
 import com.lastwave.app.playback.haptics.MusicHapticsEngineMode
 import com.lastwave.app.playback.haptics.MusicHapticsIntensity
@@ -589,9 +590,15 @@ fun PlayerHost(
                         }
                     },
             ) {
-                Box(Modifier.fillMaxSize().liquidGlassSource(if (miniGlass) miniBackdrop else null)) {
-                    com.lastwave.app.ui.common.AmbientAnimationsGate(visible = { !contentCovered }) {
-                        content()
+                // Only this content subtree is "covered" by the player: its back
+                // handlers must not claim presses while the expanded player is
+                // on top (#1032). The player's own handler below is outside
+                // this provider and keeps working on every tab.
+                CompositionLocalProvider(LocalBackCoveredByPlayer provides expanded) {
+                    Box(Modifier.fillMaxSize().liquidGlassSource(if (miniGlass) miniBackdrop else null)) {
+                        com.lastwave.app.ui.common.AmbientAnimationsGate(visible = { !contentCovered }) {
+                            content()
+                        }
                     }
                 }
             }
