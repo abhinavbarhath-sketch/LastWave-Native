@@ -267,9 +267,23 @@ internal fun MusicPlayer.isDeadVideoIdFailure(error: Throwable): Boolean =
                 } == true)
         }
 
+/** YouTube's bot-wall verdict, thrown by extractor clients this app does not
+ *  compile against directly — match by cause type name / message. */
+private fun isSignInBotCheckFailure(cause: Throwable): Boolean =
+    cause.javaClass.simpleName.contains("SignInConfirmNotBot", ignoreCase = true) ||
+        cause.message?.contains("not a bot", ignoreCase = true) == true
+
 internal fun MusicPlayer.isExplicitlyUnplayableFailure(error: Throwable): Boolean =
         error.causeChain().any { cause ->
             cause is ConfirmedUnplayableMediaException ||
+                // Account/IP-level verdicts: re-resolving the same track cannot
+                // change them, and retrying forever left the player buffering
+                // silently with error = null (VPN login gate #932, bot checks).
+                // Offline-not-downloaded is likewise terminal until the user
+                // downloads the track or leaves Offline Mode (#942 blip).
+                cause is MusicPlayer.VpnYoutubeLoginRequiredException ||
+                cause is MusicPlayer.OfflineTrackNotDownloadedException ||
+                isSignInBotCheckFailure(cause) ||
                 (cause is java.io.IOException && cause.message?.let { msg ->
                     msg.contains("No reliable YouTube Music match found", ignoreCase = true) ||
                     msg.contains("No playable match found", ignoreCase = true) ||
