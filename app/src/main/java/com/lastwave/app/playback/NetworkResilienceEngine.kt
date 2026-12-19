@@ -27,6 +27,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -116,6 +117,27 @@ internal class AntiStallHysteresis(
             starvedSinceMs = null,
             recoveredSinceMs = null,
         )
+    }
+}
+
+/**
+ * Pure composition of the opt-in quality caps (network tier, audio-route
+ * ceiling, anti-stall tier) over a base tier. Each cap only lowers (never
+ * raises), and a null cap means that feature is off. Kept separate from
+ * MusicPlayer so the composition itself is unit-testable.
+ */
+internal object ExpansionQualityCaps {
+    fun apply(
+        baseTier: Int,
+        networkTierCap: Int?,
+        routeCeiling: Int?,
+        antiStallTier: Int?,
+    ): Int {
+        var capped = baseTier
+        networkTierCap?.let { capped = StreamingQualityPolicy.capTo(capped, it) }
+        routeCeiling?.let { capped = StreamingQualityPolicy.capTo(capped, it) }
+        antiStallTier?.let { capped = StreamingQualityPolicy.capTo(capped, it) }
+        return capped
     }
 }
 
@@ -388,7 +410,13 @@ class NetworkResilienceEngine @Inject constructor(
         private val endpoint: String,
         private val client: OkHttpClient,
     ) : Dns {
+        // OkHttp consults Dns on (pooled) connects; without a cache every
+        // connection would cost two HTTPS round trips to the DoH provider.
+        private val cache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+
         override fun lookup(hostname: String): List<InetAddress> {
+            val now = System.currentTimeMillis()
+            cache[hostname]?.takeIf { now - it.first < CACHE_TTL_MS }?.let { return it.second }
             val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
             val baseUrl = endpoint.toHttpUrlOrNull() ?: return system
             val resolved = LinkedHashSet<InetAddress>()
@@ -403,17 +431,28 @@ class NetworkResilienceEngine @Inject constructor(
                         if (response.isSuccessful) response.body?.string() else null
                     }
                 }.getOrNull() ?: continue
-                val answers = runCatching {
-                    JSONObject(json).optJSONArray("Answer")
-                }.getOrNull() ?: continue
-                for (index in 0 until answers.length()) {
-                    val data = answers.optJSONObject(index)?.optString("data")?.trim().orEmpty()
-                    val literal = data.trim('[', ']')
-                    if (literal.isBlank()) continue
-                    runCatching { InetAddress.getByName(literal) }.getOrNull()?.let { resolved += it }
-                }
+                resolved += parseDohJsonAnswers(json)
             }
-            return (system + resolved).distinct()
+            val merged = (system + resolved).distinct()
+            if (merged.isNotEmpty()) cache[hostname] = now to merged
+            return merged
+        }
+
+        private companion object {
+            const val CACHE_TTL_MS = 60_000L
         }
     }
+}
+
+/** Parses RFC 8484 JSON answers ("data" holds the literal IP; AAAA may be [ipv6]). */
+internal fun parseDohJsonAnswers(json: String): List<InetAddress> {
+    val answers = runCatching { JSONObject(json).optJSONArray("Answer") }.getOrNull() ?: return emptyList()
+    val resolved = LinkedHashSet<InetAddress>()
+    for (index in 0 until answers.length()) {
+        val data = answers.optJSONObject(index)?.optString("data")?.trim().orEmpty()
+        val literal = data.trim('[', ']')
+        if (literal.isBlank()) continue
+        runCatching { InetAddress.getByName(literal) }.getOrNull()?.let { resolved += it }
+    }
+    return resolved.toList()
 }

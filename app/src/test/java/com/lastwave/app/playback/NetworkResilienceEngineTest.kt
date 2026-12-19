@@ -78,4 +78,20 @@ class NetworkResilienceEngineTest {
         assertThat(engine.resolveRouteCeiling(AudioRouteKind.SPEAKER, on, isBitPerfectActive = true))
             .isEqualTo(5)
     }
+
+    @Test
+    fun `expansion caps only ever lower and nulls are no-ops`() {
+        val max = LosslessMusicApi.QUALITY_MAX_HI_RES
+        val mp3 = LosslessMusicApi.QUALITY_MP3_320
+        val cd = LosslessMusicApi.QUALITY_CD_LOSSLESS
+
+        // All features off: tier passes through untouched.
+        assertThat(ExpansionQualityCaps.apply(max, null, null, null)).isEqualTo(max)
+        // A cap above the base never raises it.
+        assertThat(ExpansionQualityCaps.apply(mp3, max, null, null)).isEqualTo(mp3)
+        // The tightest cap wins regardless of order.
+        assertThat(ExpansionQualityCaps.apply(max, cd, mp3, null)).isEqualTo(mp3)
+        assertThat(ExpansionQualityCaps.apply(max, null, mp3, cd)).isEqualTo(mp3)
+        assertThat(ExpansionQualityCaps.apply(max, null, null, cd)).isEqualTo(cd)
+    }
 }

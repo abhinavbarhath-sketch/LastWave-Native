@@ -42,6 +42,9 @@ object SharedMedia3LoadControl {
             .setBufferDurationsMs(minMs, maxMs, playbackMs, rebufferMs)
             .setTargetBufferBytes(TARGET_BUFFER_BYTES_CAP)
             .setPrioritizeTimeOverSizeThresholds(true)
+            // Match the baseline player's back buffer so enabling custom
+            // windows changes forward buffering only, never seek-back reads.
+            .setBackBuffer(15_000, true)
             .build()
     }
 
