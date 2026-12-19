@@ -1482,18 +1482,19 @@ class NativeProcessingAudioSink(
         }
 
     fun syncExclusiveUsb(wanted: Boolean) {
-        val wasWanted = exclusiveWanted
         exclusiveWanted = wanted
-        if (wanted && !wasWanted) {
+        if (wanted) {
+            // Every routing sync re-arms one exclusive-start attempt. The grant
+            // flow (permission broadcast -> monitor refresh -> routing sync)
+            // arrives as true->true when a prestart configure already failed
+            // and latched exclusiveStartFailed; only clearing here lets the
+            // next buffer adopt mid-track instead of waiting for a replug or
+            // the next track (#940). A failed retry re-latches immediately,
+            // so this cannot storm.
             exclusiveStartFailed = false
-        } else if (!wanted && usbExclusive) {
+        } else if (usbExclusive) {
             leaveExclusiveUsb(configureAndroid = hasConfigured && configuredFormat != null)
         }
-    }
-
-    fun notifyExclusiveUsbMayStart() {
-        exclusiveWanted = true
-        exclusiveStartFailed = false
     }
 
     fun setBitPerfectRequested(enabled: Boolean) {
