@@ -533,9 +533,9 @@ class MusicPlayer @Inject constructor(
     internal var crossfadeDurationMs = 5_000L
     /**
      * Mirror of [MiscSettings.stopPlaybackOnTaskRemoved] for the playback
-     * service, which cannot block on DataStore from onTaskRemoved(). The
-     * default matches the preference's default so a task removal that races
-     * the first settings emission still stops playback.
+     * service, which cannot block on DataStore from onTaskRemoved(). Off by
+     * default, matching the preference: a task removal that races the first
+     * settings emission keeps playback running rather than stopping it.
      */
     @Volatile
     // Off by default: a music player keeps playing after it is swiped out of
@@ -555,6 +555,23 @@ class MusicPlayer @Inject constructor(
         set(value) {
             field = value
             com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink = value?.let { playerToSink[it] }
+            // Media3 holds audio focus only for a deck whose attributes were set
+            // with handleAudioFocus = true, and standby decks are built with it
+            // off on purpose (they pre-buffer and fade in under the live deck).
+            // Every hand-off must therefore re-claim it for the deck that
+            // becomes audible, or playback ends up holding no focus at all and
+            // another app's audio plays over ours instead of pausing us
+            // (#1009). Claiming here — the single pointer to the audible deck —
+            // means a new hand-off cannot forget. Policy 1 ("Allow Mix")
+            // deliberately holds no focus. The noisy-disconnect setting is
+            // re-applied for the same reason: standby decks are built before
+            // the setting may have changed, and only the live deck was updated.
+            value?.let { deck ->
+                runCatching {
+                    deck.setAudioAttributes(deck.audioAttributes, latestPlaybackSettings.audioFocusPolicy == 0)
+                    deck.setHandleAudioBecomingNoisy(latestPlaybackSettings.pauseOnHeadphoneDisconnect)
+                }
+            }
             // External EQ apps attach to one session: follow the deck that actually plays
             // (AutoMix and crossfade swap decks, each with its own session).
             value?.let { runCatching { systemEffectsBridge.onSessionChanged(it.audioSessionId) } }
@@ -2420,7 +2437,8 @@ class MusicPlayer @Inject constructor(
             outgoing.repeatMode = Player.REPEAT_MODE_OFF
             outgoing.shuffleModeEnabled = false
             incoming.addListener(listener)
-            incoming.setAudioAttributes(incoming.audioAttributes, false)
+            // Audio focus is claimed by the activePlayer setter above; setting
+            // attributes false here actively released it on every AutoMix swap.
             // The swap happens mid-blend; it must never un-pause the user.
             if (outgoing.playWhenReady) incoming.play() else incoming.pause()
             listener.onMediaItemTransition(incoming.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)

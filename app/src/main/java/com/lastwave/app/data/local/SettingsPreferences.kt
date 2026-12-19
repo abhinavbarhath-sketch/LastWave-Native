@@ -447,9 +447,9 @@ data class MiscSettings(
     /** When false, podcast shelves, screens and episode search stay hidden.
      *  Existing progress is preserved so re-enabling resumes where you left off. */
     val podcastsEnabled: Boolean = true,
-    /** When true (default), removing LastWave from Recents stops playback and
-     *  tears down the playback service. When false, playback keeps running in
-     *  the background after the task is removed. */
+    /** When true, removing LastWave from Recents stops playback and
+     *  tears down the playback service. When false (default), playback keeps
+     *  running in the background after the task is removed. */
     val stopPlaybackOnTaskRemoved: Boolean = false,
     val persistentShuffle: Boolean = false,
     val suppressYouTubeLoginPrompt: Boolean = false,
