@@ -576,8 +576,8 @@ internal fun MusicPlayer.updateSystemEffectsState() {
                         // like the other pref-driven DSP on unflatten.
                         runCatching {
                             engine.setSpatial8d(
-                                mode = if (misc.spatial8dEnabled) 1 else 0,
-                                azimuthDeg = 0f,
+                                mode = misc.spatial8dMode,
+                                azimuthDeg = misc.spatial8dAzimuthDeg,
                                 speedHz = misc.spatial8dSpeedHz,
                                 intensity = misc.spatial8dIntensity,
                                 roomMix = misc.spatial8dRoomMix,

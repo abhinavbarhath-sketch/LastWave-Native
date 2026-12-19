@@ -752,7 +752,7 @@ internal fun MusicPlayer.updateSignalPath() {
                 truePeakHeadroomDb = loudnessStage.lastTruePeakHeadroomDb,
                 spatial8dRequested = latestPlaybackSettings.spatial8dEnabled,
                 spatial8dActive = hasSpatialState && spatialBuf[2] >= 0.5f,
-                spatial8dMode = if (latestPlaybackSettings.spatial8dEnabled) 1 else 0,
+                spatial8dMode = latestPlaybackSettings.spatial8dMode,
                 spatial8dAzimuthDeg = if (hasSpatialState) spatialBuf[0] else 0f,
                 spatial8dSpeedHz = latestPlaybackSettings.spatial8dSpeedHz,
                 spatial8dIntensity = latestPlaybackSettings.spatial8dIntensity,

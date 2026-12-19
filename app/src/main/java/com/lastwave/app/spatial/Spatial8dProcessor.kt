@@ -16,13 +16,21 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 data class Spatial8dConfig(
     val enabled: Boolean = false,
+    /** 0 = off, 1 = orbit, 2 = static azimuth. Legacy configs with enabled=true and mode=0 resolve to orbit via [effectiveMode]. */
+    val mode: Int = 0,
+    /** Static-mode azimuth in degrees (-180..180, 0 = front, +90 = right). */
+    val azimuthDeg: Float = 0f,
     /** Orbit speed in rotations per second (Hz). 0.15 Hz ≈ 6.7s per full 360° orbit. */
     val speedHz: Float = 0.15f,
     /** Spatial depth / wet blend (0f = dry, 1f = full 8D orbit). */
     val intensity: Float = 0.80f,
     /** Concert-hall / room ambience mix (0f = dry, 1f = spacious hall). */
     val roomMix: Float = 0.35f,
-)
+) {
+    /** Resolved mode with the legacy boolean folded in. */
+    val effectiveMode: Int
+        get() = if (!enabled) 0 else if (mode == 0) 1 else mode.coerceIn(1, 2)
+}
 
 /**
  * Shared state holder for the 8D stage across playback decks, analogous to

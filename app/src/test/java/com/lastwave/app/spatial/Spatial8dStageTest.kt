@@ -34,6 +34,16 @@ class Spatial8dStageTest {
     }
 
     @Test
+    fun effectiveModeResolvesLegacyAndStatic() {
+        // Legacy shape: enabled with no recorded mode resolves to orbit.
+        assertThat(Spatial8dConfig(enabled = true).effectiveMode).isEqualTo(1)
+        assertThat(Spatial8dConfig(enabled = false).effectiveMode).isEqualTo(0)
+        assertThat(Spatial8dConfig(enabled = false, mode = 2).effectiveMode).isEqualTo(0)
+        assertThat(Spatial8dConfig(enabled = true, mode = 2, azimuthDeg = 90f).effectiveMode).isEqualTo(2)
+        assertThat(Spatial8dConfig(enabled = true, mode = 1).effectiveMode).isEqualTo(1)
+    }
+
+    @Test
     fun publishAzimuthUpdatesUiState() {
         val stage = Spatial8dStage()
         stage.publishAzimuth(90f)

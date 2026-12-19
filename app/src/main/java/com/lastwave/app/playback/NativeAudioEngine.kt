@@ -126,8 +126,8 @@ class NativeAudioEngine @Inject constructor(
                 settingsPreferences.settings
                     .map {
                         Spatial8dSettingsPush(
-                            mode = if (it.spatial8dEnabled) 1 else 0,
-                            azimuthDeg = 0f,
+                            mode = it.spatial8dMode,
+                            azimuthDeg = it.spatial8dAzimuthDeg,
                             speedHz = it.spatial8dSpeedHz,
                             intensity = it.spatial8dIntensity,
                             roomMix = it.spatial8dRoomMix,

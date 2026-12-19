@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -255,6 +256,7 @@ internal fun BinauralCircleScreen(
                 var speedHz by remember(spatial8d.speedHz) { mutableFloatStateOf(spatial8d.speedHz) }
                 var intensity by remember(spatial8d.intensity) { mutableFloatStateOf(spatial8d.intensity) }
                 var roomMix by remember(spatial8d.roomMix) { mutableFloatStateOf(spatial8d.roomMix) }
+                var azimuthDeg by remember(spatial8d.azimuthDeg) { mutableFloatStateOf(spatial8d.azimuthDeg) }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -268,7 +270,7 @@ internal fun BinauralCircleScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            "Applies real-time ITD/ILD binaural orbit and hall depth to all playing tracks (bypassed in Bit-Perfect).",
+                            "Applies real-time ITD/ILD binaural orbit and hall depth to all playing tracks (bypassed on raw direct routes).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -279,6 +281,74 @@ internal fun BinauralCircleScreen(
                     )
                 }
 
+                if (spatial8d.enabled) {
+                Spacer(Modifier.height(12.dp))
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    FilterChip(
+                        selected = spatial8d.effectiveMode == 1,
+                        onClick = {
+                            viewModel.updateSpatial8d(enabled = true, mode = 1, azimuthDeg = azimuthDeg)
+                        },
+                        label = { Text("Orbit") },
+                    )
+                    FilterChip(
+                        selected = spatial8d.effectiveMode == 2,
+                        onClick = {
+                            viewModel.updateSpatial8d(enabled = true, mode = 2, azimuthDeg = azimuthDeg)
+                        },
+                        label = { Text("Static position") },
+                    )
+                }
+
+                if (spatial8d.effectiveMode == 2) {
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        listOf(
+                            "Front" to 0f,
+                            "Left" to -90f,
+                            "Right" to 90f,
+                            "Back" to 180f,
+                        ).forEach { (label, presetAzimuth) ->
+                            FilterChip(
+                                selected = abs(azimuthDeg - presetAzimuth) < 2f,
+                                onClick = {
+                                    azimuthDeg = presetAzimuth
+                                    viewModel.updateSpatial8d(enabled = true, mode = 2, azimuthDeg = presetAzimuth)
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Azimuth", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "${azimuthDeg.roundToInt()}°",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Slider(
+                        value = azimuthDeg,
+                        onValueChange = { v ->
+                            azimuthDeg = v
+                            viewModel.previewSpatial8d { it.copy(azimuthDeg = v) }
+                        },
+                        onValueChangeFinished = {
+                            viewModel.updateSpatial8d(enabled = true, mode = 2, azimuthDeg = azimuthDeg)
+                        },
+                        valueRange = -180f..180f,
+                    )
+                } else {
                 Spacer(Modifier.height(12.dp))
 
                 FlowRow(
@@ -335,6 +405,9 @@ internal fun BinauralCircleScreen(
                     },
                     valueRange = 0.05f..0.50f,
                 )
+                }
+
+                Spacer(Modifier.height(12.dp))
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Spatial Depth", style = MaterialTheme.typography.bodyMedium)
@@ -367,6 +440,12 @@ internal fun BinauralCircleScreen(
                     },
                     valueRange = 0.0f..1.0f,
                 )
+
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = { viewModel.resetSpatial8d() }) {
+                    Text("Reset 8D Settings to Default")
+                }
+                }
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

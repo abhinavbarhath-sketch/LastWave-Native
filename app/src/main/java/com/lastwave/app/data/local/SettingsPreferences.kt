@@ -261,6 +261,10 @@ data class MiscSettings(
     val crossfeedIntensity: Float = 0.5f,
     /** Real-time 8D binaural orbit on music playback. */
     val spatial8dEnabled: Boolean = false,
+    /** 8D mode: 0 = off, 1 = orbit, 2 = static azimuth. Resolved on read: a missing mode key migrates the legacy enabled flag (true -> orbit). */
+    val spatial8dMode: Int = 0,
+    /** Static-mode azimuth in degrees (-180..180). */
+    val spatial8dAzimuthDeg: Float = 0f,
     val spatial8dSpeedHz: Float = 0.15f,
     val spatial8dIntensity: Float = 0.80f,
     val spatial8dRoomMix: Float = 0.35f,
@@ -712,6 +716,8 @@ class SettingsPreferences @Inject constructor(
         val CROSSFEED_ENABLED = booleanPreferencesKey("lw_crossfeed_enabled")
         val CROSSFEED_INTENSITY = floatPreferencesKey("lw_crossfeed_intensity")
         val SPATIAL_8D_ENABLED = booleanPreferencesKey("lw_spatial_8d_enabled")
+        val SPATIAL_8D_MODE = intPreferencesKey("lw_spatial_8d_mode")
+        val SPATIAL_8D_AZIMUTH_DEG = floatPreferencesKey("lw_spatial_8d_azimuth_deg")
         val SPATIAL_8D_SPEED_HZ = floatPreferencesKey("lw_spatial_8d_speed_hz")
         val SPATIAL_8D_INTENSITY = floatPreferencesKey("lw_spatial_8d_intensity")
         val SPATIAL_8D_ROOM_MIX = floatPreferencesKey("lw_spatial_8d_room_mix")
@@ -883,7 +889,11 @@ class SettingsPreferences @Inject constructor(
                 useMenuBlur = p.readSafely(Keys.USE_MENU_BLUR) ?: true,
                 crossfeedEnabled = p.readSafely(Keys.CROSSFEED_ENABLED) ?: false,
                 crossfeedIntensity = (p.readSafely(Keys.CROSSFEED_INTENSITY) ?: 0.5f).coerceIn(0f, 1f),
-                spatial8dEnabled = p.readSafely(Keys.SPATIAL_8D_ENABLED) ?: false,
+                spatial8dEnabled = p.readSafely(Keys.SPATIAL_8D_MODE)?.let { it != 0 }
+                    ?: (p.readSafely(Keys.SPATIAL_8D_ENABLED) ?: false),
+                spatial8dMode = (p.readSafely(Keys.SPATIAL_8D_MODE)
+                    ?: if (p.readSafely(Keys.SPATIAL_8D_ENABLED) ?: false) 1 else 0).coerceIn(0, 2),
+                spatial8dAzimuthDeg = (p.readSafely(Keys.SPATIAL_8D_AZIMUTH_DEG) ?: 0f).coerceIn(-180f, 180f),
                 spatial8dSpeedHz = (p.readSafely(Keys.SPATIAL_8D_SPEED_HZ) ?: 0.15f).coerceIn(0.02f, 0.80f),
                 spatial8dIntensity = (p.readSafely(Keys.SPATIAL_8D_INTENSITY) ?: 0.80f).coerceIn(0f, 1f),
                 spatial8dRoomMix = (p.readSafely(Keys.SPATIAL_8D_ROOM_MIX) ?: 0.35f).coerceIn(0f, 1f),
@@ -1316,11 +1326,32 @@ class SettingsPreferences @Inject constructor(
         val safeSpeed = if (speedHz.isFinite()) speedHz.coerceIn(0.02f, 0.80f) else 0.15f
         val safeIntensity = if (intensity.isFinite()) intensity.coerceIn(0f, 1f) else 0.80f
         val safeRoom = if (roomMix.isFinite()) roomMix.coerceIn(0f, 1f) else 0.35f
-        dataStore.edit {
-            it[Keys.SPATIAL_8D_ENABLED] = enabled
-            it[Keys.SPATIAL_8D_SPEED_HZ] = safeSpeed
-            it[Keys.SPATIAL_8D_INTENSITY] = safeIntensity
-            it[Keys.SPATIAL_8D_ROOM_MIX] = safeRoom
+        dataStore.edit { prefs ->
+            prefs[Keys.SPATIAL_8D_ENABLED] = enabled
+            prefs[Keys.SPATIAL_8D_SPEED_HZ] = safeSpeed
+            prefs[Keys.SPATIAL_8D_INTENSITY] = safeIntensity
+            prefs[Keys.SPATIAL_8D_ROOM_MIX] = safeRoom
+            // Mode is authoritative once written: an enable through this
+            // legacy-shaped setter preserves a stored static mode instead of
+            // silently reverting the user to orbit; first-ever enable seeds
+            // orbit, disable always writes off.
+            val currentMode = prefs[Keys.SPATIAL_8D_MODE]
+            prefs[Keys.SPATIAL_8D_MODE] = when {
+                !enabled -> 0
+                currentMode == null || currentMode == 0 -> 1
+                else -> currentMode.coerceIn(1, 2)
+            }
+        }
+    }
+
+    /** Writes the 8D mode + static azimuth (and the derived legacy enabled flag) atomically. */
+    suspend fun setSpatial8dMode(mode: Int, azimuthDeg: Float) {
+        val safeMode = mode.coerceIn(0, 2)
+        val safeAzimuth = if (azimuthDeg.isFinite()) azimuthDeg.coerceIn(-180f, 180f) else 0f
+        dataStore.edit { prefs ->
+            prefs[Keys.SPATIAL_8D_MODE] = safeMode
+            prefs[Keys.SPATIAL_8D_AZIMUTH_DEG] = safeAzimuth
+            prefs[Keys.SPATIAL_8D_ENABLED] = safeMode != 0
         }
     }
 
