@@ -225,7 +225,14 @@ class MusicPlayer @Inject constructor(
     private var localListenPositionMs = 0L
     private var localListenTickMs = 0L
 
-    private class VpnYoutubeLoginRequiredException(message: String) : java.io.IOException(message)
+    internal class VpnYoutubeLoginRequiredException(message: String) : java.io.IOException(message)
+
+    /** Offline Mode is on and this track is not downloaded: retrying cannot
+     *  help until the user downloads it or leaves Offline Mode, so failure
+     *  classification treats it as proven unplayable (fast skip, no retry
+     *  loop, no keep-playing blip) instead of a transient IOException. */
+    internal class OfflineTrackNotDownloadedException :
+        java.io.IOException("Offline Mode active — track is not downloaded")
 
     val hapticsController: com.lastwave.app.playback.haptics.MusicHapticsController
         get() = musicHapticsController
@@ -1927,9 +1934,12 @@ class MusicPlayer @Inject constructor(
                             )
                             return@withContext
                         }
+                        // Terminal: never claim "playing" over a dead player —
+                        // the session surface reads isPlaying as playWhenReady.
                         _state.update {
                     it.copy(
                         error = ErrorTaxonomy.explain(error.message ?: error.errorCodeName).plainCause,
+                        isPlaying = false,
                         isBuffering = false,
                     )
                 }
@@ -1969,9 +1979,11 @@ class MusicPlayer @Inject constructor(
                 )
                 return
             }
+            // Terminal: never claim "playing" over a dead player (see above).
             _state.update {
                 it.copy(
                     error = ErrorTaxonomy.explain(error.message ?: error.errorCodeName).plainCause,
+                    isPlaying = false,
                     isBuffering = false,
                 )
             }
@@ -7959,7 +7971,7 @@ class MusicPlayer @Inject constructor(
             if (allowLocalDownloads) {
                 resolveLocalDownloadedAudioStream(track, deepScan = true)?.let { return@coroutineScope it }
             }
-            throw java.io.IOException("Offline Mode active — track is not downloaded")
+            throw OfflineTrackNotDownloadedException()
         }
         val wantProvider = allowLossless && (miscSnapshot.preferLosslessStreaming || miscSnapshot.jioSaavnEnabled) &&
             requestedQuality != LosslessMusicApi.QUALITY_YOUTUBE &&
