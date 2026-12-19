@@ -88,7 +88,22 @@ public:
     void setSpatial8d(
         int mode, float azimuthDeg, float speedHz, float intensity,
         float roomMix, int backend) noexcept;
+    // Full 8D parameter push (Phase 1-4). `backend` 1 enables the FIR/HRTF
+    // path when a grid is loaded; mode 3 = figure-8, 4 = pendulum.
+    void setSpatial8dEx(
+        int mode, float azimuthDeg, float speedHz, float intensity,
+        float roomMix, int backend,
+        float elevationDeg, float distanceM, float vocalLock,
+        bool bassAnchor, float bassCutoffHz, int roomPreset,
+        float crossfeed, float bpm, bool bpmSync, float beatsPerOrbit,
+        float arcDeg) noexcept;
     void setSpatial8dHeadYaw(float yawDeg) noexcept;
+    void setSpatial8dHeadTracking(float yawDeg, float pitchDeg, float rollDeg) noexcept;
+    bool loadSpatialHrtfGrid(
+        const float* azimuthsDeg, const float* elevationsDeg,
+        const float* firL, const float* firR,
+        std::size_t directionCount, std::size_t tapCount) noexcept;
+    void clearSpatialHrtf() noexcept;
     // Internal veto: true while the current source is multichannel spatial
     // content (Atmos/JOC) that the platform/OS spatializer owns.
     void setSpatial8dSourceSpatial(bool spatial) noexcept;
@@ -147,6 +162,19 @@ public:
         int mode, float azimuthDeg, float speedHz, float intensity,
         float roomMix, int backend);
     static void broadcastSpatial8dHeadYaw(float yawDeg);
+    static void broadcastSpatial8dEx(
+        int mode, float azimuthDeg, float speedHz, float intensity,
+        float roomMix, int backend,
+        float elevationDeg, float distanceM, float vocalLock,
+        bool bassAnchor, float bassCutoffHz, int roomPreset,
+        float crossfeed, float bpm, bool bpmSync, float beatsPerOrbit,
+        float arcDeg);
+    static void broadcastSpatial8dHeadTracking(float yawDeg, float pitchDeg, float rollDeg);
+    static bool broadcastLoadSpatialHrtfGrid(
+        const float* azimuthsDeg, const float* elevationsDeg,
+        const float* firL, const float* firR,
+        std::size_t directionCount, std::size_t tapCount);
+    static void broadcastClearSpatialHrtf();
     static void broadcastSpatial8dSourceSpatial(bool spatial);
     static bool broadcastReadSpatial8dState(float* out, std::size_t count);
     static void broadcastStereoWidth(float width);
@@ -409,8 +437,24 @@ private:
     std::atomic<int> targetSpatialBackend_{0};
     std::atomic<float> targetSpatialHeadYawDeg_{0.0F};
     std::atomic<bool> targetSpatialSourceSpatial_{false};
+    // Phase 1-4 extended targets (product defaults; the legacy setter
+    // delegates with neutral values so old callers keep the old sound).
+    std::atomic<float> targetSpatialElevationDeg_{0.0F};
+    std::atomic<float> targetSpatialDistanceM_{1.5F};
+    std::atomic<float> targetSpatialVocalLock_{0.30F};
+    std::atomic<bool> targetSpatialBassAnchor_{true};
+    std::atomic<float> targetSpatialBassCutoffHz_{120.0F};
+    std::atomic<int> targetSpatialRoomPreset_{0};
+    std::atomic<float> targetSpatialCrossfeed_{0.0F};
+    std::atomic<float> targetSpatialBpm_{0.0F};
+    std::atomic<bool> targetSpatialBpmSync_{false};
+    std::atomic<float> targetSpatialBeatsPerOrbit_{4.0F};
+    std::atomic<float> targetSpatialArcDeg_{90.0F};
+    std::atomic<float> targetSpatialHeadPitchDeg_{0.0F};
+    std::atomic<float> targetSpatialHeadRollDeg_{0.0F};
     bool spatialChainActive_{false};
     std::atomic<float> spatialLastCpuUs_{0.0F};
+    std::atomic<std::int32_t> spatialLastFrames_{0};
 
     std::atomic<float> targetStereoWidth_{1.0F};
     float currentStereoWidth_{1.0F};

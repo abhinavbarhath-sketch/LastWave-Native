@@ -470,25 +470,82 @@ void DspProcessor::setCrossfeedTopology(int topology) noexcept {
 void DspProcessor::setSpatial8d(
     int mode, float azimuthDeg, float speedHz, float intensity,
     float roomMix, int backend) noexcept {
-    targetSpatialMode_.store(std::clamp(mode, 0, 2), std::memory_order_release);
+    // Legacy entry point: neutral extended values reproduce the original
+    // analytical orbit (280 Hz per-ear lows, full-orbit Mid, reference
+    // distance, Hall-tuned room) bit-for-bit.
+    setSpatial8dEx(
+        mode, azimuthDeg, speedHz, intensity, roomMix, backend,
+        0.0F, 1.5F, 1.0F, false, 280.0F, 1, 0.0F, 0.0F, false, 4.0F, 90.0F);
+}
+
+void DspProcessor::setSpatial8dEx(
+    int mode, float azimuthDeg, float speedHz, float intensity,
+    float roomMix, int backend,
+    float elevationDeg, float distanceM, float vocalLock,
+    bool bassAnchor, float bassCutoffHz, int roomPreset,
+    float crossfeed, float bpm, bool bpmSync, float beatsPerOrbit,
+    float arcDeg) noexcept {
+    const auto safe = [](float v, float fallback) {
+        return std::isfinite(v) ? v : fallback;
+    };
+    targetSpatialMode_.store(std::clamp(mode, 0, 4), std::memory_order_release);
     targetSpatialAzimuthDeg_.store(
-        std::isfinite(azimuthDeg) ? std::clamp(azimuthDeg, -180.0F, 180.0F) : 0.0F,
-        std::memory_order_release);
+        std::clamp(safe(azimuthDeg, 0.0F), -180.0F, 180.0F), std::memory_order_release);
     targetSpatialSpeedHz_.store(
-        std::isfinite(speedHz) ? std::clamp(speedHz, 0.02F, 0.80F) : 0.15F,
-        std::memory_order_release);
+        std::clamp(safe(speedHz, 0.15F), 0.02F, 1.0F), std::memory_order_release);
     targetSpatialIntensity_.store(
-        std::isfinite(intensity) ? std::clamp(intensity, 0.0F, 1.0F) : 0.80F,
-        std::memory_order_release);
+        std::clamp(safe(intensity, 0.80F), 0.0F, 1.0F), std::memory_order_release);
     targetSpatialRoomMix_.store(
-        std::isfinite(roomMix) ? std::clamp(roomMix, 0.0F, 1.0F) : 0.35F,
-        std::memory_order_release);
+        std::clamp(safe(roomMix, 0.35F), 0.0F, 1.0F), std::memory_order_release);
     targetSpatialBackend_.store(std::clamp(backend, 0, 1), std::memory_order_release);
+    targetSpatialElevationDeg_.store(
+        std::clamp(safe(elevationDeg, 0.0F), -45.0F, 90.0F), std::memory_order_release);
+    targetSpatialDistanceM_.store(
+        std::clamp(safe(distanceM, 1.5F), 0.5F, 10.0F), std::memory_order_release);
+    targetSpatialVocalLock_.store(
+        std::clamp(safe(vocalLock, 0.30F), 0.0F, 1.0F), std::memory_order_release);
+    targetSpatialBassAnchor_.store(bassAnchor, std::memory_order_release);
+    targetSpatialBassCutoffHz_.store(
+        std::clamp(safe(bassCutoffHz, 120.0F), 40.0F, 300.0F), std::memory_order_release);
+    targetSpatialRoomPreset_.store(std::clamp(roomPreset, 0, 2), std::memory_order_release);
+    targetSpatialCrossfeed_.store(
+        std::clamp(safe(crossfeed, 0.0F), 0.0F, 1.0F), std::memory_order_release);
+    targetSpatialBpm_.store(
+        std::clamp(safe(bpm, 0.0F), 0.0F, 300.0F), std::memory_order_release);
+    targetSpatialBpmSync_.store(bpmSync, std::memory_order_release);
+    targetSpatialBeatsPerOrbit_.store(
+        std::clamp(safe(beatsPerOrbit, 4.0F), 0.25F, 16.0F), std::memory_order_release);
+    targetSpatialArcDeg_.store(
+        std::clamp(safe(arcDeg, 90.0F), 10.0F, 180.0F), std::memory_order_release);
 }
 
 void DspProcessor::setSpatial8dHeadYaw(float yawDeg) noexcept {
     targetSpatialHeadYawDeg_.store(
         std::isfinite(yawDeg) ? yawDeg : 0.0F, std::memory_order_release);
+}
+
+void DspProcessor::setSpatial8dHeadTracking(
+    float yawDeg, float pitchDeg, float rollDeg) noexcept {
+    targetSpatialHeadYawDeg_.store(
+        std::isfinite(yawDeg) ? yawDeg : 0.0F, std::memory_order_release);
+    targetSpatialHeadPitchDeg_.store(
+        std::clamp(std::isfinite(pitchDeg) ? pitchDeg : 0.0F, -90.0F, 90.0F),
+        std::memory_order_release);
+    targetSpatialHeadRollDeg_.store(
+        std::clamp(std::isfinite(rollDeg) ? rollDeg : 0.0F, -180.0F, 180.0F),
+        std::memory_order_release);
+}
+
+bool DspProcessor::loadSpatialHrtfGrid(
+    const float* azimuthsDeg, const float* elevationsDeg,
+    const float* firL, const float* firR,
+    std::size_t directionCount, std::size_t tapCount) noexcept {
+    return spatial8d_.loadHrtfGrid(
+        azimuthsDeg, elevationsDeg, firL, firR, directionCount, tapCount);
+}
+
+void DspProcessor::clearSpatialHrtf() noexcept {
+    spatial8d_.clearHrtfGrid();
 }
 
 void DspProcessor::setSpatial8dSourceSpatial(bool spatial) noexcept {
@@ -503,9 +560,28 @@ Spatial8DParams DspProcessor::loadSpatialParams(float wetTarget) const noexcept 
     params.azimuthDeg = targetSpatialAzimuthDeg_.load(std::memory_order_acquire);
     params.speedHz = targetSpatialSpeedHz_.load(std::memory_order_acquire);
     params.headYawDeg = targetSpatialHeadYawDeg_.load(std::memory_order_acquire);
+    params.elevationDeg = targetSpatialElevationDeg_.load(std::memory_order_acquire);
+    params.distanceM = targetSpatialDistanceM_.load(std::memory_order_acquire);
+    params.vocalLock = targetSpatialVocalLock_.load(std::memory_order_acquire);
+    params.bassAnchor = targetSpatialBassAnchor_.load(std::memory_order_acquire) ? 1 : 0;
+    params.bassCutoffHz = targetSpatialBassCutoffHz_.load(std::memory_order_acquire);
+    params.roomPreset = targetSpatialRoomPreset_.load(std::memory_order_acquire);
+    params.crossfeed = targetSpatialCrossfeed_.load(std::memory_order_acquire);
+    params.bpm = targetSpatialBpm_.load(std::memory_order_acquire);
+    params.bpmSync = targetSpatialBpmSync_.load(std::memory_order_acquire) ? 1 : 0;
+    params.beatsPerOrbit = targetSpatialBeatsPerOrbit_.load(std::memory_order_acquire);
+    params.arcDeg = targetSpatialArcDeg_.load(std::memory_order_acquire);
+    params.headPitchDeg = targetSpatialHeadPitchDeg_.load(std::memory_order_acquire);
+    params.headRollDeg = targetSpatialHeadRollDeg_.load(std::memory_order_acquire);
+    params.hrtfEnabled = targetSpatialBackend_.load(std::memory_order_acquire);
     return params;
 }
 
+// Telemetry layout (floats): legacy 0..4 = azimuthDeg, backend, active,
+// lastBlockCpuUs, wet. Extended 5..19 = elevationDeg, distanceM, headYawDeg,
+// headPitchDeg, headRollDeg, gainReductionDb, cpuPercent, sampleRate,
+// latencySamples, latencyMs, trajectoryMode, bassCutoffHz, vocalLock,
+// roomPreset, hrtfProfileId.
 bool DspProcessor::readSpatial8dState(float* out, std::size_t count) noexcept {
     if (out == nullptr || count < 5) return false;
     out[0] = spatial8d_.azimuthDeg();
@@ -513,6 +589,30 @@ bool DspProcessor::readSpatial8dState(float* out, std::size_t count) noexcept {
     out[2] = spatial8d_.isActive() ? 1.0F : 0.0F;
     out[3] = spatialLastCpuUs_.load(std::memory_order_relaxed);
     out[4] = spatial8d_.currentWet();
+    if (count < 20) return true;
+    const double sr = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
+    const float cpuUs = spatialLastCpuUs_.load(std::memory_order_relaxed);
+    const std::int32_t frames = spatialLastFrames_.load(std::memory_order_relaxed);
+    const double blockUs = frames > 0 ? (static_cast<double>(frames) / sr) * 1e6 : 0.0;
+    const float cpuPercent = blockUs > 0.0
+        ? std::clamp(static_cast<float>(cpuUs / blockUs * 100.0), 0.0F, 100.0F)
+        : 0.0F;
+    const float latencySamples = static_cast<float>(spatial8d_.latencySamples());
+    out[5] = spatial8d_.elevationDeg();
+    out[6] = spatial8d_.distanceM();
+    out[7] = targetSpatialHeadYawDeg_.load(std::memory_order_acquire);
+    out[8] = targetSpatialHeadPitchDeg_.load(std::memory_order_acquire);
+    out[9] = targetSpatialHeadRollDeg_.load(std::memory_order_acquire);
+    out[10] = spatial8d_.gainReductionDb();
+    out[11] = cpuPercent;
+    out[12] = static_cast<float>(sr);
+    out[13] = latencySamples;
+    out[14] = static_cast<float>(latencySamples / sr * 1000.0);
+    out[15] = static_cast<float>(targetSpatialMode_.load(std::memory_order_acquire));
+    out[16] = targetSpatialBassCutoffHz_.load(std::memory_order_acquire);
+    out[17] = targetSpatialVocalLock_.load(std::memory_order_acquire);
+    out[18] = static_cast<float>(targetSpatialRoomPreset_.load(std::memory_order_acquire));
+    out[19] = static_cast<float>(spatial8d_.hrtfProfileId());
     return true;
 }
 
@@ -594,6 +694,44 @@ void DspProcessor::broadcastSpatial8d(
 
 void DspProcessor::broadcastSpatial8dHeadYaw(float yawDeg) {
     forEachDsp([=](DspProcessor* d) { d->setSpatial8dHeadYaw(yawDeg); });
+}
+
+void DspProcessor::broadcastSpatial8dEx(
+    int mode, float azimuthDeg, float speedHz, float intensity,
+    float roomMix, int backend,
+    float elevationDeg, float distanceM, float vocalLock,
+    bool bassAnchor, float bassCutoffHz, int roomPreset,
+    float crossfeed, float bpm, bool bpmSync, float beatsPerOrbit,
+    float arcDeg) {
+    forEachDsp([=](DspProcessor* d) {
+        d->setSpatial8dEx(
+            mode, azimuthDeg, speedHz, intensity, roomMix, backend,
+            elevationDeg, distanceM, vocalLock, bassAnchor, bassCutoffHz,
+            roomPreset, crossfeed, bpm, bpmSync, beatsPerOrbit, arcDeg);
+    });
+}
+
+void DspProcessor::broadcastSpatial8dHeadTracking(
+    float yawDeg, float pitchDeg, float rollDeg) {
+    forEachDsp([=](DspProcessor* d) {
+        d->setSpatial8dHeadTracking(yawDeg, pitchDeg, rollDeg);
+    });
+}
+
+bool DspProcessor::broadcastLoadSpatialHrtfGrid(
+    const float* azimuthsDeg, const float* elevationsDeg,
+    const float* firL, const float* firR,
+    std::size_t directionCount, std::size_t tapCount) {
+    bool ok = false;
+    forEachDsp([&](DspProcessor* d) {
+        ok |= d->loadSpatialHrtfGrid(
+            azimuthsDeg, elevationsDeg, firL, firR, directionCount, tapCount);
+    });
+    return ok;
+}
+
+void DspProcessor::broadcastClearSpatialHrtf() {
+    forEachDsp([](DspProcessor* d) { d->clearSpatialHrtf(); });
 }
 
 void DspProcessor::broadcastSpatial8dSourceSpatial(bool spatial) {
@@ -1190,7 +1328,7 @@ void DspProcessor::process(
     // A/B dry compare both force the wet target to zero; the node ramps down
     // click-free rather than switching.
     const int spatialModeNow =
-        std::clamp(targetSpatialMode_.load(std::memory_order_acquire), 0, 2);
+        std::clamp(targetSpatialMode_.load(std::memory_order_acquire), 0, 4);
     const bool spatialVetoed =
         targetSpatialSourceSpatial_.load(std::memory_order_acquire);
     const float spatialIntensityNow =
@@ -1202,6 +1340,7 @@ void DspProcessor::process(
     const bool spatialTargeted = spatialWetTarget > 0.0005F;
     if (spatialTargeted) spatialChainActive_ = true;
     const auto runSpatial8d = [&]() noexcept {
+        spatialLastFrames_.store(frameCount, std::memory_order_relaxed);
         const auto cpuStart = telemetryRequested
             ? std::chrono::steady_clock::now()
             : std::chrono::steady_clock::time_point{};

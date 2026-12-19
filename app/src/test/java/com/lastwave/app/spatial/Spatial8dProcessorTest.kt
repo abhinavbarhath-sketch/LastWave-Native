@@ -72,4 +72,99 @@ class Spatial8dProcessorTest {
             assertThat(s).isEqualTo(0f)
         }
     }
+
+    private fun sineStereo(frames: Int, freqHz: Double, amp: Float): FloatArray =
+        FloatArray(frames * 2) { i ->
+            val t = (i / 2) / 48000.0
+            (amp * sin(2 * PI * freqHz * t)).toFloat()
+        }
+
+    private fun maxChannelDiffAfterSettle(samples: FloatArray): Float {
+        var diff = 0f
+        for (f in samples.size / 2 - 4800 until samples.size / 2) {
+            diff = maxOf(diff, abs(samples[f * 2] - samples[f * 2 + 1]))
+        }
+        return diff
+    }
+
+    @Test
+    fun vocalLockZeroKeepsCentreImageCentred() {
+        fun measure(vocalLock: Float): Float {
+            val stage = Spatial8dStage()
+            stage.setConfig(
+                Spatial8dConfig(
+                    enabled = true,
+                    intensity = 1.0f,
+                    roomMix = 0f,
+                    trajectoryMode = SpatialTrajectoryMode.MANUAL,
+                    manualAzimuthDeg = 90f,
+                    vocalLock = vocalLock,
+                    bassAnchorEnabled = false,
+                ),
+            )
+            val processor = stage.createProcessor()
+            val samples = sineStereo(28_800, 300.0, 0.5f) // pure Mid (L = R)
+            processor.processInterleaved(samples, 48000)
+            return maxChannelDiffAfterSettle(samples)
+        }
+        assertThat(measure(0f)).isLessThan(0.02f)
+        assertThat(measure(1f)).isGreaterThan(0.2f)
+    }
+
+    @Test
+    fun bassAnchorMonoSumsLows() {
+        val stage = Spatial8dStage()
+        stage.setConfig(
+            Spatial8dConfig(
+                enabled = true,
+                intensity = 1.0f,
+                roomMix = 0f,
+                trajectoryMode = SpatialTrajectoryMode.MANUAL,
+                manualAzimuthDeg = 90f,
+                bassAnchorEnabled = true,
+                bassCutoffHz = 120f,
+            ),
+        )
+        val processor = stage.createProcessor()
+        val frames = 28_800
+        val samples = FloatArray(frames * 2) { i ->
+            val t = (i / 2) / 48000.0
+            val s = (0.5 * sin(2 * PI * 40.0 * t)).toFloat()
+            if (i % 2 == 0) s else s * 0.5f
+        }
+        processor.processInterleaved(samples, 48000)
+        assertThat(maxChannelDiffAfterSettle(samples)).isLessThan(0.02f)
+    }
+
+    @Test
+    fun rapidManualSweepsStayFinite() {
+        val stage = Spatial8dStage()
+        val processor = stage.createProcessor()
+        var seed = 12345
+        fun nextRandom(): Float {
+            seed = (seed * 1664525 + 1013904223.toInt()).toInt()
+            return ((seed ushr 8) and 0xFFFFFF).toFloat() / 16777216f
+        }
+        repeat(60) {
+            stage.setConfig(
+                Spatial8dConfig(
+                    enabled = true,
+                    intensity = 1.0f,
+                    roomMix = nextRandom() * 0.5f,
+                    trajectoryMode = SpatialTrajectoryMode.MANUAL,
+                    manualAzimuthDeg = (nextRandom() - 0.5f) * 360f,
+                    elevationDeg = (nextRandom() - 0.5f) * 135f,
+                    distanceM = 0.5f + nextRandom() * 9.5f,
+                    vocalLock = nextRandom(),
+                    bassCutoffHz = 60f + nextRandom() * 140f,
+                ),
+            )
+            val samples = FloatArray(1024 * 2) { (nextRandom() - 0.5f) * 1.6f }
+            processor.processInterleaved(samples, 48000)
+            for (s in samples) {
+                assertThat(s.isFinite()).isTrue()
+                assertThat(abs(s)).isAtMost(1.0f)
+            }
+        }
+    }
 }

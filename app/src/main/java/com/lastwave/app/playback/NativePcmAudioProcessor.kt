@@ -46,6 +46,12 @@ class NativePcmAudioProcessor(
     /** Live native 8D azimuth (degrees) for UI publish; 0 when unavailable. */
     fun spatial8dAzimuthDeg(): Float = engine.getSpatial8dAzimuthDeg()
 
+    private val spatialStateScratch = FloatArray(NativeAudioEngine.SPATIAL8D_STATE_FLOAT_COUNT)
+
+    /** Reused native telemetry scratch (azimuth/el/dist at 0/5/6), or null. */
+    fun spatial8dTelemetryScratch(): FloatArray? =
+        if (engine.getSpatial8dState(spatialStateScratch)) spatialStateScratch else null
+
     private var nativeEncoding = NativePcmEncoding.PCM_FLOAT
     private var copyBuffer: ByteBuffer = AudioProcessor.EMPTY_BUFFER
     private var trimCombineBuffer: ByteBuffer = AudioProcessor.EMPTY_BUFFER

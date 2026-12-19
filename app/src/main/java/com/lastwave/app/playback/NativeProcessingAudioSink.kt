@@ -1314,7 +1314,14 @@ class NativeProcessingAudioSink(
             // remains. If the native handle dies mid-playback, isAvailable
             // flips and the Kotlin stage below resumes seamlessly — one
             // spatializer or the other, never both.
-            if (isLiveDeck) spatial8d?.publishAzimuth(processor.spatial8dAzimuthDeg())
+            if (isLiveDeck) {
+                val state = processor.spatial8dTelemetryScratch()
+                if (state != null) {
+                    spatial8d?.publishTelemetry(state[0], state[5], state[6])
+                } else {
+                    spatial8d?.publishAzimuth(processor.spatial8dAzimuthDeg())
+                }
+            }
         } else {
             spatial8d?.process(
                 buffer = output,

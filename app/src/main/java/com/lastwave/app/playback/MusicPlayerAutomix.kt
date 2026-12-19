@@ -575,13 +575,24 @@ internal fun MusicPlayer.updateSystemEffectsState() {
                         // Collectors only fire on change, so re-push 8D here
                         // like the other pref-driven DSP on unflatten.
                         runCatching {
-                            engine.setSpatial8d(
-                                mode = if (misc.spatial8dEnabled) 1 else 0,
-                                azimuthDeg = 0f,
+                            engine.setSpatial8dEx(
+                                mode = if (misc.spatial8dEnabled) misc.spatial8dTrajectoryMode else 0,
+                                azimuthDeg = misc.spatial8dManualAzimuthDeg,
                                 speedHz = misc.spatial8dSpeedHz,
                                 intensity = misc.spatial8dIntensity,
                                 roomMix = misc.spatial8dRoomMix,
-                                backend = 0,
+                                backend = if (misc.spatialHrtfBackendEnabled) 1 else 0,
+                                elevationDeg = misc.spatial8dElevationDeg,
+                                distanceM = misc.spatial8dDistanceM,
+                                vocalLock = misc.spatial8dVocalLock,
+                                bassAnchor = misc.spatial8dBassAnchorEnabled,
+                                bassCutoffHz = misc.spatial8dBassCutoffHz,
+                                roomPreset = misc.spatial8dRoomPreset,
+                                crossfeed = misc.spatial8dCrossfeed,
+                                bpm = misc.spatial8dBpm,
+                                bpmSync = misc.spatial8dBpmSyncEnabled,
+                                beatsPerOrbit = misc.spatial8dBeatsPerOrbit,
+                                arcDeg = misc.spatial8dArcDeg,
                             )
                         }
                     }

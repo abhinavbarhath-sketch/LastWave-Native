@@ -263,7 +263,27 @@ data class MiscSettings(
     val spatial8dEnabled: Boolean = false,
     val spatial8dSpeedHz: Float = 0.15f,
     val spatial8dIntensity: Float = 0.80f,
-    val spatial8dRoomMix: Float = 0.35f,
+    val spatial8dRoomMix: Float = 0.20f,
+    /** 8D trajectory native mode: 1 circle, 2 manual, 3 figure-8, 4 pendulum. */
+    val spatial8dTrajectoryMode: Int = 1,
+    val spatial8dElevationDeg: Float = 0f,
+    val spatial8dDistanceM: Float = 1.5f,
+    val spatial8dVocalLock: Float = 0.30f,
+    val spatial8dBassAnchorEnabled: Boolean = true,
+    val spatial8dBassCutoffHz: Float = 120f,
+    /** 0 Studio, 1 Hall, 2 Open Air. */
+    val spatial8dRoomPreset: Int = 0,
+    val spatial8dCrossfeed: Float = 0f,
+    val spatial8dBpm: Float = 120f,
+    val spatial8dBpmSyncEnabled: Boolean = false,
+    val spatial8dBeatsPerOrbit: Float = 4f,
+    val spatial8dArcDeg: Float = 90f,
+    val spatial8dManualAzimuthDeg: Float = 0f,
+    val spatialHeadTrackingEnabled: Boolean = false,
+    val spatialHrtfBackendEnabled: Boolean = false,
+    val spatialHrtfProfileName: String = "",
+    /** JSON array of named 8D presets (see SpatialPresets). */
+    val spatial8dPresetsJson: String = "",
     /** Mid/Side stereo soundstage width 0.50 .. 1.50 (1.0 = untouched). */
     val stereoWidth: Float = 1.0f,
     /** Fine L/R channel balance in dB (-6.0 .. +6.0). Positive attenuates Left; negative attenuates Right. */
@@ -715,6 +735,23 @@ class SettingsPreferences @Inject constructor(
         val SPATIAL_8D_SPEED_HZ = floatPreferencesKey("lw_spatial_8d_speed_hz")
         val SPATIAL_8D_INTENSITY = floatPreferencesKey("lw_spatial_8d_intensity")
         val SPATIAL_8D_ROOM_MIX = floatPreferencesKey("lw_spatial_8d_room_mix")
+        val SPATIAL_8D_TRAJECTORY_MODE = intPreferencesKey("lw_spatial_8d_trajectory_mode")
+        val SPATIAL_8D_ELEVATION_DEG = floatPreferencesKey("lw_spatial_8d_elevation_deg")
+        val SPATIAL_8D_DISTANCE_M = floatPreferencesKey("lw_spatial_8d_distance_m")
+        val SPATIAL_8D_VOCAL_LOCK = floatPreferencesKey("lw_spatial_8d_vocal_lock")
+        val SPATIAL_8D_BASS_ANCHOR_ENABLED = booleanPreferencesKey("lw_spatial_8d_bass_anchor_enabled")
+        val SPATIAL_8D_BASS_CUTOFF_HZ = floatPreferencesKey("lw_spatial_8d_bass_cutoff_hz")
+        val SPATIAL_8D_ROOM_PRESET = intPreferencesKey("lw_spatial_8d_room_preset")
+        val SPATIAL_8D_CROSSFEED = floatPreferencesKey("lw_spatial_8d_crossfeed")
+        val SPATIAL_8D_BPM = floatPreferencesKey("lw_spatial_8d_bpm")
+        val SPATIAL_8D_BPM_SYNC_ENABLED = booleanPreferencesKey("lw_spatial_8d_bpm_sync_enabled")
+        val SPATIAL_8D_BEATS_PER_ORBIT = floatPreferencesKey("lw_spatial_8d_beats_per_orbit")
+        val SPATIAL_8D_ARC_DEG = floatPreferencesKey("lw_spatial_8d_arc_deg")
+        val SPATIAL_8D_MANUAL_AZIMUTH_DEG = floatPreferencesKey("lw_spatial_8d_manual_azimuth_deg")
+        val SPATIAL_HEAD_TRACKING_ENABLED = booleanPreferencesKey("lw_spatial_head_tracking_enabled")
+        val SPATIAL_HRTF_BACKEND_ENABLED = booleanPreferencesKey("lw_spatial_hrtf_backend_enabled")
+        val SPATIAL_HRTF_PROFILE_NAME = stringPreferencesKey("lw_spatial_hrtf_profile_name")
+        val SPATIAL_8D_PRESETS_JSON = stringPreferencesKey("lw_spatial_8d_presets_json")
         val STEREO_WIDTH = floatPreferencesKey("lw_stereo_width")
         val CHANNEL_BALANCE_DB = floatPreferencesKey("lw_channel_balance_db")
         val NIGHT_MODE_ENABLED = booleanPreferencesKey("lw_night_mode_enabled")
@@ -886,7 +923,24 @@ class SettingsPreferences @Inject constructor(
                 spatial8dEnabled = p.readSafely(Keys.SPATIAL_8D_ENABLED) ?: false,
                 spatial8dSpeedHz = (p.readSafely(Keys.SPATIAL_8D_SPEED_HZ) ?: 0.15f).coerceIn(0.02f, 0.80f),
                 spatial8dIntensity = (p.readSafely(Keys.SPATIAL_8D_INTENSITY) ?: 0.80f).coerceIn(0f, 1f),
-                spatial8dRoomMix = (p.readSafely(Keys.SPATIAL_8D_ROOM_MIX) ?: 0.35f).coerceIn(0f, 1f),
+                spatial8dRoomMix = (p.readSafely(Keys.SPATIAL_8D_ROOM_MIX) ?: 0.20f).coerceIn(0f, 1f),
+                spatial8dTrajectoryMode = (p.readSafely(Keys.SPATIAL_8D_TRAJECTORY_MODE) ?: 1).coerceIn(1, 4),
+                spatial8dElevationDeg = (p.readSafely(Keys.SPATIAL_8D_ELEVATION_DEG) ?: 0f).coerceIn(-45f, 90f),
+                spatial8dDistanceM = (p.readSafely(Keys.SPATIAL_8D_DISTANCE_M) ?: 1.5f).coerceIn(0.5f, 10f),
+                spatial8dVocalLock = (p.readSafely(Keys.SPATIAL_8D_VOCAL_LOCK) ?: 0.30f).coerceIn(0f, 1f),
+                spatial8dBassAnchorEnabled = p.readSafely(Keys.SPATIAL_8D_BASS_ANCHOR_ENABLED) ?: true,
+                spatial8dBassCutoffHz = (p.readSafely(Keys.SPATIAL_8D_BASS_CUTOFF_HZ) ?: 120f).coerceIn(60f, 200f),
+                spatial8dRoomPreset = (p.readSafely(Keys.SPATIAL_8D_ROOM_PRESET) ?: 0).coerceIn(0, 2),
+                spatial8dCrossfeed = (p.readSafely(Keys.SPATIAL_8D_CROSSFEED) ?: 0f).coerceIn(0f, 1f),
+                spatial8dBpm = (p.readSafely(Keys.SPATIAL_8D_BPM) ?: 120f).coerceIn(40f, 300f),
+                spatial8dBpmSyncEnabled = p.readSafely(Keys.SPATIAL_8D_BPM_SYNC_ENABLED) ?: false,
+                spatial8dBeatsPerOrbit = (p.readSafely(Keys.SPATIAL_8D_BEATS_PER_ORBIT) ?: 4f).coerceIn(0.25f, 16f),
+                spatial8dArcDeg = (p.readSafely(Keys.SPATIAL_8D_ARC_DEG) ?: 90f).coerceIn(10f, 180f),
+                spatial8dManualAzimuthDeg = (p.readSafely(Keys.SPATIAL_8D_MANUAL_AZIMUTH_DEG) ?: 0f).coerceIn(-180f, 180f),
+                spatialHeadTrackingEnabled = p.readSafely(Keys.SPATIAL_HEAD_TRACKING_ENABLED) ?: false,
+                spatialHrtfBackendEnabled = p.readSafely(Keys.SPATIAL_HRTF_BACKEND_ENABLED) ?: false,
+                spatialHrtfProfileName = p.readSafely(Keys.SPATIAL_HRTF_PROFILE_NAME) ?: "",
+                spatial8dPresetsJson = p.readSafely(Keys.SPATIAL_8D_PRESETS_JSON) ?: "",
                 stereoWidth = (p.readSafely(Keys.STEREO_WIDTH) ?: 1.0f).coerceIn(0.5f, 1.5f),
                 channelBalanceDb = (p.readSafely(Keys.CHANNEL_BALANCE_DB) ?: 0f).coerceIn(-6f, 6f),
                 nightModeEnabled = p.readSafely(Keys.NIGHT_MODE_ENABLED) ?: false,
@@ -1312,15 +1366,47 @@ class SettingsPreferences @Inject constructor(
         speedHz: Float,
         intensity: Float,
         roomMix: Float,
+        trajectoryMode: Int = 1,
+        elevationDeg: Float = 0f,
+        distanceM: Float = 1.5f,
+        vocalLock: Float = 0.30f,
+        bassAnchorEnabled: Boolean = true,
+        bassCutoffHz: Float = 120f,
+        roomPreset: Int = 0,
+        crossfeed: Float = 0f,
+        bpm: Float = 120f,
+        bpmSyncEnabled: Boolean = false,
+        beatsPerOrbit: Float = 4f,
+        arcDeg: Float = 90f,
+        manualAzimuthDeg: Float = 0f,
+        headTrackingEnabled: Boolean = false,
+        hrtfBackendEnabled: Boolean = false,
+        hrtfProfileName: String = "",
+        presetsJson: String? = null,
     ) {
-        val safeSpeed = if (speedHz.isFinite()) speedHz.coerceIn(0.02f, 0.80f) else 0.15f
-        val safeIntensity = if (intensity.isFinite()) intensity.coerceIn(0f, 1f) else 0.80f
-        val safeRoom = if (roomMix.isFinite()) roomMix.coerceIn(0f, 1f) else 0.35f
+        fun safe(v: Float, fallback: Float) = if (v.isFinite()) v else fallback
         dataStore.edit {
             it[Keys.SPATIAL_8D_ENABLED] = enabled
-            it[Keys.SPATIAL_8D_SPEED_HZ] = safeSpeed
-            it[Keys.SPATIAL_8D_INTENSITY] = safeIntensity
-            it[Keys.SPATIAL_8D_ROOM_MIX] = safeRoom
+            it[Keys.SPATIAL_8D_SPEED_HZ] = safe(speedHz, 0.15f).coerceIn(0.02f, 1.0f)
+            it[Keys.SPATIAL_8D_INTENSITY] = safe(intensity, 0.80f).coerceIn(0f, 1f)
+            it[Keys.SPATIAL_8D_ROOM_MIX] = safe(roomMix, 0.20f).coerceIn(0f, 1f)
+            it[Keys.SPATIAL_8D_TRAJECTORY_MODE] = trajectoryMode.coerceIn(1, 4)
+            it[Keys.SPATIAL_8D_ELEVATION_DEG] = safe(elevationDeg, 0f).coerceIn(-45f, 90f)
+            it[Keys.SPATIAL_8D_DISTANCE_M] = safe(distanceM, 1.5f).coerceIn(0.5f, 10f)
+            it[Keys.SPATIAL_8D_VOCAL_LOCK] = safe(vocalLock, 0.30f).coerceIn(0f, 1f)
+            it[Keys.SPATIAL_8D_BASS_ANCHOR_ENABLED] = bassAnchorEnabled
+            it[Keys.SPATIAL_8D_BASS_CUTOFF_HZ] = safe(bassCutoffHz, 120f).coerceIn(60f, 200f)
+            it[Keys.SPATIAL_8D_ROOM_PRESET] = roomPreset.coerceIn(0, 2)
+            it[Keys.SPATIAL_8D_CROSSFEED] = safe(crossfeed, 0f).coerceIn(0f, 1f)
+            it[Keys.SPATIAL_8D_BPM] = safe(bpm, 120f).coerceIn(40f, 300f)
+            it[Keys.SPATIAL_8D_BPM_SYNC_ENABLED] = bpmSyncEnabled
+            it[Keys.SPATIAL_8D_BEATS_PER_ORBIT] = safe(beatsPerOrbit, 4f).coerceIn(0.25f, 16f)
+            it[Keys.SPATIAL_8D_ARC_DEG] = safe(arcDeg, 90f).coerceIn(10f, 180f)
+            it[Keys.SPATIAL_8D_MANUAL_AZIMUTH_DEG] = safe(manualAzimuthDeg, 0f).coerceIn(-180f, 180f)
+            it[Keys.SPATIAL_HEAD_TRACKING_ENABLED] = headTrackingEnabled
+            it[Keys.SPATIAL_HRTF_BACKEND_ENABLED] = hrtfBackendEnabled
+            it[Keys.SPATIAL_HRTF_PROFILE_NAME] = hrtfProfileName
+            if (presetsJson != null) it[Keys.SPATIAL_8D_PRESETS_JSON] = presetsJson
         }
     }
 

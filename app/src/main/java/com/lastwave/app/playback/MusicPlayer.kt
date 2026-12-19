@@ -640,23 +640,112 @@ class MusicPlayer @Inject constructor(
         speedHz: Float = spatial8dStage.config.value.speedHz,
         intensity: Float = spatial8dStage.config.value.intensity,
         roomMix: Float = spatial8dStage.config.value.roomMix,
+        trajectoryMode: com.lastwave.app.spatial.SpatialTrajectoryMode = spatial8dStage.config.value.trajectoryMode,
+        elevationDeg: Float = spatial8dStage.config.value.elevationDeg,
+        distanceM: Float = spatial8dStage.config.value.distanceM,
+        vocalLock: Float = spatial8dStage.config.value.vocalLock,
+        bassAnchorEnabled: Boolean = spatial8dStage.config.value.bassAnchorEnabled,
+        bassCutoffHz: Float = spatial8dStage.config.value.bassCutoffHz,
+        roomPreset: com.lastwave.app.spatial.SpatialRoomPreset = spatial8dStage.config.value.roomPreset,
+        crossfeed: Float = spatial8dStage.config.value.crossfeed,
+        bpm: Float = spatial8dStage.config.value.bpm,
+        bpmSyncEnabled: Boolean = spatial8dStage.config.value.bpmSyncEnabled,
+        beatsPerOrbit: Float = spatial8dStage.config.value.beatsPerOrbit,
+        arcDeg: Float = spatial8dStage.config.value.arcDeg,
+        manualAzimuthDeg: Float = spatial8dStage.config.value.manualAzimuthDeg,
+        hrtfBackendEnabled: Boolean = spatial8dStage.config.value.hrtfBackendEnabled,
     ) {
         val next = com.lastwave.app.spatial.Spatial8dConfig(
             enabled = enabled,
-            speedHz = speedHz.coerceIn(0.02f, 0.80f),
+            speedHz = speedHz.coerceIn(0.02f, 1.0f),
             intensity = intensity.coerceIn(0f, 1f),
             roomMix = roomMix.coerceIn(0f, 1f),
+            trajectoryMode = trajectoryMode,
+            elevationDeg = com.lastwave.app.spatial.SpatialTrajectory.clampElevationDeg(elevationDeg),
+            distanceM = com.lastwave.app.spatial.SpatialTrajectory.clampDistanceM(distanceM),
+            vocalLock = vocalLock.coerceIn(0f, 1f),
+            bassAnchorEnabled = bassAnchorEnabled,
+            bassCutoffHz = bassCutoffHz.coerceIn(60f, 200f),
+            roomPreset = roomPreset,
+            crossfeed = crossfeed.coerceIn(0f, 1f),
+            bpm = bpm.coerceIn(40f, 300f),
+            bpmSyncEnabled = bpmSyncEnabled,
+            beatsPerOrbit = beatsPerOrbit.coerceIn(0.25f, 16f),
+            arcDeg = arcDeg.coerceIn(10f, 180f),
+            manualAzimuthDeg = manualAzimuthDeg.coerceIn(-180f, 180f),
+            hrtfBackendEnabled = hrtfBackendEnabled,
         )
         spatial8dStage.setConfig(next)
+        persistSpatialConfig(
+            headTrackingEnabled = latestPlaybackSettings.spatialHeadTrackingEnabled,
+            hrtfProfileName = latestPlaybackSettings.spatialHrtfProfileName,
+            presetsJson = null,
+        )
+    }
+
+    private fun persistSpatialConfig(
+        headTrackingEnabled: Boolean,
+        hrtfProfileName: String,
+        presetsJson: String?,
+    ) {
+        val cfg = spatial8dStage.config.value
         applicationScope.launch {
             settingsPreferences.setSpatial8d(
-                enabled = next.enabled,
-                speedHz = next.speedHz,
-                intensity = next.intensity,
-                roomMix = next.roomMix,
+                enabled = cfg.enabled,
+                speedHz = cfg.speedHz,
+                intensity = cfg.intensity,
+                roomMix = cfg.roomMix,
+                trajectoryMode = cfg.trajectoryMode.nativeMode,
+                elevationDeg = cfg.elevationDeg,
+                distanceM = cfg.distanceM,
+                vocalLock = cfg.vocalLock,
+                bassAnchorEnabled = cfg.bassAnchorEnabled,
+                bassCutoffHz = cfg.bassCutoffHz,
+                roomPreset = cfg.roomPreset.nativePreset,
+                crossfeed = cfg.crossfeed,
+                bpm = cfg.bpm,
+                bpmSyncEnabled = cfg.bpmSyncEnabled,
+                beatsPerOrbit = cfg.beatsPerOrbit,
+                arcDeg = cfg.arcDeg,
+                manualAzimuthDeg = cfg.manualAzimuthDeg,
+                headTrackingEnabled = headTrackingEnabled,
+                hrtfBackendEnabled = cfg.hrtfBackendEnabled,
+                hrtfProfileName = hrtfProfileName,
+                presetsJson = presetsJson,
             )
         }
     }
+
+    /** Persists the named-preset library JSON without touching DSP params. */
+    fun setSpatialPresetsJson(json: String) {
+        persistSpatialConfig(
+            headTrackingEnabled = latestPlaybackSettings.spatialHeadTrackingEnabled,
+            hrtfProfileName = latestPlaybackSettings.spatialHrtfProfileName,
+            presetsJson = json,
+        )
+    }
+
+    fun setSpatialHeadTrackingEnabled(enabled: Boolean) {
+        persistSpatialConfig(
+            headTrackingEnabled = enabled,
+            hrtfProfileName = latestPlaybackSettings.spatialHrtfProfileName,
+            presetsJson = null,
+        )
+    }
+
+    fun setSpatialHrtfProfileName(name: String) {
+        persistSpatialConfig(
+            headTrackingEnabled = latestPlaybackSettings.spatialHeadTrackingEnabled,
+            hrtfProfileName = name,
+            presetsJson = null,
+        )
+    }
+
+    /** Native 8D telemetry snapshot for the signal-path UI; null without native. */
+    fun spatialTelemetry(): SpatialTelemetry? = nativeAudioEngine.get().getSpatial8dTelemetry()
+
+    /** Drops any custom HRIR grid; the built-in analytical model takes over. */
+    fun clearSpatialHrtf() = nativeAudioEngine.get().clearSpatialHrtf()
 
     /** Measured spectral verdicts by track key (feature 1); process-lifetime cache. */
     private val spectralVerdicts = java.util.concurrent.ConcurrentHashMap<String, SpectralJudgement>()
@@ -2996,6 +3085,20 @@ class MusicPlayer @Inject constructor(
                         speedHz = settings.spatial8dSpeedHz,
                         intensity = settings.spatial8dIntensity,
                         roomMix = settings.spatial8dRoomMix,
+                        trajectoryMode = com.lastwave.app.spatial.SpatialTrajectoryMode.fromNativeMode(settings.spatial8dTrajectoryMode),
+                        elevationDeg = settings.spatial8dElevationDeg,
+                        distanceM = settings.spatial8dDistanceM,
+                        vocalLock = settings.spatial8dVocalLock,
+                        bassAnchorEnabled = settings.spatial8dBassAnchorEnabled,
+                        bassCutoffHz = settings.spatial8dBassCutoffHz,
+                        roomPreset = com.lastwave.app.spatial.SpatialRoomPreset.fromNativePreset(settings.spatial8dRoomPreset),
+                        crossfeed = settings.spatial8dCrossfeed,
+                        bpm = settings.spatial8dBpm,
+                        bpmSyncEnabled = settings.spatial8dBpmSyncEnabled,
+                        beatsPerOrbit = settings.spatial8dBeatsPerOrbit,
+                        arcDeg = settings.spatial8dArcDeg,
+                        manualAzimuthDeg = settings.spatial8dManualAzimuthDeg,
+                        hrtfBackendEnabled = settings.spatialHrtfBackendEnabled,
                     )
                 )
                 crossfadeEnabled = settings.crossfadeEnabled

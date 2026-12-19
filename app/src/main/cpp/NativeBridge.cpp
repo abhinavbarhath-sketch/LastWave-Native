@@ -228,6 +228,36 @@ Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatial8d(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatial8dEx(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jint mode,
+    jfloat azimuthDeg,
+    jfloat speedHz,
+    jfloat intensity,
+    jfloat roomMix,
+    jint backend,
+    jfloat elevationDeg,
+    jfloat distanceM,
+    jfloat vocalLock,
+    jboolean bassAnchor,
+    jfloat bassCutoffHz,
+    jint roomPreset,
+    jfloat crossfeed,
+    jfloat bpm,
+    jboolean bpmSync,
+    jfloat beatsPerOrbit,
+    jfloat arcDeg) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastSpatial8dEx(
+        mode, azimuthDeg, speedHz, intensity, roomMix, backend,
+        elevationDeg, distanceM, vocalLock, bassAnchor == JNI_TRUE,
+        bassCutoffHz, roomPreset, crossfeed, bpm, bpmSync == JNI_TRUE,
+        beatsPerOrbit, arcDeg);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatial8dHeadYaw(
     JNIEnv*,
     jobject,
@@ -235,6 +265,65 @@ Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatial8dHeadYaw(
     jfloat yawDeg) {
     if (fromHandle(handle) == nullptr) return;
     lastwave::audio::DspProcessor::broadcastSpatial8dHeadYaw(yawDeg);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatial8dHeadTracking(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jfloat yawDeg,
+    jfloat pitchDeg,
+    jfloat rollDeg) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastSpatial8dHeadTracking(
+        yawDeg, pitchDeg, rollDeg);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeLoadSpatialHrtf(
+    JNIEnv* env,
+    jobject,
+    jlong handle,
+    jfloatArray azimuthsDeg,
+    jfloatArray elevationsDeg,
+    jfloatArray firL,
+    jfloatArray firR,
+    jint taps) {
+    if (fromHandle(handle) == nullptr || azimuthsDeg == nullptr ||
+        elevationsDeg == nullptr || firL == nullptr || firR == nullptr ||
+        taps <= 0 || taps > 512) {
+        return JNI_FALSE;
+    }
+    const jsize dirs = env->GetArrayLength(azimuthsDeg);
+    if (dirs <= 0 || dirs > 1024 ||
+        env->GetArrayLength(elevationsDeg) != dirs ||
+        env->GetArrayLength(firL) != dirs * taps ||
+        env->GetArrayLength(firR) != dirs * taps) {
+        return JNI_FALSE;
+    }
+    std::vector<float> azBuf(static_cast<std::size_t>(dirs));
+    std::vector<float> elBuf(static_cast<std::size_t>(dirs));
+    std::vector<float> firLBuf(static_cast<std::size_t>(dirs) * static_cast<std::size_t>(taps));
+    std::vector<float> firRBuf(static_cast<std::size_t>(dirs) * static_cast<std::size_t>(taps));
+    env->GetFloatArrayRegion(azimuthsDeg, 0, dirs, azBuf.data());
+    env->GetFloatArrayRegion(elevationsDeg, 0, dirs, elBuf.data());
+    env->GetFloatArrayRegion(firL, 0, static_cast<jsize>(firLBuf.size()), firLBuf.data());
+    env->GetFloatArrayRegion(firR, 0, static_cast<jsize>(firRBuf.size()), firRBuf.data());
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return lastwave::audio::DspProcessor::broadcastLoadSpatialHrtfGrid(
+        azBuf.data(), elBuf.data(), firLBuf.data(), firRBuf.data(),
+        static_cast<std::size_t>(dirs), static_cast<std::size_t>(taps))
+        ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeClearSpatialHrtf(
+    JNIEnv*,
+    jobject,
+    jlong handle) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastClearSpatialHrtf();
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -257,9 +346,12 @@ Java_com_lastwave_app_playback_NativeAudioEngine_nativeGetSpatial8dState(
         env->GetArrayLength(outState) < 5) {
         return JNI_FALSE;
     }
-    std::array<float, 5> buf{};
+    // 20-float telemetry layout (see DspProcessor::readSpatial8dState);
+    // legacy callers with 5-float buffers keep indices 0..4.
+    std::array<float, 20> buf{};
     const bool ok = lastwave::audio::DspProcessor::broadcastReadSpatial8dState(buf.data(), buf.size());
-    env->SetFloatArrayRegion(outState, 0, static_cast<jsize>(buf.size()), buf.data());
+    const jsize writable = std::min<jsize>(env->GetArrayLength(outState), static_cast<jsize>(buf.size()));
+    env->SetFloatArrayRegion(outState, 0, writable, buf.data());
     if (env->ExceptionCheck()) return JNI_FALSE;
     return ok ? JNI_TRUE : JNI_FALSE;
 }
