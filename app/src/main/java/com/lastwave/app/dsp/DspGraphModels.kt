@@ -67,6 +67,11 @@ data class DspChainPreset(
     val pan: Float = 0f,
     val voiceIsolationAmount: Float = 0.5f,
     val voiceIsolationMode: Int = 0,
+    /** Binaural 8D: 0 = off, 1 = orbit, 2 = static azimuth (node 16 gates it). */
+    val spatialMode: Int = 0,
+    val spatialAzimuthDeg: Float = 0f,
+    val spatialSpeedHz: Float = 0.15f,
+    val spatialRoomMix: Float = 0.35f,
 ) {
     fun clamped(): DspChainPreset = copy(
         schemaVersion = CURRENT_SCHEMA_VERSION,
@@ -93,6 +98,10 @@ data class DspChainPreset(
         pan = pan.coerceIn(-1f, 1f),
         voiceIsolationAmount = voiceIsolationAmount.coerceIn(0f, 1f),
         voiceIsolationMode = voiceIsolationMode.coerceIn(0, 1),
+        spatialMode = spatialMode.coerceIn(0, 2),
+        spatialAzimuthDeg = spatialAzimuthDeg.coerceIn(-180f, 180f),
+        spatialSpeedHz = spatialSpeedHz.coerceIn(0.02f, 0.80f),
+        spatialRoomMix = spatialRoomMix.coerceIn(0f, 1f),
     )
 
     companion object {
