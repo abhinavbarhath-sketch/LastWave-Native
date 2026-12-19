@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +64,17 @@ import kotlinx.coroutines.launch
  * meaningful per-frame progress, so [onBack] still fires correctly — just
  * without the scale/round animation playing first.
  */
+/**
+ * True while the full player overlay covers the navigation content. The
+ * player host only stops *drawing* the covered content — underlying
+ * destinations stay composed, so their back handlers would otherwise
+ * claim a press meant for the player and pop the screen underneath it
+ * while the player stays open (#1032). [PredictiveBackScreen] reads
+ * this and disables itself while covered; the player's own handler is
+ * provided outside this local and is unaffected.
+ */
+val LocalBackCoveredByPlayer = staticCompositionLocalOf { false }
+
 @Composable
 fun PredictiveBackScreen(
     onBack: () -> Unit,
@@ -89,7 +101,10 @@ fun PredictiveBackScreen(
     // pops that skipped destinations, or presses that appeared to do
     // nothing) — see the detail screens, whose toolbar buttons still pop
     // directly while the gesture path lives here.
-    PredictiveBackHandler(enabled = enabled) { backEvents ->
+    // While the full player covers this screen, the press belongs to the
+    // player (#1032): stay enabled=false so the dispatcher never sees us.
+    val coveredByPlayer = LocalBackCoveredByPlayer.current
+    PredictiveBackHandler(enabled = enabled && !coveredByPlayer) { backEvents ->
         resetJob?.cancelAndJoin()
         resetJob = null
         try {
