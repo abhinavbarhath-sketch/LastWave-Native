@@ -7,6 +7,7 @@ import com.lastwave.app.data.model.AuthState
 import com.lastwave.app.data.network.LastFmApiService
 import com.lastwave.app.data.network.LastFmErrors
 import com.lastwave.app.data.network.LastFmException
+import com.lastwave.app.data.network.lastFmBodyText
 import com.lastwave.app.data.network.LastFmSigner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -94,7 +95,7 @@ class AuthRepository @Inject constructor(
             val sig = LastFmSigner.sign(signParams, apiSecret)
             val body = signParams + mapOf("api_sig" to sig, "format" to "json")
             val response = api.post(body)
-            val text = response.body()?.string() ?: throw LastFmException("Empty response from Last.fm")
+            val text = response.lastFmBodyText() ?: throw LastFmException("Last.fm HTTP ${response.code()}")
             val parsed = json.parseToJsonElement(text).jsonObject
             val errorCode = (parsed["error"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull
             if (errorCode != null) {
@@ -163,7 +164,7 @@ class AuthRepository @Inject constructor(
                     "format" to "json",
                 )
             )
-            val body = response.body()?.string() ?: throw LastFmException("Empty response from Last.fm")
+            val body = response.lastFmBodyText() ?: throw LastFmException("Last.fm HTTP ${response.code()}")
             val parsed = json.parseToJsonElement(body).jsonObject
             val errorCode = (parsed["error"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull
             if (errorCode != null) {
@@ -225,7 +226,7 @@ class AuthRepository @Inject constructor(
             val sig = LastFmSigner.sign(signParams, session.apiSecret)
             val body = signParams + mapOf("api_sig" to sig, "format" to "json")
             val response = api.post(body)
-            val text = response.body()?.string() ?: return SessionKeyResult.Failed("Empty response from Last.fm")
+            val text = response.lastFmBodyText() ?: return SessionKeyResult.Failed("Last.fm HTTP ${response.code()}")
             val parsed = json.parseToJsonElement(text).jsonObject
             val errorCode = (parsed["error"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull
             if (errorCode != null) {
@@ -291,7 +292,7 @@ class AuthRepository @Inject constructor(
             val sig = LastFmSigner.sign(signParams, session.apiSecret)
             val body = signParams + mapOf("api_sig" to sig, "format" to "json")
             val response = api.post(body)
-            val text = response.body()?.string() ?: return DeleteScrobbleResult.Failed("Empty response from Last.fm")
+            val text = response.lastFmBodyText() ?: return DeleteScrobbleResult.Failed("Last.fm HTTP ${response.code()}")
             val parsed = json.parseToJsonElement(text).let { it as? JsonObject }
             val error = parsed?.get("error")
             if (error != null) {
