@@ -212,6 +212,59 @@ Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetCrossfeedTopology(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatial8d(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jint mode,
+    jfloat azimuthDeg,
+    jfloat speedHz,
+    jfloat intensity,
+    jfloat roomMix,
+    jint backend) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastSpatial8d(
+        mode, azimuthDeg, speedHz, intensity, roomMix, backend);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatial8dHeadYaw(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jfloat yawDeg) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastSpatial8dHeadYaw(yawDeg);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatial8dSourceSpatial(
+    JNIEnv*,
+    jobject,
+    jlong handle,
+    jboolean spatial) {
+    if (fromHandle(handle) == nullptr) return;
+    lastwave::audio::DspProcessor::broadcastSpatial8dSourceSpatial(spatial == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeGetSpatial8dState(
+    JNIEnv* env,
+    jobject,
+    jlong handle,
+    jfloatArray outState) {
+    if (fromHandle(handle) == nullptr || outState == nullptr ||
+        env->GetArrayLength(outState) < 5) {
+        return JNI_FALSE;
+    }
+    std::array<float, 5> buf{};
+    const bool ok = lastwave::audio::DspProcessor::broadcastReadSpatial8dState(buf.data(), buf.size());
+    env->SetFloatArrayRegion(outState, 0, static_cast<jsize>(buf.size()), buf.data());
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetPreampTrimDb(
     JNIEnv*,
     jobject,

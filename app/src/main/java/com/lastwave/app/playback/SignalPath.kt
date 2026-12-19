@@ -106,6 +106,20 @@ data class SignalPathInput(
     val lossyBtGuardActive: Boolean = false,
     /** Measured dBTP headroom under the loudness ceiling (feature 5); null = unmeasured. */
     val truePeakHeadroomDb: Float? = null,
+    /** Native 8D spatial state for the verdict row (Spatial8DNode). */
+    val spatial8dRequested: Boolean = false,
+    val spatial8dActive: Boolean = false,
+    /** 0 = off, 1 = orbit, 2 = static azimuth. */
+    val spatial8dMode: Int = 0,
+    val spatial8dAzimuthDeg: Float = 0f,
+    val spatial8dSpeedHz: Float = 0.15f,
+    val spatial8dIntensity: Float = 0.80f,
+    /** 0 = analytical, 1 = measured-HRTF FIR. */
+    val spatial8dBackend: Int = 0,
+    /** True for platform-owned spatial sources (Atmos/JOC): 8D force-bypassed. */
+    val spatial8dVetoed: Boolean = false,
+    /** True when the native engine handle is unavailable (8D cannot run). */
+    val spatial8dNativeUnavailable: Boolean = false,
 )
 
 /**
@@ -156,6 +170,8 @@ data class SignalPathReport(
     val volumeMode: String = "Software Volume",
     val volumeDetail: String = "0.0 dB",
     val dspSummary: String = "Float32 / PCM",
+    /** Plain-language 8D state appended to the DSP summary line; "" when off. */
+    val spatial8dSummary: String = "",
     val fidelityScore: Int = 100,
     val dspScore: String = "—",
     val bluetoothCodec: BluetoothCodecInfo? = null,
@@ -311,6 +327,59 @@ fun evaluateSignalPath(i: SignalPathInput): SignalPathReport {
         checks += PathCheck(
             R.string.signal_label_autoeq,
             R.string.signal_detail_autoeq,
+            passed = false,
+        )
+    }
+
+    // 3b2 — 8D spatial (native Spatial8DNode). Actively rendering samples
+    // fails the purity checks like any other DSP; off/bypassed/vetoed leaves
+    // the signal untouched and passes. Placed after the DSP check so the
+    // generic DSP failure still surfaces first on processed routes.
+    if (i.spatial8dNativeUnavailable && i.spatial8dRequested) {
+        checks += PathCheck(
+            R.string.signal_label_spatial8d,
+            R.string.signal_detail_spatial8d_unavailable,
+            passed = false,
+        )
+    } else if (!i.spatial8dRequested) {
+        checks += PathCheck(
+            R.string.signal_label_spatial8d,
+            R.string.signal_detail_spatial8d_off,
+            passed = true,
+        )
+    } else if (i.spatial8dVetoed) {
+        checks += PathCheck(
+            R.string.signal_label_spatial8d,
+            R.string.signal_detail_spatial8d_vetoed,
+            passed = true,
+        )
+    } else if (!i.spatial8dActive) {
+        checks += PathCheck(
+            R.string.signal_label_spatial8d,
+            R.string.signal_detail_spatial8d_bypassed,
+            passed = true,
+        )
+    } else if (i.spatial8dBackend == 1) {
+        checks += PathCheck(
+            R.string.signal_label_spatial8d,
+            R.string.signal_detail_spatial8d_fir,
+            passed = false,
+        )
+    } else if (i.spatial8dMode == 2) {
+        checks += PathCheck(
+            R.string.signal_label_spatial8d,
+            R.string.signal_detail_spatial8d_static,
+            listOf(Math.round(i.spatial8dAzimuthDeg)),
+            passed = false,
+        )
+    } else {
+        checks += PathCheck(
+            R.string.signal_label_spatial8d,
+            R.string.signal_detail_spatial8d_orbit,
+            listOf(
+                String.format(java.util.Locale.ROOT, "%.2f", i.spatial8dSpeedHz),
+                Math.round(i.spatial8dIntensity * 100f),
+            ),
             passed = false,
         )
     }
@@ -662,11 +731,21 @@ private fun finishReport(
         }
     }
 
-    val dspSum = if (i.dspBypassEnabled && !i.crossfadeMixing && i.speed == 1f) {
+    val spatialSum = when {
+        !i.spatial8dRequested -> ""
+        i.spatial8dNativeUnavailable -> "8D unavailable"
+        i.spatial8dVetoed -> "8D bypassed (spatial source)"
+        !i.spatial8dActive -> "8D bypassed (route)"
+        i.spatial8dBackend == 1 -> "8D HRTF"
+        i.spatial8dMode == 2 -> "8D static ${Math.round(i.spatial8dAzimuthDeg)}°"
+        else -> "8D orbit " + String.format(java.util.Locale.ROOT, "%.2f", i.spatial8dSpeedHz) + " Hz"
+    }
+    val dspBase = if (i.dspBypassEnabled && !i.crossfadeMixing && i.speed == 1f) {
         "Float64/Float32 • No DSP"
     } else {
         "Float32 • Active DSP"
     }
+    val dspSum = if (spatialSum.isEmpty()) dspBase else "$dspBase • $spatialSum"
 
     val fidelity = when {
         isBp -> 100
@@ -728,6 +807,7 @@ private fun finishReport(
         volumeMode = volMode,
         volumeDetail = volDetail,
         dspSummary = dspSum,
+        spatial8dSummary = spatialSum,
         fidelityScore = fidelity,
         dspScore = dspScore,
         bluetoothCodec = i.bluetoothCodec,

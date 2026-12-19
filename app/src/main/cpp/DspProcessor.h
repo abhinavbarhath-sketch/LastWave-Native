@@ -33,6 +33,7 @@
 #include "DspGraph.h"
 #include "DynamicsNodes.h"
 #include "ParametricEq.h"
+#include "Spatial8DNode.h"
 #include "VdcParser.h"
 
 namespace lastwave::audio {
@@ -80,6 +81,19 @@ public:
 
     void setCrossfeed(bool enabled, float intensity) noexcept;
     void setCrossfeedTopology(int topology) noexcept;
+    // Binaural 8D spatializer: mode 0 = off, 1 = orbit, 2 = static azimuth.
+    // Runs even under the bit-perfect compat flag (the ParametricEq
+    // precedent: the user asked for it), never on raw direct routes where
+    // this processor is not invoked at all.
+    void setSpatial8d(
+        int mode, float azimuthDeg, float speedHz, float intensity,
+        float roomMix, int backend) noexcept;
+    void setSpatial8dHeadYaw(float yawDeg) noexcept;
+    // Internal veto: true while the current source is multichannel spatial
+    // content (Atmos/JOC) that the platform/OS spatializer owns.
+    void setSpatial8dSourceSpatial(bool spatial) noexcept;
+    // [azimuthDeg, backend, active, lastBlockCpuUs, currentWet]
+    bool readSpatial8dState(float* out, std::size_t count) noexcept;
     void setStereoWidth(float width) noexcept;
     void setChannelBalance(float balanceDb) noexcept;
     void setNightMode(bool enabled) noexcept;
@@ -129,6 +143,12 @@ public:
     static void broadcastClarityAtmosBypass(bool bypass);
     static void broadcastCrossfeed(bool enabled, float intensity);
     static void broadcastCrossfeedTopology(int topology);
+    static void broadcastSpatial8d(
+        int mode, float azimuthDeg, float speedHz, float intensity,
+        float roomMix, int backend);
+    static void broadcastSpatial8dHeadYaw(float yawDeg);
+    static void broadcastSpatial8dSourceSpatial(bool spatial);
+    static bool broadcastReadSpatial8dState(float* out, std::size_t count);
     static void broadcastStereoWidth(float width);
     static void broadcastChannelBalance(float balanceDb);
     static void broadcastNightMode(bool enabled);
@@ -380,6 +400,18 @@ private:
     std::array<float, 256> cfDelayR_{};
     std::size_t cfDelayWrite_{0};
 
+    Spatial8DNode spatial8d_{};
+    std::atomic<int> targetSpatialMode_{0};
+    std::atomic<float> targetSpatialAzimuthDeg_{0.0F};
+    std::atomic<float> targetSpatialSpeedHz_{0.15F};
+    std::atomic<float> targetSpatialIntensity_{0.80F};
+    std::atomic<float> targetSpatialRoomMix_{0.35F};
+    std::atomic<int> targetSpatialBackend_{0};
+    std::atomic<float> targetSpatialHeadYawDeg_{0.0F};
+    std::atomic<bool> targetSpatialSourceSpatial_{false};
+    bool spatialChainActive_{false};
+    std::atomic<float> spatialLastCpuUs_{0.0F};
+
     std::atomic<float> targetStereoWidth_{1.0F};
     float currentStereoWidth_{1.0F};
 
@@ -453,6 +485,10 @@ private:
     std::array<float, kSpectrumBandCount> analyzerEnv_{};
 
     void reconfigureCrossfeed(int topology, float intensity) noexcept;
+
+    // Loads the per-block spatial parameter block. `wetTarget` is gated by
+    // the caller (mode, spatial-source veto, A/B bypass already applied).
+    [[nodiscard]] Spatial8DParams loadSpatialParams(float wetTarget) const noexcept;
 
     void updateTelemetry(const float* samples, std::int32_t frameCount, std::int32_t channelCount, float reductionDb) noexcept;
 

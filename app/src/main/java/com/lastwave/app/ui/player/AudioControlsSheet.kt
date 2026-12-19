@@ -890,6 +890,7 @@ internal fun AudioControlsSheet(
                                                 setChannelMode(0)
                                                 setPolarityInvert(false)
                                             }
+                                            player.resetSpatial8dToDefault()
                                         }
                                     },
                                 contentAlignment = Alignment.Center,
@@ -1095,7 +1096,7 @@ internal fun AudioControlsSheet(
                         Column(Modifier.weight(1f)) {
                             Text("8D Sound Experience", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
-                                if (misc.isBitPerfectEnabled) "Bypassed while Bit-Perfect is active" else "360° head-orbiting binaural audio",
+                                if (misc.isBitPerfectEnabled) "Bypassed on raw Bit-Perfect routes" else "360° head-orbiting binaural audio",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1112,6 +1113,63 @@ internal fun AudioControlsSheet(
                         var intensity by remember(misc.spatial8dIntensity) { mutableFloatStateOf(misc.spatial8dIntensity) }
                         var roomMix by remember(misc.spatial8dRoomMix) { mutableFloatStateOf(misc.spatial8dRoomMix) }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            var azimuthDeg by remember(misc.spatial8dAzimuthDeg) { mutableFloatStateOf(misc.spatial8dAzimuthDeg) }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                FilterChip(
+                                    selected = misc.spatial8dMode == 1,
+                                    onClick = {
+                                        player.updateSpatial8d(enabled = true, mode = 1, azimuthDeg = azimuthDeg)
+                                    },
+                                    label = { Text("Orbit", style = MaterialTheme.typography.labelSmall) },
+                                )
+                                FilterChip(
+                                    selected = misc.spatial8dMode == 2,
+                                    onClick = {
+                                        player.updateSpatial8d(enabled = true, mode = 2, azimuthDeg = azimuthDeg)
+                                    },
+                                    label = { Text("Static", style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
+                            if (misc.spatial8dMode == 2) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    listOf(
+                                        "Front" to 0f,
+                                        "Left" to -90f,
+                                        "Right" to 90f,
+                                        "Back" to 180f,
+                                    ).forEach { (label, presetAzimuth) ->
+                                        FilterChip(
+                                            selected = abs(azimuthDeg - presetAzimuth) < 2f,
+                                            onClick = {
+                                                azimuthDeg = presetAzimuth
+                                                player.updateSpatial8d(enabled = true, mode = 2, azimuthDeg = presetAzimuth)
+                                            },
+                                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                        )
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Azimuth", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${azimuthDeg.roundToInt()}°", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                }
+                                Slider(
+                                    value = azimuthDeg,
+                                    onValueChange = { v ->
+                                        azimuthDeg = v
+                                        player.spatial8dStage.update { it.copy(enabled = true, mode = 2, azimuthDeg = v) }
+                                    },
+                                    onValueChangeFinished = {
+                                        player.updateSpatial8d(enabled = true, mode = 2, azimuthDeg = azimuthDeg)
+                                    },
+                                    valueRange = -180f..180f,
+                                )
+                            } else {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1162,6 +1220,7 @@ internal fun AudioControlsSheet(
                                 },
                                 valueRange = 0.05f..0.50f,
                             )
+                            }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Spatial Depth", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("${(intensity * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -1192,6 +1251,9 @@ internal fun AudioControlsSheet(
                                 },
                                 valueRange = 0.0f..1.0f,
                             )
+                            TextButton(onClick = { player.resetSpatial8dToDefault() }) {
+                                Text("Reset 8D Settings to Default", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
 

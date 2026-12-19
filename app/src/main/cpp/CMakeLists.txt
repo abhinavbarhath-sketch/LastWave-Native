@@ -56,6 +56,7 @@ add_library(
     DirectOutputStream.cpp
     QualcommDirectBridge.cpp
     DspProcessor.cpp
+    Spatial8DNode.cpp
     DspGraph.cpp
     ConvolverNode.cpp
     DynamicsNodes.cpp

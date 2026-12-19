@@ -21,15 +21,21 @@ class BinauralCircleViewModel @Inject constructor(
 
     fun updateSpatial8d(
         enabled: Boolean = spatial8d.value.enabled,
+        mode: Int = spatial8d.value.effectiveMode,
+        azimuthDeg: Float = spatial8d.value.azimuthDeg,
         speedHz: Float = spatial8d.value.speedHz,
         intensity: Float = spatial8d.value.intensity,
         roomMix: Float = spatial8d.value.roomMix,
     ) = player.updateSpatial8d(
         enabled = enabled,
+        mode = mode,
+        azimuthDeg = azimuthDeg,
         speedHz = speedHz,
         intensity = intensity,
         roomMix = roomMix,
     )
+
+    fun resetSpatial8d() = player.resetSpatial8dToDefault()
 
     fun previewSpatial8d(transform: (Spatial8dConfig) -> Spatial8dConfig) {
         player.spatial8dStage.update(transform)

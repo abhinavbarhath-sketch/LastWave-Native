@@ -596,18 +596,28 @@ class MusicPlayer @Inject constructor(
 
     fun updateSpatial8d(
         enabled: Boolean = spatial8dStage.config.value.enabled,
+        mode: Int = spatial8dStage.config.value.effectiveMode,
+        azimuthDeg: Float = spatial8dStage.config.value.azimuthDeg,
         speedHz: Float = spatial8dStage.config.value.speedHz,
         intensity: Float = spatial8dStage.config.value.intensity,
         roomMix: Float = spatial8dStage.config.value.roomMix,
     ) {
+        val resolvedMode = when {
+            !enabled -> 0
+            mode == 0 -> 1
+            else -> mode.coerceIn(1, 2)
+        }
         val next = com.lastwave.app.spatial.Spatial8dConfig(
-            enabled = enabled,
+            enabled = resolvedMode != 0,
+            mode = resolvedMode,
+            azimuthDeg = azimuthDeg.coerceIn(-180f, 180f),
             speedHz = speedHz.coerceIn(0.02f, 0.80f),
             intensity = intensity.coerceIn(0f, 1f),
             roomMix = roomMix.coerceIn(0f, 1f),
         )
         spatial8dStage.setConfig(next)
         applicationScope.launch {
+            settingsPreferences.setSpatial8dMode(next.mode, next.azimuthDeg)
             settingsPreferences.setSpatial8d(
                 enabled = next.enabled,
                 speedHz = next.speedHz,
@@ -615,6 +625,18 @@ class MusicPlayer @Inject constructor(
                 roomMix = next.roomMix,
             )
         }
+    }
+
+    /** Factory defaults for every 8D preference (the documented panic button). */
+    fun resetSpatial8dToDefault() {
+        updateSpatial8d(
+            enabled = false,
+            mode = 0,
+            azimuthDeg = 0f,
+            speedHz = 0.15f,
+            intensity = 0.80f,
+            roomMix = 0.35f,
+        )
     }
 
     /** Measured spectral verdicts by track key (feature 1); process-lifetime cache. */
@@ -2023,7 +2045,7 @@ class MusicPlayer @Inject constructor(
                     exclusiveUsb = if (handleAudioFocus) exclusiveUsbOutput else null,
                     internalDirect = internalDirectOutput,
                     loudness = loudnessStage,
-                    spatial8d = spatial8dStage.createProcessor(),
+                    spatial8d = spatial8dStage,
                 ).also { createdSink ->
                     createdSink.setUsbVolumeMode(
                         forceSoftware = exclusiveUsbOutput.isForceSoftwareVolume(),
@@ -2808,6 +2830,8 @@ class MusicPlayer @Inject constructor(
                 spatial8dStage.setConfig(
                     com.lastwave.app.spatial.Spatial8dConfig(
                         enabled = settings.spatial8dEnabled,
+                        mode = settings.spatial8dMode,
+                        azimuthDeg = settings.spatial8dAzimuthDeg,
                         speedHz = settings.spatial8dSpeedHz,
                         intensity = settings.spatial8dIntensity,
                         roomMix = settings.spatial8dRoomMix,

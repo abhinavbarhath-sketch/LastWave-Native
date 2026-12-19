@@ -499,12 +499,14 @@ internal fun MusicPlayer.updateBitPerfectState() {
         val primaryOk = runCatching {
             val engine = nativeAudioEngine.get()
             engine.setBitPerfect(effectiveBitPerfect)
+            engine.setSpatial8dSourceSpatial(isSpatial)
             engine.isAvailable && engine.isBitPerfectActive() == effectiveBitPerfect
         }.getOrDefault(false)
         audioEffectsEngine.setBitPerfectActive(effectiveBitPerfect)
         val secondaryOk = secondaryNativeEngine?.let { engine ->
             runCatching {
                 engine.setBitPerfect(effectiveBitPerfect)
+                engine.setSpatial8dSourceSpatial(isSpatial)
                 engine.isAvailable && engine.isBitPerfectActive() == effectiveBitPerfect
             }.getOrDefault(false)
         } ?: true
@@ -550,6 +552,9 @@ internal fun MusicPlayer.updateSystemEffectsState() {
             engines.forEach { engine ->
                 runCatching { engine.setEqualizer(false, zeros) }
                 runCatching { engine.setStudioMasterClarity(false) }
+                // 8D must go flat with the rest of the in-app DSP; pushed
+                // before the flag flips so the setter's own gate lets it through.
+                runCatching { engine.setSpatial8d(0, 0f, 0.15f, 0.80f, 0.35f, 0) }
                 engine.systemFlattened = true
             }
         } else {
@@ -567,6 +572,18 @@ internal fun MusicPlayer.updateSystemEffectsState() {
                         runCatching { engine.setStudioMasterClarity(misc.isStudioMasterClarityEnabled) }
                         runCatching { engine.setClarityPreset(ClarityPresets.fromIndex(misc.clarityPreset)) }
                         runCatching { engine.setClarityAtmosBypass(misc.clarityAtmosBypass) }
+                        // Collectors only fire on change, so re-push 8D here
+                        // like the other pref-driven DSP on unflatten.
+                        runCatching {
+                            engine.setSpatial8d(
+                                mode = misc.spatial8dMode,
+                                azimuthDeg = misc.spatial8dAzimuthDeg,
+                                speedHz = misc.spatial8dSpeedHz,
+                                intensity = misc.spatial8dIntensity,
+                                roomMix = misc.spatial8dRoomMix,
+                                backend = 0,
+                            )
+                        }
                     }
                 }
             }
