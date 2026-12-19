@@ -608,7 +608,9 @@ class SettingsPreferences @Inject constructor(
     private val dataStore: DataStore<Preferences>,
     @ApplicationContext private val appContext: Context,
 ) {
-    private object Keys {
+    // Internal, not private: the migration unit test seeds a legacy key
+    // through the DataStore directly (SettingsPreferencesSpatial8dTest).
+    internal object Keys {
         val DYNAMIC_NOW_PLAYING = booleanPreferencesKey("lw_dynamic_now_playing")
         val USE_CUSTOM_FONT = booleanPreferencesKey("lw_use_custom_font")
         val USE_BOLD_FONT = booleanPreferencesKey("lw_use_bold_font")
