@@ -306,7 +306,6 @@ import com.lastwave.app.ui.common.TrackContextMenuSheet
 import com.lastwave.app.ui.common.TrackMenuCapabilities
 import com.lastwave.app.ui.common.TrackMenuTarget
 import com.lastwave.app.ui.common.GroupGap
-import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
 import com.lastwave.app.ui.theme.LocalLiquidGlass
@@ -365,7 +364,7 @@ internal fun FullPlayerLandscape(
     onToggleYouTubeLike: () -> Unit,
     onOpenArtist: (String) -> Unit,
     onTabChange: (FullPlayerTab) -> Unit,
-    shownDismissY: Float,
+    dismissPaused: Boolean,
     swipeThreshold: Float,
     onOpenSignalPath: () -> Unit = {},
     autoMixUi: AutoMixPopupState,
@@ -398,7 +397,7 @@ internal fun FullPlayerLandscape(
             fullBleed = canvasFullBleed,
             resolvedArtworkUrl = resolvedArtworkUrl,
             onDoubleTapLike = onDoubleTapLike,
-            shownDismissY = shownDismissY,
+            dismissPaused = dismissPaused,
             swipeThreshold = swipeThreshold,
             isVideoActive = isVideoActive,
             onCloseVideo = onCloseVideo,
@@ -504,13 +503,13 @@ internal fun FullPlayerLandscape(
                 Spacer(Modifier.width(16.dp))
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlayerLikeButton(
                         liked = isLiked,
-                        onClick = hapticClick(if (isLiked) HapticFeedbackType.ToggleOff else HapticFeedbackType.Confirm, onToggleLiked),
-                        size = 46.dp,
+                        onClick = onToggleLiked,
+                        size = 50.dp,
                     )
                     val lyricsInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                     val isLyricsPressed by lyricsInteraction.collectIsPressedAsState()
@@ -529,7 +528,7 @@ internal fun FullPlayerLandscape(
                         tonalElevation = 0.dp,
                         shadowElevation = 0.dp,
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(50.dp)
                             .graphicsLayer {
                                 scaleX = lyricsScale
                                 scaleY = lyricsScale
@@ -539,38 +538,7 @@ internal fun FullPlayerLandscape(
                             Icon(
                                 Icons.Rounded.FormatQuote,
                                 contentDescription = textContext.getString(R.string.player_show_lyrics_cd),
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                    }
-                    val queueInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                    val isQueuePressed by queueInteraction.collectIsPressedAsState()
-                    val queueScale by animateFloatAsState(
-                        targetValue = if (isQueuePressed) 0.82f else 1.0f,
-                        animationSpec = ExpressiveMotion.spatialSpring(),
-                        label = "landscapeQueueScale",
-                    )
-                    LiquidGlassSurface(
-                        glassModifier = Modifier.liquidGlassChrome(CircleShape, LocalLiquidGlass.current, LiquidGlassPreset.PlayerControls, interactionSource = queueInteraction),
-                        onClick = hapticClick { onTabChange(FullPlayerTab.QUEUE) },
-                        interactionSource = queueInteraction,
-                        shape = CircleShape,
-                        color = liquidGlassContainerColor(solidContainer ?: playerForeground.copy(alpha = 0.14f)),
-                        contentColor = (solidContent ?: playerForeground).copy(alpha = 0.90f),
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .size(46.dp)
-                            .graphicsLayer {
-                                scaleX = queueScale
-                                scaleY = queueScale
-                            },
-                    ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.QueueMusic,
-                                contentDescription = textContext.getString(R.string.player_playing_queue),
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(26.dp),
                             )
                         }
                     }
@@ -596,10 +564,9 @@ internal fun FullPlayerLandscape(
 
             Spacer(Modifier.height(0.dp))
 
-            val signalPath by player.signalPath.collectAsStateWithLifecycle()
             AppleMusicQualityBadge(
                 state = state,
-                signalPath = signalPath,
+                signalPathFlow = player.signalPath,
                 isTranslucent = overlayControls,
                 autoMixUi = autoMixUi,
                 progressState = progressState,
@@ -639,7 +606,7 @@ internal fun LandscapeArtworkPane(
     canvas: com.lastwave.app.data.canvas.CanvasArtwork?,
     resolvedArtworkUrl: String?,
     onDoubleTapLike: () -> Unit,
-    shownDismissY: Float,
+    dismissPaused: Boolean,
     swipeThreshold: Float,
     isVideoActive: Boolean,
     onCloseVideo: () -> Unit,
@@ -800,7 +767,7 @@ internal fun LandscapeArtworkPane(
                         canvas = canvas,
                         resolvedArtworkUrl = resolvedArtworkUrl,
                         isVideoActive = isVideoActive,
-                        pausedForTransition = shownDismissY > 1f,
+                        pausedForTransition = dismissPaused,
                         onCloseVideo = onCloseVideo,
                         onEnterFullscreen = onEnterFullscreen,
                         modifier = Modifier.fillMaxSize(),
@@ -830,7 +797,7 @@ internal fun LandscapeArtworkPane(
                             canvas = canvas,
                             resolvedArtworkUrl = resolvedArtworkUrl,
                             isVideoActive = false,
-                            pausedForTransition = shownDismissY > 1f,
+                            pausedForTransition = dismissPaused,
                             onCloseVideo = onCloseVideo,
                             onEnterFullscreen = onEnterFullscreen,
                             modifier = Modifier.fillMaxSize(),

@@ -113,7 +113,6 @@ import com.lastwave.app.playback.toPlayableTrack
 import com.lastwave.app.ui.common.ArtworkImage
 import com.lastwave.app.ui.common.ExpressiveHeader
 import com.lastwave.app.ui.common.PlaylistCover
-import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.TrackContextMenuSheet
 import com.lastwave.app.ui.common.TrackMenuCapabilities
 import com.lastwave.app.ui.common.TrackMenuTarget
@@ -127,8 +126,7 @@ import java.util.Locale
 /**
  * Faithful port of playlist.js's saved-playlists screen (§4): card list
  * backed by Room via PlaylistViewModel, expand/collapse with lazy track
- * rendering, the "just generated" regenerate bar, export bottom sheet
- * (CSV/M3U), Generate Similar, and delete — plus the shared track context
+ * rendering, export bottom sheet (CSV/M3U/M3U8) and delete — plus the shared track context
  * menu (§1.7) with Copy + Delete Scrobble enabled (this screen's full
  * capability set, matching the original's playlist.js menu exactly).
  */
@@ -142,6 +140,8 @@ internal fun ExportBottomSheet(
     onShareM3u: () -> Unit,
     onCopyNetherFlowLink: () -> Unit = {},
     onSendNetherFlow: () -> Unit = {},
+    onSaveM3u8: () -> Unit,
+    onShareM3u8: () -> Unit,
 ) {
     var selected by remember { mutableStateOf(ExportFormat.CSV) }
 
@@ -168,6 +168,13 @@ internal fun ExportBottomSheet(
                     onClick = { selected = ExportFormat.M3U },
                 )
                 ExpressiveSegmentedOptionRow(
+                    selected = selected == ExportFormat.M3U8,
+                    position = GroupPosition.MIDDLE,
+                    title = "M3U8",
+                    subtitle = stringResource(R.string.pl_format_m3u8_desc),
+                    onClick = { selected = ExportFormat.M3U8 },
+                )
+                ExpressiveSegmentedOptionRow(
                     selected = selected == ExportFormat.NETHERFLOW,
                     position = GroupPosition.BOTTOM,
                     title = stringResource(R.string.pl_format_netherflow_title),
@@ -190,6 +197,7 @@ internal fun ExportBottomSheet(
                             ExportFormat.CSV -> onSaveCsv()
                             ExportFormat.M3U -> onSaveM3u()
                             ExportFormat.NETHERFLOW -> onCopyNetherFlowLink()
+                            ExportFormat.M3U8 -> onSaveM3u8()
                         }
                     },
                     shape = CircleShape,
@@ -207,6 +215,7 @@ internal fun ExportBottomSheet(
                             ExportFormat.CSV -> onShareCsv()
                             ExportFormat.M3U -> onShareM3u()
                             ExportFormat.NETHERFLOW -> onSendNetherFlow()
+                            ExportFormat.M3U8 -> onShareM3u8()
                         }
                     },
                     shape = CircleShape,

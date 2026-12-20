@@ -276,7 +276,7 @@ android {
                 "https://a963185e8e3e4de25d31bff6dc10b1c9@o4512566880501760.ingest.de.sentry.io/4512572919709776"
             }
         buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
-        minSdk = (project.findProperty("minSdk") as? String)?.toIntOrNull() ?: 29
+        minSdk = (project.findProperty("minSdk") as? String)?.toIntOrNull() ?: if (androidTv) 28 else 29
         targetSdk = 35
         versionCode = 41041
         versionName = "5.4.0.40"
@@ -558,7 +558,6 @@ dependencies {
     // Native in-app audio playback, background service, system media
     // controls, Bluetooth/headset controls and a MediaController-backed UI.
     implementation("androidx.media3:media3-exoplayer:1.9.0")
-    implementation("androidx.media3:media3-session:1.9.0")
     // CarConnection: is the phone projecting to Android Auto (recent versions no longer set car UI mode).
     implementation("androidx.car.app:app:1.7.0")
     implementation("androidx.media3:media3-datasource-okhttp:1.9.0")
@@ -633,8 +632,12 @@ tasks.withType<Test> {
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     maxHeapSize = "2048m"
     if (System.getenv("CI") != null) {
+        // One test JVM kept ~3 of 32 CI cores busy for the whole test run.
+        // A quarter of the cores leaves memory headroom for Robolectric forks
+        // and stays at 1 fork on 4-vCPU fallback runners.
+        maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
         javaLauncher.set(project.extensions.getByType<org.gradle.jvm.toolchain.JavaToolchainService>().launcherFor {
-            languageVersion.set(org.gradle.jvm.toolchain.JavaLanguageVersion.of(17))
+            languageVersion.set(org.gradle.jvm.toolchain.JavaLanguageVersion.of(System.getenv("TEST_JAVA_VERSION") ?: "17"))
         })
     }
 }

@@ -295,7 +295,6 @@ import com.lastwave.app.ui.common.TrackContextMenuSheet
 import com.lastwave.app.ui.common.TrackMenuCapabilities
 import com.lastwave.app.ui.common.TrackMenuTarget
 import com.lastwave.app.ui.common.GroupGap
-import com.lastwave.app.ui.common.TopCurvedSectionClipShape
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.groupShape
 import com.lastwave.app.ui.theme.Backdrop
@@ -338,7 +337,6 @@ internal fun QueuePanel(
     var menuIndex by remember { mutableStateOf<Int?>(null) }
     var showClearQueueDialog by remember { mutableStateOf(false) }
     var showSaveQueueDialog by remember { mutableStateOf(false) }
-    var saveQueueTitle by remember { mutableStateOf("") }
     var edgeScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun cancelEdgeScroll() {
         edgeScrollJob?.cancel()
@@ -456,29 +454,11 @@ internal fun QueuePanel(
                     color = Color.White,
                 )
                 if (state.queue.isNotEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            "${state.currentIndex.coerceAtLeast(0) + 1} playing",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.70f),
-                        )
-                        if (state.isPlayingLocalCopy) {
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = Color(0xFF4CAF50).copy(alpha = 0.25f),
-                            ) {
-                                Text(
-                                    "Saved Copy",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFA5D6A7),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        "${state.currentIndex.coerceAtLeast(0) + 1} playing",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.70f),
+                    )
                 }
                 if (state.isEndlessQueue) {
                     Row(
@@ -505,19 +485,18 @@ internal fun QueuePanel(
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ) {
                 Row(Modifier.padding(horizontal = 4.dp)) {
-                    IconButton(
-                        onClick = hapticClick {
-                            saveQueueTitle = state.sourceLabel.takeIf { it.isNotBlank() && it != "LastWave" } ?: "Saved Queue"
-                            showSaveQueueDialog = true
-                        },
-                        enabled = state.queue.isNotEmpty(),
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.PlaylistAdd,
-                            contentDescription = "Save queue as playlist",
-                            modifier = Modifier.size(22.dp),
-                        )
+                    if (playerViewModel != null) {
+                        IconButton(
+                            onClick = hapticClick { showSaveQueueDialog = true },
+                            enabled = state.queue.isNotEmpty(),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlaylistAdd,
+                                contentDescription = stringResource(com.lastwave.app.R.string.queue_save_title),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                     IconButton(
                         onClick = hapticClick { showClearQueueDialog = true },
@@ -556,7 +535,7 @@ internal fun QueuePanel(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .clip(TopCurvedSectionClipShape(horizontalInset = 0.dp, cornerRadius = 28.dp)),
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
             contentPadding = PaddingValues(bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(GroupGap),
         ) {
@@ -855,27 +834,33 @@ internal fun QueuePanel(
 }
 
     if (showSaveQueueDialog) {
+        var name by remember {
+            mutableStateOf(
+                // These labels say where playback began, not what the queue is.
+                state.sourceLabel.takeUnless { it.isBlank() || it in setOf("LastWave", "Search", "Recent") }
+                    ?: "${state.current?.title.orEmpty()} Mix".trim(),
+            )
+        }
         AlertDialog(
             onDismissRequest = { showSaveQueueDialog = false },
-            title = { Text("Save queue as playlist") },
+            title = { Text(stringResource(com.lastwave.app.R.string.queue_save_title)) },
             text = {
-                androidx.compose.material3.OutlinedTextField(
-                    value = saveQueueTitle,
-                    onValueChange = { saveQueueTitle = it },
-                    label = { Text("Playlist name") },
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(com.lastwave.app.R.string.pl_name_label)) },
                     singleLine = true,
                 )
             },
             confirmButton = {
                 TextButton(
+                    enabled = name.isNotBlank(),
                     onClick = {
-                        val name = saveQueueTitle.trim()
                         showSaveQueueDialog = false
-                        scope.launch { player.saveQueueAsPlaylist(name) }
+                        playerViewModel?.saveQueueAsPlaylist(name, state.queue)
                     },
-                    enabled = saveQueueTitle.isNotBlank(),
                 ) {
-                    Text("Save")
+                    Text(stringResource(com.lastwave.app.R.string.common_save))
                 }
             },
             dismissButton = {

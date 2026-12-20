@@ -297,7 +297,7 @@ class PlaybackCacheReuseTest {
             coEvery { artworkRepo.resolve(any(), any()) } returns Unit
             val tagWriter = mockk<AudioTagWriter>(relaxed = true)
             coEvery {
-                tagWriter.embedMetadata(any(), any(), any(), any(), any(), any(), any(), any())
+                tagWriter.embedMetadata(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
             } returns true
 
             val downloadManager = TrackDownloadManager(
@@ -305,6 +305,7 @@ class PlaybackCacheReuseTest {
                 innerTube = innerTube,
                 artworkRepository = artworkRepo,
                 canvasRepository = mockk(relaxed = true),
+                iTunesSearchClient = mockk(relaxed = true),
                 lyricsRepository = mockk(relaxed = true),
                 audioTagWriter = tagWriter,
                 okHttpClient = noNetworkClient,

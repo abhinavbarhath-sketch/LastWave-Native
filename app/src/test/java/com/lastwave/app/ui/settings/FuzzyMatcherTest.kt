@@ -19,12 +19,12 @@ class FuzzyMatcherTest {
 
     @Test
     fun exactTitleMatchScoresHighest() {
-        val results = FuzzyMatcher.search("System Audio Effects", allEntries)
+        val results = FuzzyMatcher.search("Crossfade", allEntries)
         assertThat(results).isNotEmpty()
         val top = results.first()
-        assertThat(top.entry.id).isEqualTo("audio.system_audio_effects")
+        assertThat(top.entry.id).isEqualTo("audio.crossfade")
         assertThat(top.score).isAtLeast(150)
-        assertThat(top.titleMatchedRanges).containsExactly(0 until "System Audio Effects".length)
+        assertThat(top.titleMatchedRanges).containsExactly(0 until "Crossfade".length)
     }
 
     @Test
@@ -63,8 +63,7 @@ class FuzzyMatcherTest {
 
     @Test
     fun fuzzySubsequenceMatchHandlesTyposAndAbbreviations() {
-        // "eq" matches the system-audio-effects entry (external EQ keywords);
-        // the standalone Equalizer/AutoEQ settings rows were removed upstream.
+        // "eq" matches "System Audio Effects" through its "external eq" keyword
         val eqResults = FuzzyMatcher.search("eq", allEntries)
         assertThat(eqResults).isNotEmpty()
         assertThat(eqResults.any { it.entry.id == "audio.system_audio_effects" }).isTrue()

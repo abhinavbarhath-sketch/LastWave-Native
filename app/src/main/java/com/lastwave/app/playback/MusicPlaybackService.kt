@@ -21,31 +21,28 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.support.v4.media.MediaBrowserCompat
+import android.support.v4.media.MediaDescriptionCompat
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.RatingCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
 import android.view.View
 import android.widget.RemoteViews
-import android.support.v4.media.session.MediaSessionCompat
-import androidx.annotation.OptIn
-import androidx.media.VolumeProviderCompat
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.toBitmap
-import androidx.media3.common.util.BitmapLoader
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSourceBitmapLoader
-import androidx.media3.session.MediaLibraryService
-import androidx.media3.session.MediaLibraryService.MediaLibrarySession
-import androidx.media3.session.MediaNotification
-import androidx.media3.session.MediaSession as Media3Session
+import androidx.media.MediaBrowserServiceCompat
+import androidx.media.VolumeProviderCompat
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
-import com.google.common.collect.ImmutableList
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
 import com.lastwave.app.MainShellActivity
 import com.lastwave.app.playback.auto.AndroidAutoBrowseLibrary
 import com.lastwave.app.playback.auto.AndroidAutoBrowser
+import com.lastwave.app.playback.auto.loadAndroidAutoChildren
+import com.lastwave.app.playback.auto.playAndroidAutoMediaId
 import com.lastwave.app.playback.auto.playAndroidAutoSearch
 import com.lastwave.app.playback.auto.publishAndroidAutoSystemState
 import com.lastwave.app.R
@@ -102,8 +99,6 @@ internal const val LEGACY_CHANNEL_ID = "lastwave_playback_v2"
 internal const val LEGACY_CHANNEL_ID_V1 = "lastwave_playback"
 internal const val NOTIFICATION_ID = 4102
 internal const val ACTION_PREVIOUS = "com.lastwave.app.playback.PREVIOUS"
-internal const val ACTION_PLAY = "com.lastwave.app.playback.PLAY"
-internal const val ACTION_PAUSE = "com.lastwave.app.playback.PAUSE"
 internal const val ACTION_TOGGLE = "com.lastwave.app.playback.TOGGLE"
 internal const val ACTION_NEXT = "com.lastwave.app.playback.NEXT"
 internal const val ACTION_LIKE = "com.lastwave.app.playback.LIKE"
@@ -112,20 +107,6 @@ internal const val ACTION_REPEAT = "com.lastwave.app.playback.REPEAT"
 internal const val ACTION_TOGGLE_REPEAT = "com.lastwave.app.playback.TOGGLE_REPEAT"
 internal const val ACTION_STOP = "com.lastwave.app.playback.STOP"
 internal const val ACTION_LYRICS = "com.lastwave.app.playback.LYRICS"
-private val FOREGROUND_SERVICE_ACTIONS = setOf(
-    ACTION_PREVIOUS,
-    ACTION_PLAY,
-    ACTION_PAUSE,
-    ACTION_TOGGLE,
-    ACTION_NEXT,
-    ACTION_LIKE,
-    ACTION_SHUFFLE,
-    ACTION_REPEAT,
-    ACTION_TOGGLE_REPEAT,
-    ACTION_STOP,
-    Intent.ACTION_MEDIA_BUTTON,
-    MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH,
-)
 internal const val KEY_CAR_LYRICS = "car_lyrics"
 internal const val CAR_TICK_MS = 500L
 
@@ -153,9 +134,8 @@ internal fun sameServiceState(previous: MusicPlayerState, current: MusicPlayerSt
  * and external hardware controls without requiring notification-listener
  * access.
  */
-@OptIn(UnstableApi::class)
 @AndroidEntryPoint
-class MusicPlaybackService : MediaLibraryService() {
+class MusicPlaybackService : MediaBrowserServiceCompat() {
     @Inject lateinit var musicPlayer: MusicPlayer
     @Inject lateinit var scrobbleRepository: ScrobbleRepository
     @Inject lateinit var scrobblerPreferences: ScrobblerPreferences
@@ -202,17 +182,7 @@ class MusicPlaybackService : MediaLibraryService() {
     // the binder calls fail at runtime. Audio playback itself never depends
     // on either handle, so they stay nullable and every use degrades to
     // notification-only transport controls instead of crashing the service.
-    internal var mediaLibrarySession: MediaLibrarySession? = null
-    internal var sessionPlayer: PlaybackSessionPlayer? = null
-    // The legacy MediaSessionCompat restored alongside the Media3 session:
-    // Classic Bluetooth/headset buttons, older SystemUI media cards and
-    // widgets still talk to this surface. When it is created successfully
-    // [platformSessionToken]/[ownController] point at it (the notification
-    // and widgets use whichever token is published there); otherwise they
-    // keep pointing at the Media3 session's platform token.
-    internal var legacyMediaSession: MediaSessionCompat? = null
-    internal var legacySessionToken: MediaSession.Token? = null
-    internal var castVolumeProvider: VolumeProviderCompat? = null
+    internal var mediaSession: MediaSessionCompat? = null
     internal var platformSessionToken: MediaSession.Token? = null
     internal var ownController: MediaController? = null
     internal var settings = ScrobblerSettings()
@@ -227,6 +197,14 @@ class MusicPlaybackService : MediaLibraryService() {
     internal var retryCount = 0
     internal var pendingPreviousTrack: PlayableTrack? = null
     internal var pendingPreviousStartedAt: Long = 0L
+
+    /**
+     * Duration the player resolved for the window being listened to. An online
+     * [PlayableTrack] often carries no duration of its own, so without this the
+     * deferred submit at a transition fell back to the fixed gate and a skipped
+     * long track was scrobbled early.
+     */
+    internal var windowDurationMs: Long = 0L
     internal var cleanedSourceTitle = ""
     internal var cleanedSourceArtist = ""
     internal var cleanedMetadata = CleanTrackMetadata("", "")
@@ -254,9 +232,6 @@ class MusicPlaybackService : MediaLibraryService() {
             ?: (320 * resources.displayMetrics.density).toInt()
     }
     internal var notificationSignature = ""
-    internal var cachedOpenAppPendingIntent: PendingIntent? = null
-    internal val cachedServiceActions = java.util.concurrent.ConcurrentHashMap<String, PendingIntent>()
-    internal val cachedGlassBackgrounds = HashMap<String, Bitmap>()
     internal var widgetSignature = ""
     internal var waveWidgetSignature = ""
     internal val carPrefs by lazy { getSharedPreferences("android_auto", MODE_PRIVATE) }
@@ -264,9 +239,16 @@ class MusicPlaybackService : MediaLibraryService() {
     @Volatile internal var carLyricsToggled = false
     // Android Auto no longer switches the phone to car mode, so ask it directly.
     @Volatile internal var carConnected = false
+    @Volatile internal var autoDisconnectPending = false
     private val carConnection by lazy { androidx.car.app.connection.CarConnection(this) }
     private val carConnectionObserver = androidx.lifecycle.Observer<Int> { type ->
         carConnected = type != androidx.car.app.connection.CarConnection.CONNECTION_TYPE_NOT_CONNECTED
+        musicPlayer.internalDirectOutput.setCarProjected(carConnected)
+        if (!carConnected && autoDisconnectPending) {
+            autoDisconnectPending = false
+            autoPlaybackJob?.cancel()
+            if (autoBrowserDelegate.isInitialized()) autoBrowser.disconnect()
+        }
         publishSystemState(musicPlayer.state.value)
     }
     internal var carLyricsKey: String? = null
@@ -284,6 +266,7 @@ class MusicPlaybackService : MediaLibraryService() {
     internal var wavePlaylistShortcuts: List<WavePlaylistShortcut> = emptyList()
     internal var lastWaveObservedState: MusicPlayerState? = null
     internal var lastWaveObservedAtMs = 0L
+    internal var castVolumeProvider: VolumeProviderCompat? = null
     internal var playbackWakeLock: PowerManager.WakeLock? = null
     internal var wakeLockReleaseJob: Job? = null
     private var serviceGeneration = 0L
@@ -291,11 +274,12 @@ class MusicPlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         serviceGeneration = activeServiceGen.incrementAndGet()
+        MediaControlDiagnostics.event("service-created owner=$notificationOwnerId")
         // Android Auto can start this service with no activity (process killed in the
         // background): restore the last queue here too, or Play has nothing to resume
         // and the car shows no track until the app is opened.
         // Restore off main so startup never hits MainThreadStallException on large queues;
-        // onPlaybackResumption() still restores synchronously on demand for car/headset resume.
+        // Explicit resume still restores on demand for car/headset playback.
         runCatching { musicPlayer.restoreSessionAsyncIfNeeded() }
             .onFailure { android.util.Log.w("MusicPlaybackService", "Session restore failed", it) }
         WaveWidgetUpdater.setPlaybackServiceActive(true)
@@ -306,62 +290,147 @@ class MusicPlaybackService : MediaLibraryService() {
         )?.apply { setReferenceCounted(false) }
 
         createNotificationChannel()
-        setMediaNotificationProvider(object : MediaNotification.Provider {
-            override fun createNotification(
-                mediaSession: Media3Session,
-                customLayout: ImmutableList<androidx.media3.session.CommandButton>,
-                actionFactory: MediaNotification.ActionFactory,
-                onNotificationChangedCallback: MediaNotification.Provider.Callback,
-            ): MediaNotification = MediaNotification(
-                NOTIFICATION_ID,
-                buildNotification(musicPlayer.state.value, artworkBitmap),
-            )
-
-            override fun handleCustomCommand(
-                session: Media3Session,
-                action: String,
-                extras: Bundle,
-            ): Boolean = false
-        })
         runCatching {
-            val player = PlaybackSessionPlayer(this)
-            val session = MediaLibrarySession.Builder(this, player, PlaybackLibraryCallback(this))
-                .setBitmapLoader(SafeSessionBitmapLoader(this))
-                .setSessionActivity(openAppPendingIntent())
-                .build()
-            sessionPlayer = player
-            mediaLibrarySession = session
-            platformSessionToken = session.platformToken
-            ownController = MediaController(this, session.platformToken)
-            ActiveMediaSessionHolder.ownToken = session.platformToken
+            val session = MediaSessionCompat(this, "LastWavePlayer").apply {
+                setFlags(
+                    MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                        MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS,
+                )
+                setPlaybackToLocal(android.media.AudioManager.STREAM_MUSIC)
+                setCallback(object : MediaSessionCompat.Callback() {
+                    override fun onMediaButtonEvent(mediaButtonEvent: Intent): Boolean {
+                        @Suppress("DEPRECATION")
+                        val key = runCatching { mediaButtonEvent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) }.getOrNull()
+                        traceMediaControl("media-button key=${key?.keyCode} action=${key?.action} repeat=${key?.repeatCount}")
+                        val handled = super.onMediaButtonEvent(mediaButtonEvent)
+                        MediaControlDiagnostics.event("media-button-super owner=$notificationOwnerId handled=$handled")
+                        return handled
+                    }
+                    override fun onPlay() {
+                        traceMediaControl("play")
+                        musicPlayer.resume()
+                    }
+                    override fun onPause() {
+                        traceMediaControl("pause")
+                        musicPlayer.pause()
+                    }
+                    override fun onSkipToNext() {
+                        traceMediaControl("next")
+                        musicPlayer.next()
+                    }
+                    override fun onSkipToPrevious() {
+                        traceMediaControl("previous")
+                        musicPlayer.previous()
+                    }
+                    override fun onSeekTo(pos: Long) {
+                        traceMediaControl("seek pos=$pos")
+                        musicPlayer.seekTo(pos)
+                        if (isAutoBrowsing) {
+                            systemStateSignature = ""
+                            publishSystemState(musicPlayer.state.value)
+                        }
+                    }
+                    // A stop from an external controller (Bluetooth/car unit,
+                    // OEM media card, system UI) ends playback but must not
+                    // destroy the session. Wiping the queue, the persisted
+                    // session and the notification here turned a routine focus
+                    // hand-off — another app taking over the media card, which
+                    // some OEM skins report as a stop — into "the song
+                    // disappears and I have to reopen the app". The
+                    // notification's own Stop action and ACTION_STOP still do
+                    // the destructive stop.
+                    override fun onStop() {
+                        traceMediaControl("stop")
+                        musicPlayer.pause()
+                    }
+                    override fun onSkipToQueueItem(id: Long) {
+                        traceMediaControl("queue-item index=$id")
+                        musicPlayer.seekToQueueItem(id.toInt())
+                    }
+                    override fun onSetShuffleMode(shuffleMode: Int) {
+                        traceMediaControl("shuffle mode=$shuffleMode")
+                        musicPlayer.setShuffleEnabled(shuffleMode != PlaybackStateCompat.SHUFFLE_MODE_NONE)
+                    }
+                    override fun onSetRepeatMode(repeatMode: Int) {
+                        traceMediaControl("repeat mode=$repeatMode")
+                        musicPlayer.setRepeatMode(
+                            when (repeatMode) {
+                                PlaybackStateCompat.REPEAT_MODE_ONE -> androidx.media3.common.Player.REPEAT_MODE_ONE
+                                PlaybackStateCompat.REPEAT_MODE_ALL,
+                                PlaybackStateCompat.REPEAT_MODE_GROUP -> androidx.media3.common.Player.REPEAT_MODE_ALL
+                                else -> androidx.media3.common.Player.REPEAT_MODE_OFF
+                            },
+                        )
+                    }
+                    override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+                        traceMediaControl("play-media-id id=${mediaId?.take(48)}")
+                        if (mediaId == OriginOsMusicCard.EMPTY_LIST_MEDIA_ID) return
+                        mediaId?.let {
+                            if (it.startsWith("auto:")) playAndroidAutoMediaId(it)
+                            else playCarMediaId(OriginOsMusicCard.queueMediaIdOf(it))
+                        }
+                    }
+                    override fun onSetRating(rating: RatingCompat?) {
+                        traceMediaControl("rating style=${rating?.ratingStyle} heart=${rating?.hasHeart()}")
+                        if (rating?.ratingStyle == RatingCompat.RATING_HEART) setCurrentTrackLiked(rating.hasHeart())
+                    }
+                    override fun onCustomAction(action: String?, extras: Bundle?) {
+                        traceMediaControl("custom action=${action?.substringAfterLast('.')}")
+                        when (action) {
+                            ACTION_LIKE -> toggleNotificationLike()
+                            ACTION_REPEAT, ACTION_TOGGLE_REPEAT -> musicPlayer.cycleRepeatMode()
+                            ACTION_SHUFFLE -> musicPlayer.toggleShuffle()
+                            ACTION_LYRICS -> {
+                                carLyricsToggled = true
+                                carLyricsOn = !carLyricsOn
+                                carPrefs.edit().putBoolean(KEY_CAR_LYRICS, carLyricsOn).apply()
+                                publishSystemState(musicPlayer.state.value)
+                            }
+                            OriginOsMusicCard.ACTION_PLAY_MODE ->
+                                setOriginOsLoopMode(extras?.getInt(OriginOsMusicCard.KEY_LOOP_MODE) ?: 0)
+                        }
+                    }
+                    override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+                        if (isAutoBrowsing) playAndroidAutoSearch(query.orEmpty(), extras)
+                        else {
+                            promoteForPlayback()
+                            playCarSearch(resolveCarSearchQuery(query, extras))
+                        }
+                    }
+                })
+                setSessionActivity(openAppPendingIntent())
+                // The heart of external controllers, such as the OriginOS music card.
+                setRatingType(RatingCompat.RATING_HEART)
+                // KWGT / Bluetooth / headset discovery happens while idle too:
+                // publish an initial state so media buttons (and widget play
+                // buttons) can wake the player before any track is queued.
+                setPlaybackState(
+                    PlaybackStateCompat.Builder()
+                        .setActions(
+                            PlaybackStateCompat.ACTION_PLAY or
+                                PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                                PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or
+                                PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH,
+                        )
+                        .setState(PlaybackStateCompat.STATE_NONE, 0, 0f)
+                        .build(),
+                )
+                isActive = true
+            }
+            mediaSession = session
+            sessionToken = session.sessionToken
+            platformSessionToken = session.sessionToken.token as? MediaSession.Token
+            ownController = platformSessionToken?.let { token -> MediaController(this, token) }
+            ActiveMediaSessionHolder.ownToken = platformSessionToken
+            MediaControlDiagnostics.event("session-created owner=$notificationOwnerId active=${session.isActive} token=${MediaControlDiagnostics.tokenId(platformSessionToken)}")
         }.onFailure { error ->
             android.util.Log.e("MusicPlaybackService", "System media integration unavailable; continuing audio-only", error)
-            runCatching { mediaLibrarySession?.release() }
-            mediaLibrarySession = null
-            sessionPlayer = null
+            runCatching { mediaSession?.release() }
+            mediaSession = null
             platformSessionToken = null
             ownController = null
             ActiveMediaSessionHolder.ownToken = null
         }
-        // Restore the legacy compat session next to the Media3 one. The
-        // 2026-12-10 Media3 refactor removed it, which left hardware media
-        // keys and several OEM SystemUI/Bluetooth surfaces with no transport
-        // callback at all. A failure here only loses that surface; the
-        // Media3 session above stays authoritative when it exists.
-        runCatching { createLegacyMediaSession() }
-            .onSuccess { legacyToken ->
-                platformSessionToken = legacyToken
-                ownController = runCatching { MediaController(this, legacyToken) }.getOrNull()
-                    ?: ownController
-                ActiveMediaSessionHolder.ownToken = legacyToken
-            }
-            .onFailure { error ->
-                android.util.Log.w("MusicPlaybackService", "Legacy media session unavailable; continuing", error)
-                runCatching { legacyMediaSession?.release() }
-                legacyMediaSession = null
-                legacySessionToken = null
-                castVolumeProvider = null
-            }
         notificationPalette = NotificationPalette.from(themeRepository.uiState.value.colorScheme)
         scope.launch {
             wavePlaylistShortcuts = loadWavePlaylistShortcuts()
@@ -433,6 +502,10 @@ class MusicPlaybackService : MediaLibraryService() {
                     listOf(
                         AndroidAutoBrowseLibrary.ROOT_ID,
                         AndroidAutoBrowseLibrary.LIBRARY_ID,
+                        AndroidAutoBrowseLibrary.SONGS_ID,
+                        AndroidAutoBrowseLibrary.PLAYLISTS_ID,
+                        AndroidAutoBrowseLibrary.ALBUMS_ID,
+                        AndroidAutoBrowseLibrary.ARTISTS_ID,
                         AndroidAutoBrowseLibrary.SPEED_DIAL_ID,
                     ).forEach(::notifyChildrenChangedSafely)
                 }
@@ -449,6 +522,10 @@ class MusicPlaybackService : MediaLibraryService() {
                     listOf(
                         AndroidAutoBrowseLibrary.ROOT_ID,
                         AndroidAutoBrowseLibrary.LIBRARY_ID,
+                        AndroidAutoBrowseLibrary.SONGS_ID,
+                        AndroidAutoBrowseLibrary.DOWNLOADS_ID,
+                        AndroidAutoBrowseLibrary.ALBUMS_ID,
+                        AndroidAutoBrowseLibrary.ARTISTS_ID,
                         AndroidAutoBrowseLibrary.RECENT_ID,
                     ).forEach(::notifyChildrenChangedSafely)
                 }
@@ -488,8 +565,146 @@ class MusicPlaybackService : MediaLibraryService() {
         startDetector()
     }
 
-    override fun onGetSession(controllerInfo: Media3Session.ControllerInfo): MediaLibrarySession? =
-        mediaLibrarySession
+    override fun onGetRoot(
+        clientPackageName: String,
+        clientUid: Int,
+        rootHints: Bundle?,
+    ): BrowserRoot? {
+        if (mediaSession == null) return null
+        // KWGT, Wear OS, Bluetooth companions and other third-party
+        // controllers connect here as ordinary user apps — NOT as system /
+        // car hosts. Returning null rejects the connection
+        // (onConnectionFailed), which is why KWGT never listed LastWave as
+        // a media app and its transport buttons did nothing. The browse tree
+        // only exposes queue/playlist/download metadata, so any
+        // UID-verified caller may browse; transport stays gated by the
+        // session callback itself.
+        if (!isAllowedMediaClient(clientPackageName, clientUid)) return null
+        if (AndroidAutoBrowser.isCarRoot(clientPackageName, rootHints)) {
+            autoDisconnectPending = false
+            autoBrowser.activate()
+            return BrowserRoot(
+                if (AndroidAutoBrowser.recent(rootHints)) AndroidAutoBrowseLibrary.RECENT_ID
+                else AndroidAutoBrowseLibrary.ROOT_ID,
+                Bundle().apply {
+                    putInt(CONTENT_STYLE_BROWSABLE_HINT, 2)
+                    putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST)
+                    putBoolean("android.media.browse.SEARCH_SUPPORTED", true)
+                },
+            )
+        }
+        return BrowserRoot(
+            AndroidAutoMediaLibrary.ROOT_ID,
+            Bundle().apply {
+                putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST)
+                putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST)
+                putBoolean("android.media.browse.SEARCH_SUPPORTED", true)
+            },
+        )
+    }
+
+    override fun onLoadChildren(
+        parentId: String,
+        result: Result<List<MediaBrowserCompat.MediaItem>>,
+    ) {
+        if (parentId.startsWith("auto:")) {
+            loadAndroidAutoChildren(parentId, result, null)
+            return
+        }
+        result.detach()
+        scope.launch {
+            val children = runCatching {
+                withContext(Dispatchers.IO) {
+                    androidAutoLibrary.loadChildren(parentId, musicPlayer.state.value)
+                }
+            }.onFailure { error ->
+                android.util.Log.w("MusicPlaybackService", "Android Auto browse failed for $parentId", error)
+            }.getOrDefault(emptyList())
+            result.sendResult(children)
+        }
+    }
+
+    /**
+     * The lists of the OriginOS music card: the queue, the playlists and the
+     * downloads, all from the Android Auto browse tree. Everything else is
+     * browsed as before.
+     */
+    override fun onLoadChildren(
+        parentId: String,
+        result: Result<List<MediaBrowserCompat.MediaItem>>,
+        options: Bundle,
+    ) {
+        if (parentId.startsWith("auto:")) {
+            loadAndroidAutoChildren(parentId, result, options)
+            return
+        }
+        if (!OriginOsMusicCard.isList(parentId)) {
+            super.onLoadChildren(parentId, result, options)
+            return
+        }
+        result.detach()
+        scope.launch {
+            // Every list is a single page.
+            val firstPage = options.getInt(OriginOsMusicCard.KEY_PAGE) == 0
+            val children = if (!firstPage) emptyList() else runCatching {
+                val state = musicPlayer.state.value
+                when (parentId) {
+                    OriginOsMusicCard.LIST_CURRENT -> state.queue.mapIndexed { index, track ->
+                        MediaBrowserCompat.MediaItem(
+                            MediaDescriptionCompat.Builder()
+                                // Matches the media id of the metadata, so the card marks what plays.
+                                .setMediaId(OriginOsMusicCard.mediaIdOf(index, track))
+                                .setTitle(track.title)
+                                .setSubtitle(track.artist)
+                                .build(),
+                            MediaBrowserCompat.MediaItem.FLAG_PLAYABLE,
+                        )
+                    }.let { OriginOsMusicCard.singlePage(it, "Nothing playing", "Play something in LastWave") }
+                    OriginOsMusicCard.LIST_FAVORITE -> OriginOsMusicCard.singlePage(
+                        withContext(Dispatchers.IO) {
+                            androidAutoLibrary.loadChildren(AndroidAutoMediaLibrary.PLAYLISTS_ID, state)
+                        },
+                        "No playlists",
+                        "Your playlists show here",
+                    )
+                    else -> OriginOsMusicCard.singlePage(
+                        withContext(Dispatchers.IO) {
+                            androidAutoLibrary.loadChildren(AndroidAutoMediaLibrary.DOWNLOADS_ID, state)
+                        },
+                        "No downloads",
+                        "Music downloaded in LastWave shows here",
+                    )
+                }
+            }.onFailure { error ->
+                android.util.Log.w("MusicPlaybackService", "Music card list failed for $parentId", error)
+            }.getOrDefault(emptyList())
+            result.sendResult(children)
+        }
+    }
+
+
+    override fun onSearch(
+        query: String,
+        extras: Bundle?,
+        result: Result<List<MediaBrowserCompat.MediaItem>>,
+    ) {
+        val clientPackage = currentBrowserInfo.packageName
+        if (isAutoBrowsing || AndroidAutoBrowser.isCarRoot(clientPackage, browserRootHints)) {
+            autoBrowser.load("search|$clientPackage|$query", result) {
+                carLibrary.get().search(query, extras)
+            }
+            return
+        }
+        result.detach()
+        scope.launch {
+            val items = runCatching {
+                withContext(Dispatchers.IO) { androidAutoLibrary.search(query) }
+            }.onFailure { error ->
+                android.util.Log.w("MusicPlaybackService", "Android Auto search failed", error)
+            }.getOrDefault(emptyList())
+            result.sendResult(items)
+        }
+    }
 
 
 
@@ -585,8 +800,8 @@ class MusicPlaybackService : MediaLibraryService() {
         createNotificationChannel()
         // Browse-only Android Auto connections stay notification-free. A
         // started playback request promotes the already-bound service here.
-        val notification = buildNotification(musicPlayer.state.value, artworkBitmap)
         val promoted = runCatching {
+            val notification = buildNotification(musicPlayer.state.value, artworkBitmap)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -629,43 +844,38 @@ class MusicPlaybackService : MediaLibraryService() {
 
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Any startForegroundService() call (including Media3 MediaSessionService self-starts,
-        // widget/notification actions, voice search, or media buttons — even when Media3
-        // internally called stopForeground behind isPlaybackForeground) requires startForeground()
-        // within Android's 5s window. Force promotion on start commands; ACTION_STOP demotes below.
+        // Widget, notification, voice-search and media-button starts must satisfy
+        // the foreground-service deadline even when the command only pauses or stops.
         val fromWaveWidget = intent?.getBooleanExtra(
             WaveWidgetActionReceiver.EXTRA_WAVE_WIDGET,
             false,
         ) == true
         val promoted = promoteForPlayback(forceForeground = true)
-        if (!promoted && intent?.action == null) return START_NOT_STICKY
-        // Cold start from a widget/headset/voice action with nothing queued:
-        // restore the persisted session first so transport actions have a
-        // queue to act on instead of no-opping.
-        val action = intent?.action
-        if (musicPlayer.state.value.current == null && (
-            action == ACTION_TOGGLE || action == ACTION_PLAY ||
-                action == ACTION_PREVIOUS || action == ACTION_NEXT ||
-                action == Intent.ACTION_MEDIA_BUTTON
-            )
-        ) {
-            runCatching { musicPlayer.restoreSessionIfNeeded() }
+        MediaControlDiagnostics.event("foreground owner=$notificationOwnerId promoted=$promoted token=${MediaControlDiagnostics.tokenId(platformSessionToken)}")
+        traceMediaControl("service action=${intent?.action?.substringAfterLast('.') ?: "none"} startId=$startId widget=$fromWaveWidget", fromSession = false)
+        if (musicPlayer.onForegroundServiceStarted() && intent?.action == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
-        when (action) {
+        if (intent?.action == null && !backgroundWarningShown &&
+            com.lastwave.app.util.BatteryOptimizationHelper.isBackgroundRestricted(this)
+        ) {
+            backgroundWarningShown = true
+            android.widget.Toast.makeText(this, R.string.battery_restricted_warning, android.widget.Toast.LENGTH_LONG).show()
+        }
+        if (!promoted && intent?.action == null) {
+            // Ending the start request cancels the system's startForeground deadline.
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        when (intent?.action) {
             Intent.ACTION_MEDIA_BUTTON -> {
                 if (fromWaveWidget) handleWaveWidgetMediaButton(intent)
-                else if (!dispatchMediaKeyEvent(extractMediaKeyEvent(intent))) {
-                    super.onStartCommand(intent, flags, startId)
-                }
+                else androidx.media.session.MediaButtonReceiver.handleIntent(mediaSession, intent)
             }
             MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> playAndroidAutoSearch(
                 intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty(), intent.extras,
             )
-            ACTION_PLAY -> musicPlayer.resume()
-            ACTION_PAUSE -> {
-                musicPlayer.pause()
-                demoteIfIdle()
-            }
             ACTION_PREVIOUS -> {
                 musicPlayer.previous()
                 demoteIfIdle()
@@ -694,7 +904,6 @@ class MusicPlaybackService : MediaLibraryService() {
                 musicPlayer.stopAndClear()
                 demoteIfIdle()
             }
-            else -> super.onStartCommand(intent, flags, startId)
         }
         return START_NOT_STICKY
     }
@@ -702,9 +911,21 @@ class MusicPlaybackService : MediaLibraryService() {
 
 
     override fun onUnbind(intent: Intent?): Boolean {
-        autoPlaybackJob?.cancel()
-        if (autoBrowserDelegate.isInitialized()) autoBrowser.disconnect()
+        if (!carConnected) {
+            autoDisconnectPending = false
+            autoPlaybackJob?.cancel()
+            if (autoBrowserDelegate.isInitialized()) autoBrowser.disconnect()
+        } else {
+            autoDisconnectPending = true
+        }
         return super.onUnbind(intent)
+    }
+
+    override fun onUnsubscribe(parentId: String) {
+        if (parentId.startsWith("auto:") && autoBrowserDelegate.isInitialized()) {
+            autoBrowser.unsubscribe("${currentBrowserInfo.packageName}|$parentId|")
+        }
+        super.onUnsubscribe(parentId)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -714,12 +935,10 @@ class MusicPlaybackService : MediaLibraryService() {
         // foreground service survives task removal. So the swipe behavior is
         // handled explicitly here.
         val playerState = musicPlayer.state.value
-        // Paused-with-a-track stays alive (resumable from the notification),
-        // matching the comment above and the setting's off-state text; the
-        // old `!activelyPlaying` clause stopped paused playback on swipe
-        // regardless of the preference.
+        val activelyPlaying = playerState.isPlaying || playerState.isBuffering
         val shouldStop = musicPlayer.stopPlaybackOnTaskRemoved ||
-            playerState.current == null
+            playerState.current == null ||
+            !activelyPlaying
         if (shouldStop) {
             // clearSession = false keeps the last queue/track restorable on the
             // next launch while still stopping audio, notification, cast and
@@ -733,8 +952,10 @@ class MusicPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        MediaControlDiagnostics.event("service-destroyed owner=$notificationOwnerId token=${MediaControlDiagnostics.tokenId(platformSessionToken)}")
         isServiceDestroyed = true
         carConnection.type.removeObserver(carConnectionObserver)
+        musicPlayer.internalDirectOutput.setCarProjected(false)
         // Safety net: if the service is torn down while the singleton player is
         // still producing audio (an OEM stop, a system-initiated service stop
         // or a missed task-removal path), never leave orphaned playback behind.
@@ -742,7 +963,9 @@ class MusicPlaybackService : MediaLibraryService() {
             discordPresenceManager.clearOnRemoval()
         }
         val playerState = musicPlayer.state.value
-        if (playerState.isPlaying || playerState.isBuffering) {
+        if (musicPlayer.foregroundStartPending) {
+            // A new play request is already starting the next service; keep its playback.
+        } else if (playerState.isPlaying || playerState.isBuffering) {
             musicPlayer.stopAndClear(clearSession = false)
         } else {
             musicPlayer.releaseExclusiveUsbOnServiceDestroy()
@@ -765,13 +988,18 @@ class MusicPlaybackService : MediaLibraryService() {
         }
         cancelNotificationOrdered()
         val releasedToken = platformSessionToken
-        runCatching { legacyMediaSession?.release() }
-        legacyMediaSession = null
-        legacySessionToken = null
+        val releasedSession = mediaSession
+        mediaSession = null
+        // MediaSession teardown is a blocking binder call; keep it off the main thread.
+        runCatching {
+            legacyBroadcastExecutor.execute {
+                runCatching { releasedSession?.isActive = false }
+                runCatching { releasedSession?.release() }
+            }
+        }.onFailure {
+            runCatching { releasedSession?.release() }
+        }
         castVolumeProvider = null
-        runCatching { mediaLibrarySession?.release() }
-        mediaLibrarySession = null
-        sessionPlayer = null
         // Let KWGT-style listeners clear their cached track if no newer service replaced us.
         val appCtx = applicationContext
         val expectedGen = serviceGeneration
@@ -791,6 +1019,8 @@ class MusicPlaybackService : MediaLibraryService() {
 
 
     internal companion object {
+        /** Once per app launch, so it does not repeat on every song. */
+        private var backgroundWarningShown = false
         private val activeServiceGen = java.util.concurrent.atomic.AtomicLong(0L)
         private val legacyBroadcastExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "LastWave-LegacyBroadcast").apply { isDaemon = true }
@@ -812,8 +1042,6 @@ class MusicPlaybackService : MediaLibraryService() {
         const val LEGACY_CHANNEL_ID_V1 = "lastwave_playback"
         const val NOTIFICATION_ID = 4102
         const val ACTION_PREVIOUS = "com.lastwave.app.playback.PREVIOUS"
-        const val ACTION_PLAY = "com.lastwave.app.playback.PLAY"
-        const val ACTION_PAUSE = "com.lastwave.app.playback.PAUSE"
         const val ACTION_TOGGLE = "com.lastwave.app.playback.TOGGLE"
         const val ACTION_NEXT = "com.lastwave.app.playback.NEXT"
         const val ACTION_LIKE = "com.lastwave.app.playback.LIKE"
@@ -821,82 +1049,5 @@ class MusicPlaybackService : MediaLibraryService() {
         const val ACTION_REPEAT = "com.lastwave.app.playback.REPEAT"
         const val ACTION_TOGGLE_REPEAT = "com.lastwave.app.playback.TOGGLE_REPEAT"
         const val ACTION_STOP = "com.lastwave.app.playback.STOP"
-    }
-}
-
-/**
- * Wraps [DataSourceBitmapLoader] so every bitmap handed to Media3's session/legacy
- * broadcast callbacks is unshared and verified non-recycled, preventing
- * `cannot use a recycled source in createBitmap` crashes on repeated metadata updates.
- */
-@OptIn(UnstableApi::class)
-private class SafeSessionBitmapLoader(context: Context) : BitmapLoader {
-    private val delegate = DataSourceBitmapLoader(context.applicationContext)
-    private val lock = Any()
-    private var lastData: ByteArray? = null
-    private var lastUri: android.net.Uri? = null
-    private var lastMaster: Bitmap? = null
-
-    override fun supportsMimeType(mimeType: String): Boolean = delegate.supportsMimeType(mimeType)
-
-    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
-        synchronized(lock) {
-            if (lastData != null && java.util.Arrays.equals(lastData, data)) {
-                lastMaster?.let(::copyUnrecycled)?.let { return Futures.immediateFuture(it) }
-            }
-        }
-        return Futures.transform(
-            delegate.decodeBitmap(data),
-            com.google.common.base.Function<Bitmap?, Bitmap> { decoded ->
-                cacheAndDetach(decoded) { master ->
-                    lastData = data
-                    lastUri = null
-                    lastMaster = master
-                }
-            },
-            DIRECT_EXECUTOR,
-        )
-    }
-
-    override fun loadBitmap(uri: android.net.Uri): ListenableFuture<Bitmap> {
-        synchronized(lock) {
-            if (lastUri == uri) {
-                lastMaster?.let(::copyUnrecycled)?.let { return Futures.immediateFuture(it) }
-            }
-        }
-        return Futures.transform(
-            delegate.loadBitmap(uri),
-            com.google.common.base.Function<Bitmap?, Bitmap> { decoded ->
-                cacheAndDetach(decoded) { master ->
-                    lastData = null
-                    lastUri = uri
-                    lastMaster = master
-                }
-            },
-            DIRECT_EXECUTOR,
-        )
-    }
-
-    private fun cacheAndDetach(decoded: Bitmap?, storeMaster: (Bitmap) -> Unit): Bitmap {
-        if (decoded == null || decoded.isRecycled || decoded.width <= 0 || decoded.height <= 0) {
-            throw IllegalStateException("Decoded session bitmap was recycled")
-        }
-        val isolatedCopy = copyUnrecycled(decoded) ?: return decoded
-        synchronized(lock) { storeMaster(decoded) }
-        return isolatedCopy
-    }
-
-    private fun copyUnrecycled(source: Bitmap): Bitmap? {
-        if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
-        val config = source.config?.takeUnless {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && it == Bitmap.Config.HARDWARE
-        } ?: Bitmap.Config.ARGB_8888
-        return runCatching {
-            if (!source.isRecycled) source.copy(config, false) else null
-        }.getOrNull()
-    }
-
-    private companion object {
-        val DIRECT_EXECUTOR = java.util.concurrent.Executor { runnable -> runnable.run() }
     }
 }
