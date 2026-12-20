@@ -443,25 +443,10 @@ class NativeProcessingAudioSinkFallbackTest {
         awaitingTeardown = false
         every { internal.isAlive() } returns true
         every { internal.write(any(), any(), any(), any()) } answers {
->>>>>>> upstream/main
             val buf = firstArg<ByteBuffer>()
             buf.position(buf.limit())
             true
         }
-<<<<<<< HEAD
-        val sink = NativeProcessingAudioSink(enhanced, fallback, unavailableProcessor())
-        sink.configure(rawFormat(channels = 2, encoding = C.ENCODING_PCM_16BIT), 0, null)
-        sink.setVolume(0.75f)
-        sink.skipAhead(500_000L)
-        sink.recoverFromSilentStall(dropInternalDirect = true)
-
-        val pcm = ByteBuffer.allocateDirect(64).order(ByteOrder.LITTLE_ENDIAN)
-        repeat(32) { pcm.putShort(1_000) }
-        pcm.flip()
-        assertThat(sink.handleBuffer(pcm, 0L, 1)).isTrue()
-        verify(atLeast = 1) { fallback.handleBuffer(any(), 0L, 1) }
-        verify(atLeast = 1) { fallback.setVolume(0.75f) }
-=======
         assertThat(sink.handleBuffer(pcm, 0L, 1)).isTrue()
         assertThat(sink.isInternalDirectActive()).isTrue()
         verify(exactly = 1) { internal.configure(format, null, any()) }
