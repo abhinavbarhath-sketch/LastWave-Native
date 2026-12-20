@@ -76,12 +76,6 @@ fun LastWaveTheme(
     val darkIconsOverride by SystemBarIconAppearance.darkIconsOverride.collectAsState()
     val darkIcons = darkIconsOverride ?: !isDark
 
-    // A screen that paints its own surface (the full player) can state what its bar
-    // icons need; this theme is still the one place that writes the window, so a
-    // theme update re-applies the override instead of undoing it.
-    val darkIconsOverride by SystemBarIconAppearance.darkIconsOverride.collectAsState()
-    val darkIcons = darkIconsOverride ?: !isDark
-
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {

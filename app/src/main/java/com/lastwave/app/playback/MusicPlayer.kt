@@ -6740,7 +6740,8 @@ class MusicPlayer @Inject constructor(
             } else {
                 zeroVolumeSinceMs = 0L
             }
-            val fadeJobActive = pauseFadeAnimator != null ||
+            val fadeJobActive = pauseFade != null ||
+                hotSwapFade != null ||
                 hotSwapFadeJob?.isActive == true ||
                 inPlaceFadeJob?.isActive == true
             if (PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
