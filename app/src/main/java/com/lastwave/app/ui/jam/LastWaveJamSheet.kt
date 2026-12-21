@@ -127,6 +127,7 @@ fun LastWaveJamSheet(
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var chatInputText by remember { mutableStateOf("") }
     var showAdvancedServer by remember { mutableStateOf(false) }
+    var showLocalWifiSync by remember { mutableStateOf(false) }
     var customServerUrlInput by remember(uiState.serverUrl) { mutableStateOf(uiState.serverUrl) }
 
     val chatListState = rememberLazyListState()
@@ -233,6 +234,45 @@ fun LastWaveJamSheet(
                         onClick = { selectedTabIndex = 1 },
                         text = { Text("Create Room", fontWeight = FontWeight.Bold) },
                     )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Offline Local Wi-Fi Sync entry (preserves online Jam rooms above/below)
+                com.lastwave.app.ui.player.obsidian.ObsidianGlassCard(
+                    onClick = { showLocalWifiSync = true },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Listen Together (Wi-Fi)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = com.lastwave.app.ui.player.obsidian.ObsidianTokens.TextPrimary,
+                            )
+                            Text(
+                                text = "Sync wired headphones nearby over Wi-Fi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = com.lastwave.app.ui.player.obsidian.ObsidianTokens.TextMuted,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Button(
+                            onClick = { showLocalWifiSync = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = com.lastwave.app.ui.player.obsidian.ObsidianTokens.Emerald,
+                                contentColor = Color.Black,
+                            ),
+                            shape = com.lastwave.app.ui.player.obsidian.ObsidianTokens.PillShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text("Start", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -882,5 +922,11 @@ fun LastWaveJamSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+    if (showLocalWifiSync) {
+        com.lastwave.app.ui.player.obsidian.LocalWifiSyncSheet(
+            player = viewModel.musicPlayer,
+            onDismiss = { showLocalWifiSync = false },
+        )
     }
 }

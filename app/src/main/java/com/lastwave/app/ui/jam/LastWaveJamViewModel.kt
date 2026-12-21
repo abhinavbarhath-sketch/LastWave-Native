@@ -59,7 +59,7 @@ data class JamUiState(
 class LastWaveJamViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val jamRepository: JamRepository,
-    private val musicPlayer: MusicPlayer,
+    internal val musicPlayer: MusicPlayer,
     private val settingsPreferences: SettingsPreferences,
     private val jamPlaybackSync: com.lastwave.app.playback.jam.JamPlaybackSync,
 ) : ViewModel() {

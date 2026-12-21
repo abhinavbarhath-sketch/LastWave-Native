@@ -5590,6 +5590,12 @@ class MusicPlayer @Inject constructor(
         )
     }
 
+    internal fun startVibeRadio(seed: PlayableTrack) = onMain {
+        radioQueueActive = true
+        explicitMixActive = true
+        startRadioQueue(seed, resumePlaybackImmediately = false)
+    }
+
     private fun startRadioQueue(seed: PlayableTrack, resumePlaybackImmediately: Boolean = false) {
         // Podcast episodes are not radio seeds: a podcast queue never grows
         // with related songs, it is a finite list the user picked.

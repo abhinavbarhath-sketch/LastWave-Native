@@ -355,6 +355,11 @@ internal fun AudioControlsSheet(
     onDismiss: () -> Unit,
     onOpenEqualizer: () -> Unit = {},
     onOpenAutoEq: () -> Unit = {},
+    onOpenBlindTest: () -> Unit = {},
+    onOpenVibeRadio: () -> Unit = {},
+    onOpenCredits: () -> Unit = {},
+    onOpenHearingCheck: () -> Unit = {},
+    onOpenLocalWifiSync: () -> Unit = {},
 ) {
     val textContext = LocalContext.current
 
@@ -1111,7 +1116,74 @@ internal fun AudioControlsSheet(
                     }
                 }
             }
+
+            // Beginner-Friendly Obsidian Glass Tools
+            com.lastwave.app.ui.player.obsidian.ObsidianGlassCard {
+                Text(
+                    text = "Listening Tools",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = com.lastwave.app.ui.player.obsidian.ObsidianTokens.TextPrimary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Simple everyday audio tools",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = com.lastwave.app.ui.player.obsidian.ObsidianTokens.TextMuted,
+                )
+                Spacer(Modifier.height(10.dp))
+                ObsidianToolRow("Hear the Difference", "Blind A/B test at matched volume") {
+                    onDismiss(); onOpenBlindTest()
+                }
+                ObsidianToolRow("Match This Vibe", "Queue songs with a similar feel") {
+                    onDismiss(); onOpenVibeRadio()
+                }
+                ObsidianToolRow("Who Made This?", "See artists, producers, and credits") {
+                    onDismiss(); onOpenCredits()
+                }
+                ObsidianToolRow("Safe Ears Check", "Daily hearing comfort & time left") {
+                    onDismiss(); onOpenHearingCheck()
+                }
+                ObsidianToolRow("Listen Together", "Sync wired headphones nearby over Wi-Fi") {
+                    onDismiss(); onOpenLocalWifiSync()
+                }
+            }
         }
+        }
+    }
+}
+
+@Composable
+private fun ObsidianToolRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.05f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .defaultMinSize(minHeight = 52.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = com.lastwave.app.ui.player.obsidian.ObsidianTokens.TextPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = com.lastwave.app.ui.player.obsidian.ObsidianTokens.TextMuted,
+                maxLines = 1,
+            )
         }
     }
 }

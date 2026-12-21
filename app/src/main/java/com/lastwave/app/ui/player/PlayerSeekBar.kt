@@ -2,6 +2,8 @@
 
 package com.lastwave.app.ui.player
 
+import com.lastwave.app.ui.player.obsidian.ObsidianTokens
+import com.lastwave.app.ui.player.obsidian.SongMapEngine
 import com.lastwave.app.data.local.SeekbarStyle
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -741,9 +743,44 @@ internal fun SeekBar(
         else -> playerForeground.copy(alpha = 0.82f)
     }
 
+    val songSections = remember(boundedDurationMs, telemetry) {
+        SongMapEngine.computeSections(boundedDurationMs, telemetry)
+    }
+
     // Same RTL pin as above: custom Canvas draws LTR, invisible Slider must match it.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Column(modifier = Modifier.fillMaxWidth()) {
+        val activeDragFraction = dragFraction
+        if (activeDragFraction != null && boundedDurationMs > 0L) {
+            val dragMs = (activeDragFraction * boundedDurationMs).toLong().coerceIn(0L, boundedDurationMs)
+            val activeSection = SongMapEngine.sectionAt(activeDragFraction, songSections)
+            val bubbleText = if (activeSection != null) {
+                "${activeSection.label} · ${formatTime(dragMs)}"
+            } else {
+                formatTime(dragMs)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(ObsidianTokens.PillShape)
+                        .background(ObsidianTokens.CardSurfaceElevated)
+                        .border(BorderStroke(1.dp, ObsidianTokens.SpecularEdgeBrush), ObsidianTokens.PillShape)
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = bubbleText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ObsidianTokens.TextPrimary,
+                    )
+                }
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -840,6 +877,21 @@ internal fun SeekBar(
                         radius = 2.dp.toPx(),
                         center = Offset(endpointX, centerY),
                     )
+                }
+
+                // Song Map section notches (Intro, Verse, Chorus, Bridge, Outro)
+                songSections.forEach { notch ->
+                    if (notch.startFraction > 0.02f && notch.startFraction < 0.98f) {
+                        val notchX = notch.startFraction * width
+                        if (kotlin.math.abs(notchX - thumbCenterX) > thumbClearancePx) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.42f),
+                                start = Offset(notchX, centerY - trackHeightPx / 2f - 2.dp.toPx()),
+                                end = Offset(notchX, centerY + trackHeightPx / 2f + 2.dp.toPx()),
+                                strokeWidth = 1.5.dp.toPx(),
+                            )
+                        }
+                    }
                 }
 
                 // Tall vertical pill thumb with clear space on both sides.
