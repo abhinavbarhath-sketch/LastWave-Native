@@ -52,8 +52,8 @@ endif()
 
 FetchContent_Declare(
     mysofa_source
-    URL https://github.com/hoene/libmysofa/archive/refs/tags/v1.3.3.tar.gz
-    URL_HASH SHA256=563be91f9e6db2c3d79e4f58f9915048fb9986d60d9d5b102536fb099f98b343
+    URL https://github.com/hoene/libmysofa/archive/refs/tags/v1.3.5.tar.gz
+    URL_HASH SHA256=f29508c335c83d8703f943ffc9ca783ac39aca84e851357f13a55af0f8143137
 )
 FetchContent_GetProperties(mysofa_source)
 if(NOT mysofa_source_POPULATED)
@@ -87,6 +87,7 @@ target_include_directories(
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${soxr_source_SOURCE_DIR}/src"
     "${mysofa_source_SOURCE_DIR}/src/hrtf"
+    "${mysofa_source_BINARY_DIR}/src"
 )
 
 target_compile_options(
