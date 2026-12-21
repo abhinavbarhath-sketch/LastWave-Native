@@ -117,6 +117,7 @@ class DownloadsViewModel @Inject constructor(
     private val musicPlayer: MusicPlayer,
     private val settingsPreferences: com.lastwave.app.data.local.SettingsPreferences,
     private val networkMonitor: NetworkMonitor,
+    private val flacQualityCheckStore: com.lastwave.app.data.download.FlacQualityCheckStore,
 ) : ViewModel() {
 
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
@@ -130,6 +131,30 @@ class DownloadsViewModel @Inject constructor(
 
     private val _deleteEvents = MutableSharedFlow<DeleteEvent>(extraBufferCapacity = 4)
     val deleteEvents: SharedFlow<DeleteEvent> = _deleteEvents.asSharedFlow()
+
+    private val _localNotices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val qualityNotices: Flow<String> = kotlinx.coroutines.flow.merge(downloadManager.qualityNotices, _localNotices)
+
+    val flacQualityChecks: StateFlow<Map<String, com.lastwave.app.data.download.StoredFlacCheck>> =
+        flacQualityCheckStore.checks.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            emptyMap(),
+        )
+
+    fun checkFlacQuality(track: DownloadedTrackEntity) {
+        viewModelScope.launch {
+            val report = downloadManager.checkFlacQuality(track)
+            _localNotices.tryEmit("${track.title}: ${report.badgeLabel()}")
+        }
+    }
+
+    fun redownloadFlacTrack(track: DownloadedTrackEntity) {
+        viewModelScope.launch {
+            downloadManager.redownloadFlacTrack(track)
+            _localNotices.tryEmit("Redownloading ${track.title}…")
+        }
+    }
 
     val downloadedTracks: StateFlow<List<DownloadedTrackEntity>> =
         downloadedTrackDao.getAll().withDownloadsFallback(emptyList()).stateIn(

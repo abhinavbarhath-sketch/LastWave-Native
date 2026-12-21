@@ -40,6 +40,7 @@ import com.lastwave.app.data.plugin.OfflineSidecar
 import com.lastwave.app.data.plugin.SegmentedDashBridge
 import com.lastwave.app.data.plugin.SegmentedStreamDescriptor
 import com.lastwave.app.data.local.DownloadFolderStructure
+import com.lastwave.app.data.local.DOWNLOAD_QUALITY_BEST_AVAILABLE
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME
 import com.lastwave.app.data.local.MiscSettings
 import com.lastwave.app.data.local.SettingsPreferences
@@ -118,6 +119,7 @@ class TrackDownloadManager internal constructor(
     internal val moduleManager: ModuleManager,
     internal val flacTranscoder: ModuleFlacTranscoder,
     internal val losslessMusicApi: LosslessMusicApi,
+    internal val flacQualityCheckStore: FlacQualityCheckStore? = null,
     internal val cachedPlaybackProvider: ((title: String, artist: String, videoId: String?, requestedQuality: Int, targetFile: File) -> com.lastwave.app.playback.CachedPlaybackMatch?)? = null,
 ) {
     @Inject
@@ -138,6 +140,7 @@ class TrackDownloadManager internal constructor(
         moduleManager: ModuleManager,
         flacTranscoder: ModuleFlacTranscoder,
         losslessMusicApi: LosslessMusicApi,
+        flacQualityCheckStore: FlacQualityCheckStore,
         musicPlayer: dagger.Lazy<com.lastwave.app.playback.MusicPlayer>,
     ) : this(
         context = context,
@@ -156,6 +159,7 @@ class TrackDownloadManager internal constructor(
         moduleManager = moduleManager,
         flacTranscoder = flacTranscoder,
         losslessMusicApi = losslessMusicApi,
+        flacQualityCheckStore = flacQualityCheckStore,
         cachedPlaybackProvider = { title, artist, videoId, requestedQuality, targetFile ->
             runCatching {
                 musicPlayer.get().findCachedPlaybackForDownload(title, artist, videoId, requestedQuality, targetFile)
@@ -163,6 +167,17 @@ class TrackDownloadManager internal constructor(
         },
     )
     companion object {
+        fun resolveRequestedDownloadQuality(qualityOverride: Int?, configuredQuality: Int): Pair<Int, Boolean> {
+            val raw = qualityOverride?.takeIf {
+                it in com.lastwave.app.data.local.AUTO_SAVE_QUALITY_OVERRIDES || it == DOWNLOAD_QUALITY_BEST_AVAILABLE
+            } ?: configuredQuality.takeUnless { it == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME }
+                ?: DOWNLOAD_QUALITY_BEST_AVAILABLE
+            return if (raw == DOWNLOAD_QUALITY_BEST_AVAILABLE) {
+                LosslessMusicApi.QUALITY_MAX_HI_RES to true
+            } else {
+                raw to false
+            }
+        }
         const val CHANNEL_ID = "lastwave_downloads"
         const val ACTION_CANCEL_DOWNLOAD = "com.lastwave.app.ACTION_CANCEL_DOWNLOAD"
         const val ACTION_RECONNECT_DOWNLOAD = "com.lastwave.app.ACTION_RECONNECT_DOWNLOAD"
@@ -424,6 +439,37 @@ class TrackDownloadManager internal constructor(
                 if (isSingle) listOf(folderArtist) else listOf(folderArtist, albumSeg)
         }
         return segments.filter { it.isNotBlank() }.joinToString("/")
+    }
+
+    private val _qualityNotices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val qualityNotices: kotlinx.coroutines.flow.SharedFlow<String> = _qualityNotices
+    private val pendingRedownloadBaselines = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Float?>>()
+
+    suspend fun checkFlacQuality(track: DownloadedTrackEntity): FlacQualityReport = withContext(Dispatchers.IO) {
+        val report = FlacQualityChecker.analyzeFile(context, track.trackKey, track.filePath, track.mediaStoreUri)
+        val existing = flacQualityCheckStore?.getCheck(track.trackKey)
+        flacQualityCheckStore?.saveReport(report, previousRedownloadHash = existing?.redownloadAttemptedForHash)
+        report
+    }
+
+    suspend fun redownloadFlacTrack(track: DownloadedTrackEntity) {
+        val existing = flacQualityCheckStore?.getCheck(track.trackKey)
+        val prevHash = existing?.fileSha256?.takeIf { it.isNotBlank() } ?: withContext(Dispatchers.IO) {
+            FlacQualityChecker.analyzeFile(context, track.trackKey, track.filePath, track.mediaStoreUri).fileSha256
+        }
+        if (prevHash.isNotBlank()) {
+            flacQualityCheckStore?.markRedownloadAttempt(track.trackKey, prevHash)
+        }
+        pendingRedownloadBaselines[track.trackKey] = prevHash to existing?.cutoffKhz
+        deleteDownloadedTrack(track)
+        downloadTrack(
+            title = track.title,
+            artist = track.artist,
+            album = track.album.takeIf { it.isNotBlank() },
+            artworkUrl = track.artworkUrl,
+            durationMs = track.durationMs.takeIf { it > 0L },
+            qualityOverride = DOWNLOAD_QUALITY_BEST_AVAILABLE,
+        )
     }
 
     fun isDownloading(title: String, artist: String): Boolean {
@@ -736,13 +782,12 @@ class TrackDownloadManager internal constructor(
                 var expectedContentLength: Long? = null
                 var useParallelDownload = false
 
-                // Honor the download-quality setting or explicit caller override (Dolby Atmos / stereo tiers / YouTube).
+                // Honor the download-quality setting or explicit caller override (Best Available / Dolby Atmos / stereo tiers / YouTube).
                 // Do not force Dolby Atmos unless explicitly selected or requested by auto-save.
-                val requestedDownloadQuality = qualityOverride?.takeIf {
-                    it in com.lastwave.app.data.local.AUTO_SAVE_QUALITY_OVERRIDES
-                } ?: misc.downloadQuality.takeUnless { it == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME }
-                    ?: LosslessMusicApi.QUALITY_MAX_HI_RES
+                val (requestedDownloadQuality, isBestAvailableRequested) =
+                    resolveRequestedDownloadQuality(qualityOverride, misc.downloadQuality)
                 val isYouTubeRequested = requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE
+                var resolvedQualityTier: Int? = null
 
                 // 1. Provider module (.lwp engine): progressive clear FLAC/MP3 or segmented DASH (Dolby Atmos / Tidal Hi-Res)
                 var moduleDescriptor: SegmentedStreamDescriptor? = null
@@ -912,7 +957,10 @@ class TrackDownloadManager internal constructor(
                                     isDownload = true,
                                 )
                             }.getOrNull()
-                            if (losslessStream != null) break
+                            if (losslessStream != null) {
+                                resolvedQualityTier = downloadQuality
+                                break
+                            }
                             if (resolveAttempt == 0) delay(400)
                         }
                         if (losslessStream != null && losslessStream.url.isBlank()) losslessStream = null
@@ -2012,6 +2060,36 @@ class TrackDownloadManager internal constructor(
         )
         downloadedTrackDao.insert(entity)
         unhideFromHistory(entity)
+        if (isBestAvailableRequested && resolvedQualityTier != null && resolvedQualityTier != LosslessMusicApi.QUALITY_MAX_HI_RES) {
+            _qualityNotices.tryEmit("$finalTitle: downloaded best available (${entity.formatBadge})")
+        } else if (isBestAvailableRequested && !entity.isLossless && !isYouTubeRequested) {
+            _qualityNotices.tryEmit("$finalTitle: fell back to ${entity.formatBadge}")
+        }
+        val redownloadBaseline = pendingRedownloadBaselines.remove(key)
+        if ((misc.autoCheckFlacQuality || redownloadBaseline != null) &&
+            entity.isLossless &&
+            entity.filePath.endsWith(".flac", ignoreCase = true)
+        ) {
+            applicationScope.launch(Dispatchers.IO) {
+                val report = FlacQualityChecker.analyzeFile(context, key, entity.filePath, entity.mediaStoreUri)
+                flacQualityCheckStore?.saveReport(
+                    report = report,
+                    previousRedownloadHash = redownloadBaseline?.first,
+                )
+                if (redownloadBaseline != null) {
+                    if (RedownloadLoopGuard.isSameSourceFileAfterRedownload(
+                            previousHash = redownloadBaseline.first,
+                            previousCutoffKhz = redownloadBaseline.second,
+                            newReport = report,
+                        )
+                    ) {
+                        _qualityNotices.tryEmit("$finalTitle: source only provides the same file (${report.badgeLabel()})")
+                    } else if (report.verdict == FlacVerdict.VERIFIED_LOSSLESS) {
+                        _qualityNotices.tryEmit("$finalTitle: redownload verified lossless")
+                    }
+                }
+            }
+        }
 
         val drm = moduleDescriptor?.drm
         if (moduleDescriptor != null && drm != null && transcodedFlac == null && !moduleClear) {

@@ -200,6 +200,9 @@ enum class DsdOutputMode(val id: String, val title: String, val subtitle: String
 const val CELLULAR_QUALITY_AUTO = 0
 const val DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME = -2
 
+/** Sentinel stored in Download quality to pick the highest quality available from configured sources. */
+const val DOWNLOAD_QUALITY_BEST_AVAILABLE = -4
+
 /** Sentinel stored in Auto-save Liked quality to match whatever quality tier is currently playing. */
 const val DOWNLOAD_QUALITY_MATCH_PLAYING = -3
 
@@ -321,6 +324,8 @@ data class MiscSettings(
     val translationLanguage: String = "",
     /** When true (default), downloads fetch and save synced lyrics (.lrc companion files and embedded tags). */
     val downloadLyrics: Boolean = true,
+    /** When true, runs an offline FLAC STREAMINFO & spectral roll-off check after a FLAC download finishes. */
+    val autoCheckFlacQuality: Boolean = true,
     /** When true, automatically downloads played songs that are in Liked Songs. */
     val autoSaveLikedOnPlay: Boolean = false,
     /** Quality preset for auto-saved Liked Songs (-3 matches playing quality, else concrete tier). */
@@ -648,6 +653,7 @@ class SettingsPreferences @Inject constructor(
         val MUSIC_HAPTICS_BATTERY_SAVER = booleanPreferencesKey("lw_music_haptics_battery_saver")
         val USE_LEGACY_TRACK_MENU = booleanPreferencesKey("lw_use_legacy_track_menu")
         val USE_MENU_BLUR = booleanPreferencesKey("lw_use_menu_blur")
+        val AUTO_CHECK_FLAC_QUALITY = booleanPreferencesKey("lw_auto_check_flac_quality")
     }
 
     val settings: Flow<MiscSettings> = dataStore.data
@@ -747,6 +753,7 @@ class SettingsPreferences @Inject constructor(
                     sanitizeLyricsButtonsAutoHideSeconds(p.readSafely(Keys.LYRICS_BUTTONS_AUTO_HIDE_SECONDS)),
                 translationLanguage = p.readSafely(Keys.TRANSLATION_LANGUAGE)?.trim().orEmpty(),
                 downloadLyrics = p.readSafely(Keys.DOWNLOAD_LYRICS) ?: true,
+                autoCheckFlacQuality = p.readSafely(Keys.AUTO_CHECK_FLAC_QUALITY) ?: true,
                 autoSaveLikedOnPlay = p.readSafely(Keys.AUTO_SAVE_LIKED_ON_PLAY) ?: false,
                 autoSaveLikedQuality = p.readSafely(Keys.AUTO_SAVE_LIKED_QUALITY)
                     ?.takeIf { it in AUTO_SAVE_QUALITIES } ?: DOWNLOAD_QUALITY_MATCH_PLAYING,
@@ -1135,6 +1142,10 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setAutoSaveLikedOnPlay(enabled: Boolean) {
         dataStore.edit { it[Keys.AUTO_SAVE_LIKED_ON_PLAY] = enabled }
+    }
+
+    suspend fun setAutoCheckFlacQuality(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_CHECK_FLAC_QUALITY] = enabled }
     }
 
     suspend fun setAutoSaveLikedQuality(quality: Int) {
@@ -1564,7 +1575,7 @@ class SettingsPreferences @Inject constructor(
     }
     private companion object {
         val STREAMING_QUALITIES = setOf(-1, 4, 5, 6, 27, 28)
-        val DOWNLOAD_QUALITIES = setOf(DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME, -1, 4, 5, 6, 7, 27, 28)
+        val DOWNLOAD_QUALITIES = setOf(DOWNLOAD_QUALITY_BEST_AVAILABLE, DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME, -1, 4, 5, 6, 7, 27, 28)
     }
 
     private fun normalizeStreamingQuality(quality: Int): Int? = when (quality) {

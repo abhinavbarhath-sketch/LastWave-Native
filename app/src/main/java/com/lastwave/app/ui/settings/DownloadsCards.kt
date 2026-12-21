@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
@@ -217,6 +218,9 @@ internal fun DownloadedTrackCard(
     onSelectArtist: () -> Unit,
     onSelectAlbum: () -> Unit,
     onDelete: () -> Unit,
+    flacCheck: com.lastwave.app.data.download.StoredFlacCheck? = null,
+    onCheckFlacQuality: (() -> Unit)? = null,
+    onRedownloadFlac: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -347,6 +351,33 @@ internal fun DownloadedTrackCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (flacCheck != null) {
+                    Spacer(Modifier.height(4.dp))
+                    val verdict = flacCheck.toVerdict()
+                    val badgeContainer = when (verdict) {
+                        com.lastwave.app.data.download.FlacVerdict.VERIFIED_LOSSLESS -> MaterialTheme.colorScheme.primaryContainer
+                        com.lastwave.app.data.download.FlacVerdict.SUSPECTED_FAKE_LOSSLESS -> MaterialTheme.colorScheme.errorContainer
+                        com.lastwave.app.data.download.FlacVerdict.INCONCLUSIVE -> MaterialTheme.colorScheme.surfaceVariant
+                    }
+                    val badgeContent = when (verdict) {
+                        com.lastwave.app.data.download.FlacVerdict.VERIFIED_LOSSLESS -> MaterialTheme.colorScheme.onPrimaryContainer
+                        com.lastwave.app.data.download.FlacVerdict.SUSPECTED_FAKE_LOSSLESS -> MaterialTheme.colorScheme.onErrorContainer
+                        com.lastwave.app.data.download.FlacVerdict.INCONCLUSIVE -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = badgeContainer,
+                    ) {
+                        Text(
+                            text = flacCheck.badgeLabel(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeContent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
 
             // Play button
@@ -425,6 +456,26 @@ internal fun DownloadedTrackCard(
                             onClick = {
                                 menuExpanded = false
                                 onSelectAlbum()
+                            },
+                        )
+                    }
+                    if (track.isLossless && track.filePath.endsWith(".flac", ignoreCase = true) && onCheckFlacQuality != null) {
+                        DropdownMenuItem(
+                            text = { Text("Check quality") },
+                            leadingIcon = { Icon(Icons.Rounded.Verified, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onCheckFlacQuality()
+                            },
+                        )
+                    }
+                    if (flacCheck?.toVerdict() == com.lastwave.app.data.download.FlacVerdict.SUSPECTED_FAKE_LOSSLESS && onRedownloadFlac != null) {
+                        DropdownMenuItem(
+                            text = { Text("Redownload") },
+                            leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onRedownloadFlac()
                             },
                         )
                     }

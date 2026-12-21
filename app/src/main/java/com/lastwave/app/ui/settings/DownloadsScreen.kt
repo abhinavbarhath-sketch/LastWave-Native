@@ -157,6 +157,36 @@ fun DownloadsScreen(
     val useAlbumArtistForFolders by viewModel.useAlbumArtistForFolders.collectAsStateWithLifecycle()
     val primaryArtistOnly by viewModel.primaryArtistOnly.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val flacQualityChecks by viewModel.flacQualityChecks.collectAsStateWithLifecycle()
+    var trackToRedownload by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    LaunchedEffect(viewModel) {
+        viewModel.qualityNotices.collect { msg ->
+            android.widget.Toast.makeText(textContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (trackToRedownload != null) {
+        val target = trackToRedownload!!
+        AlertDialog(
+            onDismissRequest = { trackToRedownload = null },
+            title = { Text("Redownload FLAC?") },
+            text = { Text("This will replace the local file for \"${target.title}\" and re-check its lossless quality.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.redownloadFlacTrack(target)
+                        trackToRedownload = null
+                    },
+                ) {
+                    Text("Redownload")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { trackToRedownload = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
     val activeDownloads = activeDownloadsMap.values.filter { !it.isFinished && it.error == null }
 
     val haptic = LocalHapticFeedback.current
@@ -575,6 +605,9 @@ fun DownloadsScreen(
                                     onCancelDownload = { viewModel.cancelDownload(it) },
                                     onOpenFileManager = { viewModel.openInFileManager() },
                                     onChangeFolder = { showFolderDialog = true },
+                                    flacQualityChecks = flacQualityChecks,
+                                    onCheckFlacQuality = { viewModel.checkFlacQuality(it) },
+                                    onRedownloadFlac = { trackToRedownload = it },
                                 )
                             }
                             DownloadTab.ARTISTS -> {
