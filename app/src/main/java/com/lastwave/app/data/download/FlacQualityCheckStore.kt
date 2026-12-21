@@ -30,15 +30,30 @@ data class StoredFlacCheck(
     val fileSha256: String = "",
     val checkedAtMillis: Long = 0L,
     val redownloadAttemptedForHash: String? = null,
+    val purityScore: Int? = null,
+    val verdictDetail: String? = null,
+    val slopeDropDb: Float? = null,
+    val isFake24: Boolean = false,
+    val audioMd5: String? = null,
+    val acoustiQVerdict: String? = null,
+    val source: String = "lastwave",
 ) {
     fun toVerdict(): FlacVerdict = runCatching { FlacVerdict.valueOf(verdict) }
         .getOrDefault(FlacVerdict.INCONCLUSIVE)
 
     fun badgeLabel(): String = when (toVerdict()) {
-        FlacVerdict.VERIFIED_LOSSLESS -> "Verified lossless"
+        FlacVerdict.VERIFIED_LOSSLESS ->
+            purityScore?.let { "Verified lossless ($it%)" } ?: "Verified lossless"
         FlacVerdict.SUSPECTED_FAKE_LOSSLESS -> {
             val khz = cutoffKhz?.let { kotlin.math.round(it).toInt() } ?: 16
-            "Suspected fake lossless (~$khz kHz cutoff)"
+            val scoreSuffix = purityScore?.let { " · $it%" }.orEmpty()
+            val prefix = when {
+                isFake24 -> "Zero-padded 24-bit"
+                acoustiQVerdict == AcoustiQVerdictKind.SUSPICIOUS.name -> "Suspect upscale"
+                source == "acoustiq" -> "AcoustiQ fake"
+                else -> "Fake lossless"
+            }
+            "$prefix (~$khz kHz$scoreSuffix)"
         }
         FlacVerdict.INCONCLUSIVE -> "Inconclusive"
     }
@@ -78,12 +93,33 @@ class FlacQualityCheckStore @Inject constructor(
             fileSha256 = report.fileSha256,
             checkedAtMillis = report.checkedAtMillis,
             redownloadAttemptedForHash = previousRedownloadHash,
+            purityScore = report.purityScore,
+            verdictDetail = report.verdictDetail,
+            slopeDropDb = report.slopeDropDb,
+            isFake24 = report.isFake24,
+            audioMd5 = report.audioMd5,
+            acoustiQVerdict = report.acoustiQVerdict,
+            source = "lastwave",
         )
+        saveStoredCheck(report.trackKey, entry)
+    }
+
+    suspend fun saveStoredChecks(entries: Map<String, StoredFlacCheck>) {
+        if (entries.isEmpty()) return
         store.edit { prefs ->
             val current = prefs[key]?.let { raw ->
                 runCatching { json.decodeFromString(mapSerializer, raw) }.getOrNull()
             } ?: emptyMap()
-            prefs[key] = json.encodeToString(mapSerializer, current + (report.trackKey to entry))
+            prefs[key] = json.encodeToString(mapSerializer, current + entries)
+        }
+    }
+
+    private suspend fun saveStoredCheck(trackKey: String, entry: StoredFlacCheck) {
+        store.edit { prefs ->
+            val current = prefs[key]?.let { raw ->
+                runCatching { json.decodeFromString(mapSerializer, raw) }.getOrNull()
+            } ?: emptyMap()
+            prefs[key] = json.encodeToString(mapSerializer, current + (trackKey to entry))
         }
     }
 

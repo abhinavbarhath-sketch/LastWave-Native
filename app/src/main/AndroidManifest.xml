@@ -44,6 +44,8 @@
         <package android:name="com.discord.debug" />
         <!-- Direct playlist sharing to NetherFlow -->
         <package android:name="io.github.volodya_rua.netherflow" />
+        <!-- Companion lossless auditor AcoustiQ -->
+        <package android:name="com.clashprojects.acoustiq" />
     </queries>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -192,6 +194,33 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+
+            <!-- AcoustiQ one-tap repair deep link (lastwave://acoustiq-repair?...) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lastwave" android:host="acoustiq-repair" />
+            </intent-filter>
+
+            <!-- AcoustiQ exported CSV audit report ("Open With" / "Share") -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/csv" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/csv" />
             </intent-filter>
 
         </activity>

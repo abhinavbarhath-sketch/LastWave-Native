@@ -14,7 +14,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 enum class FlacVerdict {
@@ -42,12 +41,25 @@ data class FlacQualityReport(
     val hasMd5: Boolean,
     val fileSha256: String,
     val checkedAtMillis: Long = System.currentTimeMillis(),
+    val purityScore: Int? = null,
+    val verdictDetail: String? = null,
+    val slopeDropDb: Float? = null,
+    val isFake24: Boolean = false,
+    val audioMd5: String? = null,
+    val acoustiQVerdict: String? = null,
+    /** Transient 96x96 spectrogram matrix for UI preview; never persisted to DataStore. */
+    val spectrogramMatrix: List<List<Float>> = emptyList(),
+    val displayMaxKhz: Double = 24.0,
 ) {
     fun badgeLabel(): String = when (verdict) {
-        FlacVerdict.VERIFIED_LOSSLESS -> "Verified lossless"
+        FlacVerdict.VERIFIED_LOSSLESS ->
+            purityScore?.let { "Verified lossless ($it%)" } ?: "Verified lossless"
         FlacVerdict.SUSPECTED_FAKE_LOSSLESS -> {
             val khz = cutoffKhz?.roundToInt() ?: 16
-            "Suspected fake lossless (~$khz kHz cutoff)"
+            val scoreSuffix = purityScore?.let { " · $it%" }.orEmpty()
+            if (isFake24) "Zero-padded 24-bit (~$khz kHz$scoreSuffix)"
+            else if (acoustiQVerdict == AcoustiQVerdictKind.SUSPICIOUS.name) "Suspect upscale (~$khz kHz$scoreSuffix)"
+            else "Fake lossless (~$khz kHz$scoreSuffix)"
         }
         FlacVerdict.INCONCLUSIVE -> "Inconclusive"
     }
@@ -57,6 +69,10 @@ object FlacQualityChecker {
 
     private const val FFT_SIZE = 2048
     private const val HOP_SIZE = 1024
+    private const val ENCODING_PCM_FLOAT = 4
+    private const val ENCODING_PCM_24BIT_PACKED = 21
+    private const val ENCODING_PCM_32BIT = 22
+    private const val SAMPLES_PER_SECTION = 65_536 // 32 x 2048 FFT windows per region (25/50/75%)
 
     fun parseFlacStreamInfo(input: InputStream): FlacStreamInfo? {
         val header = ByteArray(4)
@@ -147,7 +163,7 @@ object FlacQualityChecker {
             }
             val rms = sqrt(frameEnergy / FFT_SIZE)
             if (rms > 0.005) { // Skip silent frames
-                fftInPlace(real, imag)
+                AcoustiQForensics.cooleyTukeyFft(real, imag, FFT_SIZE)
                 for (k in 0 until halfBins) {
                     psd[k] += real[k] * real[k] + imag[k] * imag[k]
                 }
@@ -248,32 +264,78 @@ object FlacQualityChecker {
             )
         }
 
-        val pcm = decodeNonSilentWindow(context, file, uri, streamInfo.sampleRateHz)
-        val (verdict, cutoff) = if (pcm != null) {
-            analyzePcmSamples(pcm, streamInfo.sampleRateHz)
-        } else {
-            FlacVerdict.INCONCLUSIVE to null
+        val decoded = decodeRepresentativePcm(
+            context = context,
+            file = file,
+            uri = uri,
+            fallbackSampleRate = streamInfo.sampleRateHz,
+            statedBitDepth = streamInfo.bitsPerSample,
+        )
+        if (decoded == null) {
+            return FlacQualityReport(
+                trackKey = trackKey,
+                verdict = FlacVerdict.INCONCLUSIVE,
+                cutoffKhz = null,
+                sampleRateHz = streamInfo.sampleRateHz,
+                bitsPerSample = streamInfo.bitsPerSample,
+                hasValidStreamInfo = true,
+                hasMd5 = streamInfo.hasNonZeroMd5,
+                fileSha256 = sha256,
+                audioMd5 = streamInfo.md5Hex.takeIf { streamInfo.hasNonZeroMd5 },
+            )
+        }
+
+        val analysis = AcoustiQForensics.analyzePcm(
+            rawSamples = decoded.samples,
+            sampleRate = decoded.sampleRateHz,
+            statedBitDepth = streamInfo.bitsPerSample,
+            isFake24 = decoded.isPaddedFake24,
+        )
+        val verdict = when (analysis.status) {
+            AcoustiQVerdictKind.GENUINE -> FlacVerdict.VERIFIED_LOSSLESS
+            AcoustiQVerdictKind.FAKE, AcoustiQVerdictKind.SUSPICIOUS -> FlacVerdict.SUSPECTED_FAKE_LOSSLESS
+            AcoustiQVerdictKind.UNCLEAR, AcoustiQVerdictKind.ERROR -> FlacVerdict.INCONCLUSIVE
         }
 
         return FlacQualityReport(
             trackKey = trackKey,
             verdict = verdict,
-            cutoffKhz = cutoff,
+            cutoffKhz = analysis.cutoffKhz.toFloat(),
             sampleRateHz = streamInfo.sampleRateHz,
             bitsPerSample = streamInfo.bitsPerSample,
             hasValidStreamInfo = true,
             hasMd5 = streamInfo.hasNonZeroMd5,
             fileSha256 = sha256,
+            purityScore = analysis.purityScore,
+            verdictDetail = analysis.verdict,
+            slopeDropDb = analysis.slopeDropDb.toFloat(),
+            isFake24 = analysis.isFake24,
+            audioMd5 = streamInfo.md5Hex.takeIf { streamInfo.hasNonZeroMd5 },
+            acoustiQVerdict = analysis.status.name,
+            spectrogramMatrix = analysis.spectrogramMatrix,
+            displayMaxKhz = analysis.displayMaxKhz,
         )
     }
 
-    private fun decodeNonSilentWindow(
+    private data class DecodedPcm(
+        val sampleRateHz: Int,
+        val samples: FloatArray,
+        val isPaddedFake24: Boolean,
+    )
+
+    /**
+     * Decodes 3 representative windows (25%, 50%, 75%) supporting 16/24/32-bit and float PCM,
+     * tracking 24-bit LSB entropy so zero-padded 24-bit fakes are flagged just like AcoustiQ.
+     */
+    private fun decodeRepresentativePcm(
         context: Context,
         file: File?,
         uri: Uri?,
         fallbackSampleRate: Int,
-    ): FloatArray? {
+        statedBitDepth: Int,
+    ): DecodedPcm? {
         val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
         return try {
             when {
                 file != null -> extractor.setDataSource(file.absolutePath)
@@ -305,118 +367,124 @@ object FlacQualityChecker {
                 format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
             } else 2
 
-            // Seek past potential intro silence (25% into track)
-            if (durationUs > 8_000_000L) {
-                extractor.seekTo(durationUs / 4L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            codec = MediaCodec.createDecoderByType(mime).apply {
+                configure(format, null, null, 0)
+                start()
             }
-
-            val codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, null, null, 0)
-            codec.start()
-
-            val targetSamples = (sampleRate * 3).coerceIn(FFT_SIZE * 4, 192_000)
-            val collected = FloatArray(targetSamples)
-            var collectedCount = 0
+            val dec = codec ?: return null
+            val sections = if (durationUs > 8_000_000L) listOf(0.25, 0.50, 0.75) else listOf(0.0)
+            val collected = ArrayList<Float>(SAMPLES_PER_SECTION * sections.size)
+            val lsbCounts = IntArray(256)
+            var lsbObserved = 0
             val info = MediaCodec.BufferInfo()
-            var inputDone = false
-            var outputDone = false
-            var iterations = 0
 
-            try {
-                while (!outputDone && collectedCount < targetSamples && iterations < 400) {
+            for (pct in sections) {
+                if (durationUs > 8_000_000L) {
+                    runCatching {
+                        extractor.seekTo((durationUs * pct).toLong(), MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                        dec.flush()
+                    }
+                }
+                val sectionTarget = collected.size + SAMPLES_PER_SECTION
+                var inputDone = false
+                var outputDone = false
+                var iterations = 0
+
+                while (!outputDone && collected.size < sectionTarget && iterations < 350) {
                     iterations++
                     if (!inputDone) {
-                        val inIdx = codec.dequeueInputBuffer(10_000L)
+                        val inIdx = dec.dequeueInputBuffer(8_000L)
                         if (inIdx >= 0) {
-                            val buf = codec.getInputBuffer(inIdx) ?: break
+                            val buf = dec.getInputBuffer(inIdx) ?: break
                             val read = extractor.readSampleData(buf, 0)
                             if (read < 0) {
-                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                dec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
-                                codec.queueInputBuffer(inIdx, 0, read, extractor.sampleTime, 0)
+                                dec.queueInputBuffer(inIdx, 0, read, extractor.sampleTime, 0)
                                 extractor.advance()
                             }
                         }
                     }
-                    val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
-                    if (outIdx >= 0) {
-                        val outBuf = codec.getOutputBuffer(outIdx)
+                    var outIdx = dec.dequeueOutputBuffer(info, 8_000L)
+                    while (outIdx >= 0 && collected.size < sectionTarget) {
+                        val outBuf = dec.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0) {
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
-                            val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                            val totalShorts = shortBuf.remaining()
-                            val frames = totalShorts / channels
-                            for (fIdx in 0 until frames) {
-                                if (collectedCount >= targetSamples) break
-                                var mono = 0f
-                                for (c in 0 until channels) {
-                                    mono += shortBuf.get().toFloat() / 32768f
+                            outBuf.order(ByteOrder.LITTLE_ENDIAN)
+                            val pcmEncoding = runCatching {
+                                dec.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                            }.getOrDefault(android.media.AudioFormat.ENCODING_PCM_16BIT)
+
+                            when (pcmEncoding) {
+                                ENCODING_PCM_FLOAT -> {
+                                    val fb = outBuf.asFloatBuffer()
+                                    while (fb.remaining() >= channels && collected.size < sectionTarget) {
+                                        val s = fb.get()
+                                        for (c in 1 until channels) fb.get()
+                                        collected.add(s.coerceIn(-1f, 1f))
+                                    }
                                 }
-                                collected[collectedCount++] = mono / channels
+                                ENCODING_PCM_24BIT_PACKED -> {
+                                    val bytesPerFrame = 3 * channels
+                                    while (outBuf.remaining() >= bytesPerFrame && collected.size < sectionTarget) {
+                                        val b0 = outBuf.get().toInt() and 0xFF
+                                        val b1 = outBuf.get().toInt() and 0xFF
+                                        val b2 = outBuf.get().toInt()
+                                        if (statedBitDepth >= 24) {
+                                            lsbCounts[b0]++
+                                            lsbObserved++
+                                        }
+                                        val s24 = (b2 shl 16) or (b1 shl 8) or b0
+                                        collected.add((s24.toFloat() / 8_388_608f).coerceIn(-1f, 1f))
+                                        if (channels > 1) outBuf.position(outBuf.position() + 3 * (channels - 1))
+                                    }
+                                }
+                                ENCODING_PCM_32BIT -> {
+                                    val ib = outBuf.asIntBuffer()
+                                    while (ib.remaining() >= channels && collected.size < sectionTarget) {
+                                        val s = ib.get()
+                                        if (statedBitDepth >= 24) {
+                                            lsbCounts[(s ushr 8) and 0xFF]++
+                                            lsbObserved++
+                                        }
+                                        for (c in 1 until channels) ib.get()
+                                        collected.add((s.toFloat() / 2_147_483_648f).coerceIn(-1f, 1f))
+                                    }
+                                }
+                                else -> {
+                                    val sb = outBuf.asShortBuffer()
+                                    while (sb.remaining() >= channels && collected.size < sectionTarget) {
+                                        val s = sb.get()
+                                        for (c in 1 until channels) sb.get()
+                                        collected.add(s.toFloat() / 32_768f)
+                                    }
+                                }
                             }
                         }
-                        codec.releaseOutputBuffer(outIdx, false)
+                        dec.releaseOutputBuffer(outIdx, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                             outputDone = true
+                            break
                         }
+                        outIdx = dec.dequeueOutputBuffer(info, 0L)
                     }
                 }
-            } finally {
-                runCatching { codec.stop() }
-                runCatching { codec.release() }
             }
 
-            if (collectedCount < FFT_SIZE * 2) null else collected.copyOf(collectedCount)
+            if (collected.size < FFT_SIZE * 2) return null
+            DecodedPcm(
+                sampleRateHz = sampleRate,
+                samples = collected.toFloatArray(),
+                isPaddedFake24 = AcoustiQForensics.isLowByteEntropyPadded(statedBitDepth, lsbCounts, lsbObserved),
+            )
         } catch (_: Throwable) {
             null
         } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
             runCatching { extractor.release() }
-        }
-    }
-
-    private fun fftInPlace(real: DoubleArray, imag: DoubleArray) {
-        val n = real.size
-        var j = 0
-        for (i in 1 until n) {
-            var bit = n shr 1
-            while ((j and bit) != 0) {
-                j = j xor bit
-                bit = bit shr 1
-            }
-            j = j xor bit
-            if (i < j) {
-                val tr = real[i]; real[i] = real[j]; real[j] = tr
-                val ti = imag[i]; imag[i] = imag[j]; imag[j] = ti
-            }
-        }
-        var len = 2
-        while (len <= n) {
-            val angle = -2.0 * PI / len
-            val wLenR = cos(angle)
-            val wLenI = sin(angle)
-            var i = 0
-            while (i < n) {
-                var wR = 1.0
-                var wI = 0.0
-                val half = len shr 1
-                for (k in 0 until half) {
-                    val uR = real[i + k]
-                    val uI = imag[i + k]
-                    val vR = real[i + k + half] * wR - imag[i + k + half] * wI
-                    val vI = real[i + k + half] * wI + imag[i + k + half] * wR
-                    real[i + k] = uR + vR
-                    imag[i + k] = uI + vI
-                    real[i + k + half] = uR - vR
-                    imag[i + k + half] = uI - vI
-                    val nextWR = wR * wLenR - wI * wLenI
-                    wI = wR * wLenI + wI * wLenR
-                    wR = nextWR
-                }
-                i += len
-            }
-            len = len shl 1
         }
     }
 

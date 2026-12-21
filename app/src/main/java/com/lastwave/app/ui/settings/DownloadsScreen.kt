@@ -167,6 +167,33 @@ fun DownloadsScreen(
     val primaryArtistOnly by viewModel.primaryArtistOnly.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val flacQualityChecks by viewModel.flacQualityChecks.collectAsStateWithLifecycle()
+    val pendingAcoustiQImport by viewModel.pendingAcoustiQImport.collectAsStateWithLifecycle()
+    val acoustiQItems by viewModel.acoustiQItems.collectAsStateWithLifecycle()
+    val acoustiQReportLabel by viewModel.acoustiQReportLabel.collectAsStateWithLifecycle()
+    val acoustiQAvailableReports by viewModel.acoustiQAvailableReports.collectAsStateWithLifecycle()
+    val acoustiQScanning by viewModel.acoustiQScanning.collectAsStateWithLifecycle()
+    val spectrogramState by viewModel.spectrogramState.collectAsStateWithLifecycle()
+    var showAcoustiQDialog by remember { mutableStateOf(false) }
+    val acoustiQCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val label = uri.lastPathSegment?.substringAfterLast('/') ?: "AcoustiQ CSV"
+            viewModel.importAcoustiQCsvUri(uri, label)
+            showAcoustiQDialog = true
+        }
+    }
+    LaunchedEffect(pendingAcoustiQImport) {
+        val pending = viewModel.consumePendingAcoustiQImport() ?: return@LaunchedEffect
+        viewModel.refreshAcoustiQReports()
+        when (pending) {
+            is com.lastwave.app.data.download.PendingAcoustiQImport.FromUri ->
+                viewModel.importAcoustiQCsvUri(pending.uri, pending.label)
+            is com.lastwave.app.data.download.PendingAcoustiQImport.FromEntries ->
+                viewModel.applyAcoustiQEntries(pending.entries, pending.label)
+        }
+        showAcoustiQDialog = true
+    }
     var trackToRedownload by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var upgradeCandidates by remember { mutableStateOf<List<com.lastwave.app.data.download.UpgradeCandidate>?>(null) }
     val upgradeScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -678,6 +705,15 @@ fun DownloadsScreen(
                                     }
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text("AcoustiQ Audit & Repair") },
+                                leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
+                                onClick = {
+                                    showOptionsMenu = false
+                                    viewModel.refreshAcoustiQReports()
+                                    showAcoustiQDialog = true
+                                },
+                            )
                             if (tracks.isNotEmpty()) {
                                 DropdownMenuItem(
                                     text = { Text("Library integrity & LUFS") },
@@ -891,6 +927,7 @@ fun DownloadsScreen(
                                     onChangeFolder = { showFolderDialog = true },
                                     flacQualityChecks = flacQualityChecks,
                                     onCheckFlacQuality = { viewModel.checkFlacQuality(it) },
+                                    onInspectSpectrogram = { viewModel.inspectTrackSpectrogram(it) },
                                     onRedownloadFlac = { trackToRedownload = it },
                                 )
                             }
@@ -1201,8 +1238,64 @@ fun DownloadsScreen(
             onRunHeaderRepairScan = viewModel::scanAndRepairCorruptDownloads,
             onRunSpectralFakeLosslessScan = { viewModel.scanLibrarySpectralFakeLossless(autoRepair = true) },
             onRunLoudnessScan = viewModel::scanLibraryLoudness,
+            onOpenAcoustiQ = {
+                viewModel.refreshAcoustiQReports()
+                showAcoustiQDialog = true
+            },
             onClearHistory = viewModel::clearRepairHistory,
             onDismiss = { showIntegrityDialog = false },
+        )
+    }
+
+    if (showAcoustiQDialog) {
+        val acoustiQInstalled = remember(showAcoustiQDialog) {
+            com.lastwave.app.data.download.AcoustiQBridge.isInstalled(context)
+        }
+        AcoustiQIntegrationDialog(
+            acoustiQInstalled = acoustiQInstalled,
+            reportLabel = acoustiQReportLabel,
+            availableReports = acoustiQAvailableReports,
+            items = acoustiQItems,
+            isScanning = acoustiQScanning,
+            onOpenAcoustiQ = viewModel::openOrGetAcoustiQ,
+            onPickCsv = {
+                acoustiQCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/*", "*/*"))
+            },
+            onLoadReportFile = { file -> viewModel.importAcoustiQReportFile(file) },
+            onRunLibraryScan = { includeSuspicious -> viewModel.runAcoustiQLibraryScan(includeSuspicious) },
+            onInspectMatchedTrack = { item -> viewModel.inspectAcoustiQItemSpectrogram(item) },
+            onRepairSelected = { selected ->
+                viewModel.repairAcoustiQItems(selected)
+                showAcoustiQDialog = false
+            },
+            onDismiss = { showAcoustiQDialog = false },
+        )
+    }
+
+    spectrogramState?.let { preview ->
+        AcoustiQSpectrogramDialog(
+            title = preview.title,
+            artist = preview.artist,
+            report = preview.report,
+            isLoading = preview.isLoading,
+            onRepair = when {
+                preview.matchedTrack != null -> {
+                    {
+                        viewModel.redownloadFlacTrack(preview.matchedTrack)
+                        viewModel.dismissSpectrogram()
+                    }
+                }
+                preview.entryForRepair != null -> {
+                    {
+                        viewModel.repairAcoustiQItems(
+                            listOf(com.lastwave.app.data.download.AcoustiQMatchedItem(preview.entryForRepair, null, null)),
+                        )
+                        viewModel.dismissSpectrogram()
+                    }
+                }
+                else -> null
+            },
+            onDismiss = viewModel::dismissSpectrogram,
         )
     }
 

@@ -36,6 +36,7 @@ internal fun DownloadsIntegrityDialog(
     onRunHeaderRepairScan: () -> Unit,
     onRunSpectralFakeLosslessScan: () -> Unit,
     onRunLoudnessScan: () -> Unit,
+    onOpenAcoustiQ: () -> Unit,
     onClearHistory: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -99,6 +100,15 @@ internal fun DownloadsIntegrityDialog(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Deep Spectral Fake-Lossless Scan")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenAcoustiQ()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("AcoustiQ Audit Import & Repair")
                     }
                     OutlinedButton(
                         onClick = onRunLoudnessScan,

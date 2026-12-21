@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -225,6 +226,7 @@ internal fun DownloadedTrackCard(
     onDelete: () -> Unit,
     flacCheck: com.lastwave.app.data.download.StoredFlacCheck? = null,
     onCheckFlacQuality: (() -> Unit)? = null,
+    onInspectSpectrogram: (() -> Unit)? = null,
     onRedownloadFlac: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -471,6 +473,16 @@ internal fun DownloadedTrackCard(
                             onClick = {
                                 menuExpanded = false
                                 onCheckFlacQuality()
+                            },
+                        )
+                    }
+                    if (track.isLossless && track.filePath.endsWith(".flac", ignoreCase = true) && onInspectSpectrogram != null) {
+                        DropdownMenuItem(
+                            text = { Text("View spectrogram") },
+                            leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onInspectSpectrogram()
                             },
                         )
                     }
