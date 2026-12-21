@@ -11,7 +11,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.lastwave.app.playback.NativeAudioEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -284,30 +283,37 @@ class SpatialStudioStore(private val context: Context) {
     private val key = stringPreferencesKey("spatial_studio_bundle_json")
     private val store get() = context.applicationContext.spatialStudioDataStore
 
+    private fun decodeBundle(raw: String?): SpatialStudioBundle =
+        raw?.let {
+            runCatching { json.decodeFromString(SpatialStudioBundle.serializer(), it) }.getOrNull()
+        } ?: SpatialStudioBundle()
+
     val bundle: Flow<SpatialStudioBundle> = store.data
         .catch { emit(emptyPreferences()) }
-        .map { prefs ->
-            prefs[key]?.let { raw ->
-                runCatching { json.decodeFromString(SpatialStudioBundle.serializer(), raw) }.getOrNull()
-            } ?: SpatialStudioBundle()
-        }
+        .map { prefs -> decodeBundle(prefs[key]) }
 
     suspend fun updateConfig(transform: (SpatialStudioConfig) -> SpatialStudioConfig) {
-        val current = bundle.first()
-        val next = current.copy(config = transform(current.config))
-        store.edit { it[key] = json.encodeToString(SpatialStudioBundle.serializer(), next) }
+        store.edit { prefs ->
+            val current = decodeBundle(prefs[key])
+            val next = current.copy(config = transform(current.config))
+            prefs[key] = json.encodeToString(SpatialStudioBundle.serializer(), next)
+        }
     }
 
     suspend fun saveTrackOverride(override: TrackSpatialOverride) {
-        val current = bundle.first()
-        val next = current.copy(trackOverrides = current.trackOverrides + (override.trackKey to override))
-        store.edit { it[key] = json.encodeToString(SpatialStudioBundle.serializer(), next) }
+        store.edit { prefs ->
+            val current = decodeBundle(prefs[key])
+            val next = current.copy(trackOverrides = current.trackOverrides + (override.trackKey to override))
+            prefs[key] = json.encodeToString(SpatialStudioBundle.serializer(), next)
+        }
     }
 
     suspend fun clearTrackOverride(trackKey: String) {
-        val current = bundle.first()
-        val next = current.copy(trackOverrides = current.trackOverrides - trackKey)
-        store.edit { it[key] = json.encodeToString(SpatialStudioBundle.serializer(), next) }
+        store.edit { prefs ->
+            val current = decodeBundle(prefs[key])
+            val next = current.copy(trackOverrides = current.trackOverrides - trackKey)
+            prefs[key] = json.encodeToString(SpatialStudioBundle.serializer(), next)
+        }
     }
 }
 

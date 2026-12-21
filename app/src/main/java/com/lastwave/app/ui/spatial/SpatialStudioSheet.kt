@@ -66,6 +66,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,22 +135,37 @@ fun SpatialStudioScreen(
 
     val engine = remember(player) { player.nativeAudioEngine.get() }
     val store = remember(context) { SpatialStudioStore(context.applicationContext) }
-    val bundle by store.bundle.collectAsStateWithLifecycle(initialValue = SpatialStudioBundle())
-    val config = bundle.config
-
+    val bundleState by store.bundle.collectAsStateWithLifecycle(initialValue = null)
+    val bundle = bundleState ?: SpatialStudioBundle()
     val headTracker = remember(context, engine) { HeadTrackingController(context, engine) }
     DisposableEffect(headTracker) {
         onDispose { headTracker.release() }
     }
 
-    LaunchedEffect(config) {
-        engine.applySpatialConfig(config)
+    var localConfig by remember { mutableStateOf(SpatialStudioConfig()) }
+    var hydrated by remember { mutableStateOf(false) }
+    LaunchedEffect(bundleState) {
+        val loaded = bundleState
+        if (loaded != null && !hydrated) {
+            localConfig = loaded.config
+            hydrated = true
+            engine.applySpatialConfig(loaded.config)
+            headTracker.setActive(loaded.config.headTrackingEnabled)
+        }
+    }
+    val config = localConfig
+    val latestConfig by rememberUpdatedState(config)
+
+    LaunchedEffect(config.headTrackingEnabled) {
         headTracker.setActive(config.headTrackingEnabled)
     }
 
     // Lifecycle-aware 60ms telemetry poll (only while screen is RESUMED)
     var telemetry by remember { mutableStateOf(SpatialTelemetrySnapshot()) }
     val trail = remember { mutableStateListOf<Triple<Float, Float, Float>>() }
+    LaunchedEffect(config.enabled, config.trajectoryMode, config.reducedMotionUi) {
+        trail.clear()
+    }
 
     LaunchedEffect(lifecycleOwner, engine, config.reducedMotionUi) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -158,7 +174,8 @@ fun SpatialStudioScreen(
                 if (engine.getSpatialTelemetry(buf)) {
                     val snap = SpatialTelemetrySnapshot.fromFloatArray(buf)
                     telemetry = snap
-                    if (config.enabled && !config.reducedMotionUi) {
+                    val cfg = latestConfig
+                    if (cfg.enabled && !cfg.reducedMotionUi && cfg.trajectoryMode != TrajectoryModeId.MANUAL) {
                         trail.add(Triple(snap.thetaDeg, snap.phiDeg, snap.radius))
                         if (trail.size > 32) trail.removeAt(0)
                     } else if (trail.isNotEmpty()) {
@@ -192,8 +209,16 @@ fun SpatialStudioScreen(
     }
 
     fun updateCfg(transform: (SpatialStudioConfig) -> SpatialStudioConfig) {
+        val next = transform(localConfig)
+        localConfig = next
+        engine.applySpatialConfig(next)
         scope.launch { store.updateConfig(transform) }
     }
+
+    val isManualActive = config.enabled && config.trajectoryMode == TrajectoryModeId.MANUAL
+    val displayThetaDeg = if (isManualActive) config.manualThetaDeg else telemetry.thetaDeg
+    val displayPhiDeg = if (isManualActive) config.manualPhiDeg else telemetry.phiDeg
+    val displayRadius = if (isManualActive) config.virtualRadius else telemetry.radius
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -267,7 +292,7 @@ fun SpatialStudioScreen(
                             scaleY = domeEntrance.value
                         }
                         .semantics {
-                            contentDescription = "3D Polar Acoustic Dome showing azimuth ${telemetry.thetaDeg.toInt()} degrees, elevation ${telemetry.phiDeg.toInt()} degrees"
+                            contentDescription = "3D Polar Acoustic Dome showing azimuth ${displayThetaDeg.toInt()} degrees, elevation ${displayPhiDeg.toInt()} degrees"
                         },
                 ) {
                     Box(Modifier.fillMaxSize()) {
@@ -285,9 +310,9 @@ fun SpatialStudioScreen(
                                 ),
                         )
                         PolarDomeCanvas(
-                            thetaDeg = telemetry.thetaDeg,
-                            phiDeg = telemetry.phiDeg,
-                            radius = telemetry.radius,
+                            thetaDeg = displayThetaDeg,
+                            phiDeg = displayPhiDeg,
+                            radius = displayRadius,
                             headYawDeg = telemetry.headYawDeg,
                             headPitchDeg = telemetry.headPitchDeg,
                             camYawDeg = camYawDeg,
@@ -300,22 +325,23 @@ fun SpatialStudioScreen(
                             reducedMotion = config.reducedMotionUi,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(orbitCameraMode, config.manualThetaDeg, config.manualPhiDeg) {
+                                .pointerInput(orbitCameraMode) {
                                     detectDragGestures { change, drag ->
                                         change.consume()
                                         if (orbitCameraMode) {
                                             camYawDeg = (camYawDeg + drag.x * 0.45f) % 360f
                                             camPitchDeg = (camPitchDeg + drag.y * 0.35f).coerceIn(5f, 85f)
                                         } else {
-                                            val nextTheta = ((config.manualThetaDeg + drag.x * 0.55f + 180f) % 360f) - 180f
-                                            val nextPhi = (config.manualPhiDeg - drag.y * 0.4f).coerceIn(-40f, 90f)
+                                            val cur = latestConfig
+                                            val nextTheta = ((cur.manualThetaDeg + drag.x * 0.55f + 180f) % 360f + 360f) % 360f - 180f
+                                            val nextPhi = (cur.manualPhiDeg - drag.y * 0.4f).coerceIn(-40f, 90f)
                                             if (abs(nextTheta) < 2f || abs(abs(nextTheta) - 90f) < 2f || nextPhi > 87f) {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
                                             updateCfg {
                                                 it.copy(
                                                     enabled = true,
-                                                    presetId = SpatialPresetId.DOME_12D,
+                                                    presetId = if (it.presetId == SpatialPresetId.OFF) SpatialPresetId.DOME_12D else it.presetId,
                                                     trajectoryMode = TrajectoryModeId.MANUAL,
                                                     manualThetaDeg = nextTheta,
                                                     manualPhiDeg = nextPhi,
@@ -338,7 +364,7 @@ fun SpatialStudioScreen(
                         ) {
                             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                 Text(
-                                    text = "θ ${"%+05.1f".format(telemetry.thetaDeg)}°  φ ${"%+04.1f".format(telemetry.phiDeg)}°  r ${"%.2f".format(telemetry.radius)}",
+                                    text = "θ ${"%+05.1f".format(displayThetaDeg)}°  φ ${"%+04.1f".format(displayPhiDeg)}°  r ${"%.2f".format(displayRadius)}",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontFeatureSettings = "tnum",
                                         fontWeight = FontWeight.SemiBold,
@@ -838,26 +864,6 @@ private fun PolarDomeCanvas(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
-    val animTheta = remember { Animatable(thetaDeg) }
-    val animPhi = remember { Animatable(phiDeg) }
-    val animRadius = remember { Animatable(radius) }
-    LaunchedEffect(thetaDeg, phiDeg, radius, reducedMotion) {
-        if (reducedMotion) {
-            animTheta.snapTo(thetaDeg)
-            animPhi.snapTo(phiDeg)
-            animRadius.snapTo(radius)
-        } else {
-            var targetTheta = thetaDeg
-            while (targetTheta - animTheta.value > 180f) targetTheta -= 360f
-            while (targetTheta - animTheta.value < -180f) targetTheta += 360f
-            val thetaTarget = targetTheta
-            kotlinx.coroutines.coroutineScope {
-                launch { animTheta.animateTo(thetaTarget, ExpressiveMotion.spatialDefault()) }
-                launch { animPhi.animateTo(phiDeg, ExpressiveMotion.spatialDefault()) }
-                launch { animRadius.animateTo(radius, ExpressiveMotion.spatialDefault()) }
-            }
-        }
-    }
     Canvas(modifier = modifier) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.58f
@@ -931,10 +937,10 @@ private fun PolarDomeCanvas(
             drawCircle(secondary.copy(alpha = 0.7f), radius = 6f, center = corePt)
         }
 
-        // Active virtual source + drop line to horizon
-        val rProj = (animRadius.value / 1.5f).coerceIn(0.3f, 1.35f)
-        val srcPt = project(animTheta.value, animPhi.value, rProj)
-        val floorPt = project(animTheta.value, 0f, rProj)
+        // Active virtual source + drop line to horizon (drawn directly from live coordinates so it stays locked to its trail)
+        val rProj = (radius / 1.5f).coerceIn(0.3f, 1.35f)
+        val srcPt = project(thetaDeg, phiDeg, rProj)
+        val floorPt = project(thetaDeg, 0f, rProj)
         val srcColor = if (enabled) primary else muted
         drawLine(srcColor.copy(alpha = 0.35f), floorPt, srcPt, strokeWidth = 1.5f)
         if (enabled) {

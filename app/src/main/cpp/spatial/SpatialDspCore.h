@@ -23,6 +23,7 @@ public:
 
     void configure(double sampleRate) noexcept;
     void reset() noexcept;
+    bool isActive() const noexcept { return smoothedWet_ >= 1e-4f; }
     bool loadSofaBytes(const uint8_t* data, int32_t sizeBytes) noexcept {
         return sofaConvolver_.loadSofaBytes(data, sizeBytes);
     }

@@ -1525,7 +1525,8 @@ void DspProcessor::process(
         activeEqualizerBands_ != 0U ||
         std::abs(currentPreampGain_ - 1.0F) >= 0.00001F ||
         std::abs(limiterGain_ - 1.0F) >= 0.00001F ||
-        spatialChainActive_;
+        spatialChainActive_ ||
+        spatialCore_.isActive();
     // Peak protection is needed while an enhancement is active or releasing,
     // not on untouched program material. This restores a sample-transparent
     // bypass instead of permanently lowering ordinary 0 dBFS masters to -1 dB.
@@ -1539,6 +1540,16 @@ void DspProcessor::process(
         std::abs(currentHeadroomLinear_ - 1.0F) < 0.00001F;
     // With every enhancement disabled, decoded PCM stays transparent.
     if (controlsBypassed && stateBypassed) {
+        auto& st = sharedSpatialTelemetry();
+        st.thetaDeg.store(0.0F, std::memory_order_relaxed);
+        st.phiDeg.store(0.0F, std::memory_order_relaxed);
+        st.headYawDeg.store(0.0F, std::memory_order_relaxed);
+        st.headPitchDeg.store(0.0F, std::memory_order_relaxed);
+        st.headRollDeg.store(0.0F, std::memory_order_relaxed);
+        st.limiterGrDb.store(0.0F, std::memory_order_relaxed);
+        st.cpuLoadPercent.store(0.0F, std::memory_order_relaxed);
+        st.bypassedBitPerfect.store(false, std::memory_order_relaxed);
+        st.sampleRateHz.store(static_cast<std::int32_t>(sampleRate_), std::memory_order_relaxed);
         clampParametricOutput();
         if (telemetryRequested) updateTelemetry(samples, frameCount, channelCount, 0.0F);
         return;
