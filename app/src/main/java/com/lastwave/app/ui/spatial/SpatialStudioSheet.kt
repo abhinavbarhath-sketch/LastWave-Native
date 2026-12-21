@@ -3,9 +3,16 @@ package com.lastwave.app.ui.spatial
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -35,7 +41,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,7 +50,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -66,7 +70,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -84,6 +90,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.lastwave.app.playback.MusicPlayer
+import com.lastwave.app.ui.common.ExpressiveMotion
 import com.lastwave.app.playback.spatial.BusModeId
 import com.lastwave.app.playback.spatial.DriftModeId
 import com.lastwave.app.playback.spatial.HeadTrackingController
@@ -178,7 +185,11 @@ fun SpatialStudioScreen(
     var camYawDeg by remember { mutableFloatStateOf(24f) }
     var camPitchDeg by remember { mutableFloatStateOf(28f) }
     var selectedTab by remember { mutableIntStateOf(0) }
-    var recenterFlash by remember { mutableStateOf(false) }
+    val domeEntrance = remember { Animatable(0.92f) }
+    LaunchedEffect(config.reducedMotionUi) {
+        if (config.reducedMotionUi) domeEntrance.snapTo(1f)
+        else domeEntrance.animateTo(1f, ExpressiveMotion.spatialSlow())
+    }
 
     fun updateCfg(transform: (SpatialStudioConfig) -> SpatialStudioConfig) {
         scope.launch { store.updateConfig(transform) }
@@ -190,17 +201,19 @@ fun SpatialStudioScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 title = {
                     Column {
-                        Text("Spatial Studio", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(
+                            "Spatial Studio",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         Text(
                             text = if (telemetry.bypassedBitPerfect) "BYPASSED (BIT-PERFECT)"
                             else "${config.presetId.label} • ${telemetry.sampleRateHz / 1000} kHz",
-                            style = TnumStyle.copy(fontSize = 11.sp),
-                            color = if (telemetry.bypassedBitPerfect) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = if (telemetry.bypassedBitPerfect) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                         )
                     }
                 },
@@ -219,7 +232,7 @@ fun SpatialStudioScreen(
                         Icon(
                             if (orbitCameraMode) Icons.Rounded.SurroundSound else Icons.Rounded.TouchApp,
                             contentDescription = if (orbitCameraMode) "Orbit Camera Mode" else "Move Source Mode",
-                            tint = if (orbitCameraMode) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            tint = if (orbitCameraMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 },
@@ -231,23 +244,39 @@ fun SpatialStudioScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Component 1: Interactive 3D Polar Dome Viewport
             item(key = "dome") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(235.dp)
+                        .height(260.dp)
+                        .graphicsLayer {
+                            scaleX = domeEntrance.value
+                            scaleY = domeEntrance.value
+                        }
                         .semantics {
                             contentDescription = "3D Polar Acoustic Dome showing azimuth ${telemetry.thetaDeg.toInt()} degrees, elevation ${telemetry.phiDeg.toInt()} degrees"
                         },
                 ) {
                     Box(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.04f),
+                                            MaterialTheme.colorScheme.surfaceContainerLow,
+                                        ),
+                                    ),
+                                ),
+                        )
                         PolarDomeCanvas(
                             thetaDeg = telemetry.thetaDeg,
                             phiDeg = telemetry.phiDeg,
@@ -288,33 +317,49 @@ fun SpatialStudioScreen(
                                 },
                         )
 
-                        // Top-left live spherical coordinates
-                        Column(
+                        // Top-left live spherical coordinates, floating over the dome
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            tonalElevation = 2.dp,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(10.dp),
+                                .padding(12.dp),
                         ) {
-                            Text(
-                                text = "θ ${"%+05.1f".format(telemetry.thetaDeg)}°  φ ${"%+04.1f".format(telemetry.phiDeg)}°  r ${"%.2f".format(telemetry.radius)}",
-                                style = TnumStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = if (orbitCameraMode) "Drag: Orbit Camera" else "Drag: Position Source",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = "θ ${"%+05.1f".format(telemetry.thetaDeg)}°  φ ${"%+04.1f".format(telemetry.phiDeg)}°  r ${"%.2f".format(telemetry.radius)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFeatureSettings = "tnum",
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = if (orbitCameraMode) "Drag: Orbit Camera" else "Drag: Position Source",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
 
                         // Top-right CPU + GR
-                        Text(
-                            text = "GR -${"%.1f".format(telemetry.limiterGrDb)}dB • CPU ${"%.1f".format(telemetry.cpuLoadPercent)}%",
-                            style = TnumStyle.copy(fontSize = 10.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tonalElevation = 2.dp,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(10.dp),
-                        )
+                                .padding(12.dp),
+                        ) {
+                            Text(
+                                text = "GR -${"%.1f".format(telemetry.limiterGrDb)}dB • CPU ${"%.1f".format(telemetry.cpuLoadPercent)}%",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -322,12 +367,11 @@ fun SpatialStudioScreen(
             // Component 2A: Always-Visible Quick Control Strip
             item(key = "quick_strip") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -339,11 +383,7 @@ fun SpatialStudioScreen(
                                         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                                         updateCfg { SpatialPresets.applyPreset(it, preset) }
                                     },
-                                    label = { Text(preset.label, fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                                        selectedLabelColor = MaterialTheme.colorScheme.primary,
-                                    ),
+                                    label = { Text(preset.label) },
                                 )
                             }
                         }
@@ -355,12 +395,11 @@ fun SpatialStudioScreen(
                                 value = config.intensityClamp,
                                 onValueChange = { v -> updateCfg { it.copy(intensityClamp = v) } },
                                 valueRange = 0f..1f,
-                                colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary),
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 "${(config.intensityClamp * 100).toInt()}%",
-                                style = TnumStyle.copy(fontSize = 12.sp),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
@@ -376,19 +415,18 @@ fun SpatialStudioScreen(
                                     val next = if (config.lockMode == LockModeId.WORLD_LOCKED) LockModeId.HEAD_LOCKED else LockModeId.WORLD_LOCKED
                                     updateCfg { it.copy(lockMode = next) }
                                 },
-                                label = { Text(config.lockMode.label, fontSize = 11.sp) },
+                                label = { Text(config.lockMode.label) },
                             )
                             OutlinedButton(
                                 onClick = {
                                     headTracker.recenter()
-                                    recenterFlash = !recenterFlash
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
                                 Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Recenter", fontSize = 11.sp)
+                                Text("Recenter")
                             }
                             Spacer(Modifier.weight(1f))
                             val corrColor = when {
@@ -398,7 +436,8 @@ fun SpatialStudioScreen(
                             }
                             Text(
                                 "Corr ${"%+.2f".format(telemetry.correlation)}",
-                                style = TnumStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
                                 color = corrColor,
                             )
                         }
@@ -411,15 +450,20 @@ fun SpatialStudioScreen(
                 val tabs = listOf("Trajectory", "Room", "Head-Track", "Ambisonics", "Safety")
                 PrimaryScrollableTabRow(
                     selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentColor = MaterialTheme.colorScheme.primary,
+                    containerColor = MaterialTheme.colorScheme.background,
                     edgePadding = 4.dp,
                 ) {
                     tabs.forEachIndexed { idx, title ->
                         Tab(
                             selected = selectedTab == idx,
                             onClick = { selectedTab = idx },
-                            text = { Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                            text = {
+                                Text(
+                                    title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
                         )
                     }
                 }
@@ -427,52 +471,64 @@ fun SpatialStudioScreen(
 
             item(key = "tab_content") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        when (selectedTab) {
-                            0 -> TrajectoryTab(config, ::updateCfg)
-                            1 -> RoomTab(config, ::updateCfg)
-                            2 -> HeadTrackingTab(config, telemetry, headTracker.availabilityStatus(config.headTrackingEnabled).label, ::updateCfg) {
-                                headTracker.recenter()
-                            }
-                            3 -> AmbisonicsTab(config, telemetry, sofaFiles, { sofaPicker.launch(arrayOf("*/*")) }, { name ->
-                                if (SofaProfileImporter.activateProfile(context, name, engine)) {
-                                    updateCfg { it.copy(activeSofaName = name) }
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = {
+                                if (config.reducedMotionUi) {
+                                    fadeIn(ExpressiveMotion.effectsDefault()) togetherWith fadeOut(ExpressiveMotion.effectsDefault())
+                                } else {
+                                    (fadeIn(ExpressiveMotion.effectsDefault()) + slideInVertically(ExpressiveMotion.spatialSlow()) { it / 8 }) togetherWith
+                                        (fadeOut(ExpressiveMotion.effectsDefault()) + slideOutVertically(ExpressiveMotion.spatialSlow()) { -it / 8 })
                                 }
-                            }, ::updateCfg)
-                            else -> SafetyTab(
-                                config = config,
-                                telemetry = telemetry,
-                                currentTrackKey = currentTrackKey,
-                                currentTrackTitle = currentTrackTitle,
-                                hasTrackOverride = currentTrackKey != null && currentTrackKey in bundle.trackOverrides,
-                                onSaveTrackOverride = {
-                                    if (currentTrackKey != null) {
-                                        scope.launch {
-                                            store.saveTrackOverride(
-                                                TrackSpatialOverride(
-                                                    trackKey = currentTrackKey,
-                                                    presetId = config.presetId,
-                                                    intensityClamp = config.intensityClamp,
-                                                    roomPreset = config.roomPreset,
-                                                    dopplerEnabled = config.dopplerEnabled,
-                                                    anchoredCoreEnabled = config.anchoredCoreEnabled,
-                                                ),
-                                            )
+                            },
+                            label = "spatialTab",
+                        ) { tab ->
+                                when (tab) {
+                                0 -> TrajectoryTab(config, ::updateCfg)
+                                1 -> RoomTab(config, ::updateCfg)
+                                2 -> HeadTrackingTab(config, telemetry, headTracker.availabilityStatus(config.headTrackingEnabled).label, ::updateCfg) {
+                                    headTracker.recenter()
+                                }
+                                3 -> AmbisonicsTab(config, telemetry, sofaFiles, { sofaPicker.launch(arrayOf("*/*")) }, { name ->
+                                    if (SofaProfileImporter.activateProfile(context, name, engine)) {
+                                        updateCfg { it.copy(activeSofaName = name) }
+                                    }
+                                }, ::updateCfg)
+                                else -> SafetyTab(
+                                    config = config,
+                                    telemetry = telemetry,
+                                    currentTrackKey = currentTrackKey,
+                                    currentTrackTitle = currentTrackTitle,
+                                    hasTrackOverride = currentTrackKey != null && currentTrackKey in bundle.trackOverrides,
+                                    onSaveTrackOverride = {
+                                        if (currentTrackKey != null) {
+                                            scope.launch {
+                                                store.saveTrackOverride(
+                                                    TrackSpatialOverride(
+                                                        trackKey = currentTrackKey,
+                                                        presetId = config.presetId,
+                                                        intensityClamp = config.intensityClamp,
+                                                        roomPreset = config.roomPreset,
+                                                        dopplerEnabled = config.dopplerEnabled,
+                                                        anchoredCoreEnabled = config.anchoredCoreEnabled,
+                                                    ),
+                                                )
+                                            }
                                         }
-                                    }
-                                },
-                                onResetTrackOverride = {
-                                    if (currentTrackKey != null) {
-                                        scope.launch { store.clearTrackOverride(currentTrackKey) }
-                                    }
-                                },
-                                updateCfg = ::updateCfg,
-                            )
+                                    },
+                                    onResetTrackOverride = {
+                                        if (currentTrackKey != null) {
+                                            scope.launch { store.clearTrackOverride(currentTrackKey) }
+                                        }
+                                    },
+                                    updateCfg = ::updateCfg,
+                                )
+                            }
                         }
                     }
                 }
@@ -484,7 +540,7 @@ fun SpatialStudioScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TrajectoryTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudioConfig) -> SpatialStudioConfig) -> Unit) {
-    Text("Trajectory Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Text("Trajectory Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         TrajectoryModeId.entries.forEach { mode ->
             FilterChip(
@@ -520,7 +576,7 @@ private fun TrajectoryTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudi
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudioConfig) -> SpatialStudioConfig) -> Unit) {
-    Text("Room Acoustic Size", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Text("Room Acoustic Size", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         RoomPresetId.entries.forEach { preset ->
             FilterChip(
@@ -537,7 +593,7 @@ private fun RoomTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudioConfi
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp)),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.medium),
     ) {
         val taps = listOf(4.3f to 0.85f, 8.7f to 0.68f, 13.5f to 0.55f, 19.2f to 0.44f, 26.8f to 0.34f, 34.5f to 0.25f)
         val scale = when (config.roomPreset) {
@@ -593,7 +649,7 @@ private fun HeadTrackingTab(
         PoseTile("Pitch", telemetry.headPitchDeg, Modifier.weight(1f))
         PoseTile("Roll", telemetry.headRollDeg, Modifier.weight(1f))
     }
-    Text("Drift Compensation", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    Text("Drift Compensation", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         DriftModeId.entries.forEach { d ->
             FilterChip(
@@ -628,7 +684,7 @@ private fun AmbisonicsTab(
     onSelectSofa: (String) -> Unit,
     updateCfg: ((SpatialStudioConfig) -> SpatialStudioConfig) -> Unit,
 ) {
-    Text("Spatial Bus Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Text("Spatial Bus Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BusModeId.entries.forEach { bus ->
             FilterChip(
@@ -685,7 +741,7 @@ private fun SafetyTab(
     onResetTrackOverride: () -> Unit,
     updateCfg: ((SpatialStudioConfig) -> SpatialStudioConfig) -> Unit,
 ) {
-    Text("Bass-Mono Crossover", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Text("Bass-Mono Crossover", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(0, 80, 120, 150).forEach { hz ->
             FilterChip(
@@ -706,8 +762,6 @@ private fun SafetyTab(
     Text("True-Peak Limiter (-1.0 dBTP Ceiling): -${"%.1f".format(telemetry.limiterGrDb)} dB GR", style = TnumStyle.copy(fontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     LinearProgressIndicator(
         progress = { (telemetry.limiterGrDb / 12f).coerceIn(0f, 1f) },
-        color = MaterialTheme.colorScheme.tertiary,
-        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth().height(6.dp),
     )
     if (currentTrackKey != null) {
@@ -729,13 +783,13 @@ private fun SafetyTab(
 @Composable
 private fun PoseTile(label: String, deg: Float, modifier: Modifier = Modifier) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier,
     ) {
         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("${"%+.1f".format(deg)}°", style = TnumStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+            Text("${"%+.1f".format(deg)}°", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -744,14 +798,13 @@ private fun PoseTile(label: String, deg: Float, modifier: Modifier = Modifier) {
 private fun LabeledSlider(label: String, valueText: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(valueText, style = TnumStyle.copy(fontSize = 12.sp), color = MaterialTheme.colorScheme.primary)
         }
         Slider(
             value = value,
             onValueChange = onChange,
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary),
         )
     }
 }
@@ -775,6 +828,27 @@ private fun PolarDomeCanvas(
     val secondary = MaterialTheme.colorScheme.secondary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val animTheta = remember { Animatable(thetaDeg) }
+    val animPhi = remember { Animatable(phiDeg) }
+    val animRadius = remember { Animatable(radius) }
+    LaunchedEffect(thetaDeg, phiDeg, radius, reducedMotion) {
+        if (reducedMotion) {
+            animTheta.snapTo(thetaDeg)
+            animPhi.snapTo(phiDeg)
+            animRadius.snapTo(radius)
+        } else {
+            var targetTheta = thetaDeg
+            while (targetTheta - animTheta.value > 180f) targetTheta -= 360f
+            while (targetTheta - animTheta.value < -180f) targetTheta += 360f
+            val thetaTarget = targetTheta
+            kotlinx.coroutines.coroutineScope {
+                launch { animTheta.animateTo(thetaTarget, ExpressiveMotion.spatialDefault()) }
+                launch { animPhi.animateTo(phiDeg, ExpressiveMotion.spatialDefault()) }
+                launch { animRadius.animateTo(radius, ExpressiveMotion.spatialDefault()) }
+            }
+        }
+    }
     Canvas(modifier = modifier) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.58f
@@ -803,6 +877,15 @@ private fun PolarDomeCanvas(
             if (deg == 0) ringPath.moveTo(pt.x, pt.y) else ringPath.lineTo(pt.x, pt.y)
         }
         drawPath(ringPath, hairline, style = Stroke(width = 2f))
+        // Latitude rings give the dome its spherical depth
+        for ((el, rN) in listOf(35f to 0.82f, 65f to 0.42f)) {
+            val latPath = Path()
+            for (deg in 0..360 step 10) {
+                val pt = project(deg.toFloat(), el, rN)
+                if (deg == 0) latPath.moveTo(pt.x, pt.y) else latPath.lineTo(pt.x, pt.y)
+            }
+            drawPath(latPath, hairline.copy(alpha = 0.55f), style = Stroke(width = 1.2f))
+        }
 
         if (roomPreset != RoomPresetId.NONE) {
             val arcPath = Path()
@@ -840,11 +923,13 @@ private fun PolarDomeCanvas(
         }
 
         // Active virtual source + drop line to horizon
-        val rProj = (radius / 1.5f).coerceIn(0.3f, 1.35f)
-        val srcPt = project(thetaDeg, phiDeg, rProj)
-        val floorPt = project(thetaDeg, 0f, rProj)
-        drawLine(primary.copy(alpha = 0.4f), floorPt, srcPt, strokeWidth = 1.5f)
-        drawCircle(primary.copy(alpha = 0.25f), radius = 18f, center = srcPt)
+        val rProj = (animRadius.value / 1.5f).coerceIn(0.3f, 1.35f)
+        val srcPt = project(animTheta.value, animPhi.value, rProj)
+        val floorPt = project(animTheta.value, 0f, rProj)
+        drawLine(primary.copy(alpha = 0.35f), floorPt, srcPt, strokeWidth = 1.5f)
+        drawCircle(primary.copy(alpha = 0.16f), radius = 26f, center = srcPt)
+        drawCircle(primary.copy(alpha = 0.30f), radius = 15f, center = srcPt)
         drawCircle(primary, radius = 8f, center = srcPt)
+        drawCircle(onPrimary, radius = 3.5f, center = srcPt)
     }
 }
