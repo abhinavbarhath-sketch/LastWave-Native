@@ -538,5 +538,4 @@ class NativeProcessingAudioSinkFallbackTest {
         every { requiresResampling() } returns false
         every { play() } returns true
     }
-    }
 }

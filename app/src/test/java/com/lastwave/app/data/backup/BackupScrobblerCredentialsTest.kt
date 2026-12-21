@@ -136,6 +136,7 @@ class BackupScrobblerCredentialsTest {
                 coEvery { getAll() } returns emptyList()
             },
             playlistPublicMirror = mockk<PlaylistPublicMirror> { coEvery { writeFromDatabase() } returns Result.success(Unit) },
+            playlistRepository = mockk<com.lastwave.app.data.playlist.PlaylistRepository>(relaxed = true),
         )
         assertThat(failing.restore(content)).isInstanceOf(RestoreResult.Failed::class.java)
         val restored = destination.data.first()

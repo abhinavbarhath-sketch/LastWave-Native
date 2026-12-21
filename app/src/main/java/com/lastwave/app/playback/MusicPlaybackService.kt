@@ -312,8 +312,7 @@ class MusicPlaybackService : MediaBrowserServiceCompat() {
                 )
                 setCallback(object : MediaSessionCompat.Callback() {
                     override fun onMediaButtonEvent(mediaButtonEvent: Intent): Boolean {
-                        @Suppress("DEPRECATION")
-                        val key = runCatching { mediaButtonEvent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) }.getOrNull()
+                        val key = runCatching { extractMediaKeyEvent(mediaButtonEvent) }.getOrNull()
                         traceMediaControl("media-button key=${key?.keyCode} action=${key?.action} repeat=${key?.repeatCount}")
                         if (key?.action == KeyEvent.ACTION_DOWN) {
                             // Keep CPU awake past MediaSessionCompat's 300ms double-tap timeout when screen is off.
@@ -353,6 +352,17 @@ class MusicPlaybackService : MediaBrowserServiceCompat() {
                             systemStateSignature = ""
                             publishSystemState(musicPlayer.state.value)
                         }
+                    }
+                    // Without these, the compat session swallows headset FF/RW
+                    // keys and SystemUI seek buttons even though the actions
+                    // are advertised; seek by the same step as the key path.
+                    override fun onFastForward() {
+                        traceMediaControl("fast-forward")
+                        seekRelativeByMediaKeyStep(MEDIA_SEEK_STEP_MS)
+                    }
+                    override fun onRewind() {
+                        traceMediaControl("rewind")
+                        seekRelativeByMediaKeyStep(-MEDIA_SEEK_STEP_MS)
                     }
                     // A stop from an external controller (Bluetooth/car unit,
                     // OEM media card, system UI) ends playback but must not

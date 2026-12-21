@@ -81,18 +81,109 @@ import kotlin.math.abs
 
 
 
-internal fun MusicPlaybackService.handleWaveWidgetMediaButton(intent: Intent) {
+internal enum class MediaKeyCommand {
+    PLAY,
+    PAUSE,
+    TOGGLE,
+    NEXT,
+    PREVIOUS,
+    FAST_FORWARD,
+    REWIND,
+}
+
+internal const val MEDIA_SEEK_STEP_MS = 30_000L
+
+internal fun extractMediaKeyEvent(intent: Intent?): KeyEvent? = intent?.let {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        it.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+    } else {
         @Suppress("DEPRECATION")
-        val event = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return
-        if (event.action != KeyEvent.ACTION_DOWN) return
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-            KeyEvent.KEYCODE_HEADSETHOOK,
-            -> musicPlayer.togglePlayPause()
-            KeyEvent.KEYCODE_MEDIA_NEXT -> musicPlayer.next()
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> musicPlayer.previous()
-        }
+        it.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
     }
+}
+
+internal fun resolveMediaKeyCommand(event: KeyEvent?): MediaKeyCommand? =
+    event?.let { resolveMediaKeyCommand(it.action, it.keyCode, it.repeatCount) }
+
+/** Pure form so the transport mapping can be verified without a Robolectric device. */
+internal fun resolveMediaKeyCommand(action: Int, keyCode: Int, repeatCount: Int): MediaKeyCommand? {
+    if (action != KeyEvent.ACTION_DOWN || repeatCount != 0) return null
+    return when (keyCode) {
+        KeyEvent.KEYCODE_MEDIA_PLAY -> MediaKeyCommand.PLAY
+        KeyEvent.KEYCODE_MEDIA_PAUSE,
+        KeyEvent.KEYCODE_MEDIA_STOP,
+        -> MediaKeyCommand.PAUSE
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        KeyEvent.KEYCODE_HEADSETHOOK,
+        -> MediaKeyCommand.TOGGLE
+        KeyEvent.KEYCODE_MEDIA_NEXT -> MediaKeyCommand.NEXT
+        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> MediaKeyCommand.PREVIOUS
+        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> MediaKeyCommand.FAST_FORWARD
+        KeyEvent.KEYCODE_MEDIA_REWIND -> MediaKeyCommand.REWIND
+        else -> null
+    }
+}
+
+internal fun isHandledMediaKeyCode(keyCode: Int): Boolean = when (keyCode) {
+    KeyEvent.KEYCODE_MEDIA_PLAY,
+    KeyEvent.KEYCODE_MEDIA_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_STOP,
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+    KeyEvent.KEYCODE_HEADSETHOOK,
+    KeyEvent.KEYCODE_MEDIA_NEXT,
+    KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+    KeyEvent.KEYCODE_MEDIA_REWIND,
+    -> true
+    else -> false
+}
+
+internal fun MusicPlaybackService.seekRelativeByMediaKeyStep(deltaMs: Long) {
+    val state = musicPlayer.state.value
+    val maxPosition = if (state.durationMs > 0L) state.durationMs else Long.MAX_VALUE
+    musicPlayer.seekTo((state.positionMs + deltaMs).coerceIn(0L, maxPosition))
+}
+
+internal fun MusicPlaybackService.dispatchMediaKeyEvent(event: KeyEvent?): Boolean {
+    if (event == null || !isHandledMediaKeyCode(event.keyCode)) return false
+    when (resolveMediaKeyCommand(event)) {
+        MediaKeyCommand.PLAY -> {
+            if (musicPlayer.state.value.current == null) runCatching { musicPlayer.restoreSessionIfNeeded() }
+            musicPlayer.resume()
+        }
+        MediaKeyCommand.PAUSE -> musicPlayer.pause()
+        MediaKeyCommand.TOGGLE -> {
+            if (musicPlayer.state.value.current == null) runCatching { musicPlayer.restoreSessionIfNeeded() }
+            musicPlayer.togglePlayPause()
+        }
+        MediaKeyCommand.NEXT -> {
+            if (musicPlayer.state.value.current == null) runCatching { musicPlayer.restoreSessionIfNeeded() }
+            musicPlayer.next()
+        }
+        MediaKeyCommand.PREVIOUS -> {
+            if (musicPlayer.state.value.current == null) runCatching { musicPlayer.restoreSessionIfNeeded() }
+            musicPlayer.previous()
+        }
+        MediaKeyCommand.FAST_FORWARD -> seekRelativeByMediaKeyStep(MEDIA_SEEK_STEP_MS)
+        MediaKeyCommand.REWIND -> seekRelativeByMediaKeyStep(-MEDIA_SEEK_STEP_MS)
+        null -> Unit
+    }
+    return true
+}
+
+internal fun MusicPlaybackService.handleWaveWidgetMediaButton(intent: Intent) {
+    dispatchMediaKeyEvent(extractMediaKeyEvent(intent))
+}
+
+internal val legacyPlaybackActions: Long =
+    PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
+        PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SEEK_TO or
+        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+        PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or PlaybackStateCompat.ACTION_STOP or
+        PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or
+        PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or PlaybackStateCompat.ACTION_SET_REPEAT_MODE or
+        PlaybackStateCompat.ACTION_SET_RATING or PlaybackStateCompat.ACTION_FAST_FORWARD or
+        PlaybackStateCompat.ACTION_REWIND
 
 internal fun MusicPlaybackService.cleanTrackMetadata(title: String, artist: String): CleanTrackMetadata {
         if (title == cleanedSourceTitle && artist == cleanedSourceArtist) return cleanedMetadata
@@ -423,15 +514,7 @@ internal fun MusicPlaybackService.publishSystemState(state: MusicPlayerState) {
             )
             session.setPlaybackState(
                 PlaybackStateCompat.Builder()
-                    .setActions(
-                        PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
-                            PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SEEK_TO or
-                            PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                            PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or PlaybackStateCompat.ACTION_STOP or
-                            PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or
-                            PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or PlaybackStateCompat.ACTION_SET_REPEAT_MODE or
-                            PlaybackStateCompat.ACTION_SET_RATING,
-                    )
+                    .setActions(legacyPlaybackActions)
                     .apply {
                         // Android 13+ takes the two outer buttons from session custom actions.
                         // Places Favorite on the far left and Repeat on the far right (replacing Shuffle).

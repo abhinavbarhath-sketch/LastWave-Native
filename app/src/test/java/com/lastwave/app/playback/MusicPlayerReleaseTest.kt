@@ -81,6 +81,8 @@ class MusicPlayerReleaseTest {
             ytMusicAuthManager = mockk(relaxed = true),
             loudnessPrefs = mockk(relaxed = true),
             previewQueueRepository = Lazy { mockk(relaxed = true) },
+            audioDeviceProfileManager = Lazy { mockk(relaxed = true) },
+            trackDownloadManager = Lazy { mockk(relaxed = true) },
         )
     }
 
