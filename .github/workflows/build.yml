@@ -19,10 +19,10 @@ on:
         default: false
 
 env:
-  CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.USE_BLACKSMITH != 'false' && '32' || '4' }}
-  GRADLE_MAX_WORKERS: ${{ vars.USE_BLACKSMITH != 'false' && '32' || '4' }}
-  GRADLE_HEAP: ${{ vars.USE_BLACKSMITH != 'false' && '-Xmx10g' || '-Xmx6g' }}
-  KOTLIN_HEAP: ${{ vars.USE_BLACKSMITH != 'false' && '-Xmx4g' || '-Xmx3g' }}
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.USE_BLACKSMITH == 'true' && '32' || '4' }}
+  GRADLE_MAX_WORKERS: ${{ vars.USE_BLACKSMITH == 'true' && '32' || '4' }}
+  GRADLE_HEAP: ${{ vars.USE_BLACKSMITH == 'true' && '-Xmx10g' || '-Xmx6g' }}
+  KOTLIN_HEAP: ${{ vars.USE_BLACKSMITH == 'true' && '-Xmx4g' || '-Xmx3g' }}
   NINJA_STATUS: "[%f/%t %es] "
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 500M
@@ -45,7 +45,7 @@ jobs:
   pr-covered:
     name: Check for an open PR run
     if: ${{ github.event_name == 'push' && github.ref_name != 'main' && github.ref_name != 'master' }}
-    runs-on: ${{ vars.USE_BLACKSMITH != 'false' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -72,7 +72,7 @@ jobs:
     name: Regression Unit Tests
     needs: pr-covered
     if: ${{ !cancelled() && needs.pr-covered.outputs.covered != 'true' && !inputs.build_only && github.ref_name != 'feature/android-tv' && github.head_ref != 'feature/android-tv' && !startsWith(github.ref_name, 'feature/wear-os') && !startsWith(github.head_ref, 'feature/wear-os') }}
-    runs-on: ${{ vars.USE_BLACKSMITH != 'false' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -201,7 +201,7 @@ jobs:
     # what breaks without gating a PR on a long tail nobody has triaged yet.
     # Drop continue-on-error once the list is clean.
     continue-on-error: true
-    runs-on: ${{ vars.USE_BLACKSMITH != 'false' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -297,7 +297,7 @@ jobs:
     name: Build Release APK
     needs: pr-covered
     if: ${{ !cancelled() && needs.pr-covered.outputs.covered != 'true' }}
-    runs-on: ${{ vars.USE_BLACKSMITH != 'false' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     env:
       SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -431,7 +431,7 @@ jobs:
     name: Wear OS & Sync Unit Tests
     needs: pr-covered
     if: ${{ !cancelled() && needs.pr-covered.outputs.covered != 'true' && !inputs.build_only }}
-    runs-on: ${{ vars.USE_BLACKSMITH != 'false' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
