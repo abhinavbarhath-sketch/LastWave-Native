@@ -2843,36 +2843,55 @@ class TrackDownloadManager internal constructor(
     }
 
     /**
-     * Performs a deep mid-track spectral probe on lossless downloads to catch
-     * upsampled MP3-to-FLAC transcodes with brick-wall cutoffs <= 16 kHz.
+     * Deep forensic scan across lossless downloads using the AcoustiQ Welch PSD STFT engine
+     * (catches brick-wall cutoffs, Hi-Res upscales, and zero-padded 24-bit containers).
      */
-    suspend fun scanLibrarySpectralFakeLossless(autoRepair: Boolean = false): Int = withContext(Dispatchers.IO) {
+    suspend fun scanLibrarySpectralFakeLossless(
+        autoRepair: Boolean = false,
+        includeSuspicious: Boolean = false,
+    ): Int = withContext(Dispatchers.IO) {
         val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
             .filter { it.isLossless }
         var flagged = 0
         for (track in tracks) {
             if (downloadsWiping) break
-            val target = track.mediaStoreUri?.takeIf(String::isNotBlank) ?: track.filePath
-            if (target.isBlank()) continue
-            val spectral = com.lastwave.app.playback.SpectralCutoffAnalyzer.probeTrackFile(context, target) ?: continue
-            if (spectral.isLikelyUpsampledTranscode) {
+            val report = FlacQualityChecker.analyzeFile(context, track.trackKey, track.filePath, track.mediaStoreUri)
+            val existing = flacQualityCheckStore?.getCheck(track.trackKey)
+            flacQualityCheckStore?.saveReport(report, previousRedownloadHash = existing?.redownloadAttemptedForHash)
+
+            val isFake = report.acoustiQVerdict == AcoustiQVerdictKind.FAKE.name ||
+                (report.acoustiQVerdict == null && report.verdict == FlacVerdict.SUSPECTED_FAKE_LOSSLESS)
+            val isSuspicious = report.acoustiQVerdict == AcoustiQVerdictKind.SUSPICIOUS.name
+            if (isFake || (includeSuspicious && isSuspicious)) {
                 flagged++
+                val detail = report.verdictDetail ?: report.badgeLabel()
                 val action = if (autoRepair && isOnlineForAutoRepair() && !downloadsWiping) {
                     repairDownloadedTrack(track = track, strictQuality = true)
-                    "Flagged ${spectral.estimatedCutoffHz} Hz cutoff -> Repair queued"
+                    "$detail -> Repair queued"
                 } else {
-                    "Flagged ${spectral.estimatedCutoffHz} Hz ultrasonic cutoff"
+                    detail
                 }
                 RepairHistoryStore.record(
                     context = context,
                     title = track.title,
                     artist = track.artist,
-                    issue = AudioIntegrityIssue.UPSAMPLED_FAKE_LOSSLESS.name,
+                    issue = if (report.isFake24) "ZERO_PADDED_24BIT" else AudioIntegrityIssue.UPSAMPLED_FAKE_LOSSLESS.name,
                     action = action,
                 )
             }
         }
         flagged
+    }
+
+    /** Queues a fresh best-available lossless download for a fake track found outside LastWave's DB. */
+    fun downloadFreshLosslessFromAcoustiQ(entry: AcoustiQAuditEntry) {
+        downloadTrack(
+            title = entry.title,
+            artist = entry.artist.ifBlank { "Unknown Artist" },
+            album = entry.album.takeIf { it.isNotBlank() },
+            qualityOverride = DOWNLOAD_QUALITY_BEST_AVAILABLE,
+            strictQuality = true,
+        )
     }
 
     /**

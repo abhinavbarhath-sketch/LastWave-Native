@@ -71,6 +71,9 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
     @Inject
     lateinit var musicPlayer: dagger.Lazy<com.lastwave.app.playback.MusicPlayer>
 
+    @Inject
+    lateinit var acoustiQRepairBus: dagger.Lazy<com.lastwave.app.data.download.AcoustiQRepairBus>
+
     private var lastForegroundSyncElapsedMs = 0L
 
     private var launchSplash by mutableStateOf<SplashScreenViewProvider?>(null)
@@ -158,8 +161,10 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         if (savedInstanceState == null) {
             runCatching { lastFmAuthCallback.capture(intent) }
                 .onFailure { android.util.Log.e(STARTUP_TAG, "Auth callback ignored during startup", it) }
-            handlePlaybackIntent(intent)
-            handleNavigationIntent(intent)
+            if (!handleAcoustiQIntent(intent)) {
+                handlePlaybackIntent(intent)
+                handleNavigationIntent(intent)
+            }
         }
         if (restoredState == null) {
             runCatching {
@@ -446,12 +451,42 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
+    private fun handleAcoustiQIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val uri = intent.data
+        if (com.lastwave.app.data.download.AcoustiQBridge.isAcoustiQDeepLink(uri) && uri != null) {
+            val entry = com.lastwave.app.data.download.AcoustiQBridge.parseDeepLinkEntry(uri)
+            if (entry != null) {
+                acoustiQRepairBus.get().post(
+                    com.lastwave.app.data.download.PendingAcoustiQImport.FromEntries(
+                        entries = listOf(entry),
+                        label = "AcoustiQ handoff",
+                    ),
+                )
+                runCatching { appRouteNavigator.get().navigateTo(Screen.Downloads.route) }
+                return true
+            }
+        }
+        if (com.lastwave.app.data.download.AcoustiQBridge.isCsvIntent(intent)) {
+            val csvUri = com.lastwave.app.data.download.AcoustiQBridge.extractIntentUri(intent) ?: return false
+            val label = csvUri.lastPathSegment?.substringAfterLast('/') ?: "AcoustiQ CSV"
+            acoustiQRepairBus.get().post(
+                com.lastwave.app.data.download.PendingAcoustiQImport.FromUri(csvUri, label),
+            )
+            runCatching { appRouteNavigator.get().navigateTo(Screen.Downloads.route) }
+            return true
+        }
+        return false
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         runCatching { lastFmAuthCallback.capture(intent) }
-        handlePlaybackIntent(intent)
-        handleNavigationIntent(intent)
+        if (!handleAcoustiQIntent(intent)) {
+            handlePlaybackIntent(intent)
+            handleNavigationIntent(intent)
+        }
     }
 
     private fun checkAndRequestAudioPermission() {

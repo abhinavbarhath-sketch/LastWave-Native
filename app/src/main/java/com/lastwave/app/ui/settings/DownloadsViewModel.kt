@@ -126,6 +126,7 @@ class DownloadsViewModel @Inject constructor(
     private val settingsPreferences: com.lastwave.app.data.local.SettingsPreferences,
     private val networkMonitor: NetworkMonitor,
     private val flacQualityCheckStore: com.lastwave.app.data.download.FlacQualityCheckStore,
+    private val acoustiQRepairBus: com.lastwave.app.data.download.AcoustiQRepairBus,
 ) : ViewModel() {
 
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
@@ -157,6 +158,254 @@ class DownloadsViewModel @Inject constructor(
         viewModelScope.launch {
             val report = downloadManager.checkFlacQuality(track)
             _localNotices.tryEmit("${track.title}: ${report.badgeLabel()}")
+        }
+    }
+
+    val pendingAcoustiQImport: StateFlow<com.lastwave.app.data.download.PendingAcoustiQImport?> =
+        acoustiQRepairBus.pending
+
+    private val _acoustiQItems = MutableStateFlow<List<com.lastwave.app.data.download.AcoustiQMatchedItem>>(emptyList())
+    val acoustiQItems: StateFlow<List<com.lastwave.app.data.download.AcoustiQMatchedItem>> = _acoustiQItems.asStateFlow()
+
+    private val _acoustiQReportLabel = MutableStateFlow<String?>(null)
+    val acoustiQReportLabel: StateFlow<String?> = _acoustiQReportLabel.asStateFlow()
+
+    private val _acoustiQAvailableReports = MutableStateFlow<List<java.io.File>>(emptyList())
+    val acoustiQAvailableReports: StateFlow<List<java.io.File>> = _acoustiQAvailableReports.asStateFlow()
+
+    private val _acoustiQScanning = MutableStateFlow(false)
+    val acoustiQScanning: StateFlow<Boolean> = _acoustiQScanning.asStateFlow()
+
+    private val _spectrogramState = MutableStateFlow<SpectrogramPreviewState?>(null)
+    val spectrogramState: StateFlow<SpectrogramPreviewState?> = _spectrogramState.asStateFlow()
+
+    data class SpectrogramPreviewState(
+        val title: String,
+        val artist: String,
+        val report: com.lastwave.app.data.download.FlacQualityReport? = null,
+        val isLoading: Boolean = true,
+        val matchedTrack: DownloadedTrackEntity? = null,
+        val entryForRepair: com.lastwave.app.data.download.AcoustiQAuditEntry? = null,
+    )
+
+    fun refreshAcoustiQReports() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _acoustiQAvailableReports.value = com.lastwave.app.data.download.AcoustiQBridge.findExportedReports()
+        }
+    }
+
+    fun consumePendingAcoustiQImport(): com.lastwave.app.data.download.PendingAcoustiQImport? =
+        acoustiQRepairBus.consume()
+
+    fun importAcoustiQCsvUri(uri: Uri, label: String = "AcoustiQ CSV") {
+        launchDownloadAction("import AcoustiQ CSV") {
+            val text = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }
+            if (text.isNullOrBlank()) {
+                _localNotices.tryEmit("Could not read CSV file")
+                return@launchDownloadAction
+            }
+            applyAcoustiQEntries(com.lastwave.app.data.download.AcoustiQCsvParser.parse(text), label)
+        }
+    }
+
+    fun importAcoustiQReportFile(file: java.io.File) {
+        launchDownloadAction("import AcoustiQ report file") {
+            val text = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            }
+            if (text.isNullOrBlank()) {
+                _localNotices.tryEmit("Could not read ${file.name}")
+                return@launchDownloadAction
+            }
+            applyAcoustiQEntries(com.lastwave.app.data.download.AcoustiQCsvParser.parse(text), file.name)
+        }
+    }
+
+    fun applyAcoustiQEntries(
+        entries: List<com.lastwave.app.data.download.AcoustiQAuditEntry>,
+        label: String,
+    ) {
+        if (entries.isEmpty()) {
+            _localNotices.tryEmit("No audit rows found in $label")
+            return
+        }
+        launchDownloadAction("match AcoustiQ entries") {
+            val downloads = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+            }
+            val checks = flacQualityChecks.value
+            val matched = com.lastwave.app.data.download.AcoustiQMatcher.matchEntries(entries, downloads, checks)
+            // Persist AcoustiQ verdicts on matched tracks so badges update immediately.
+            val toSave = LinkedHashMap<String, com.lastwave.app.data.download.StoredFlacCheck>()
+            for (item in matched) {
+                val track = item.matchedTrack ?: continue
+                toSave[track.trackKey] = item.entry.toStoredFlacCheck()
+            }
+            if (toSave.isNotEmpty()) {
+                flacQualityCheckStore.saveStoredChecks(toSave)
+            }
+            _acoustiQReportLabel.value = label
+            _acoustiQItems.value = matched
+            _localNotices.tryEmit("Loaded ${matched.size} AcoustiQ track(s)")
+        }
+    }
+
+    fun runAcoustiQLibraryScan(includeSuspicious: Boolean = false) {
+        if (_acoustiQScanning.value) return
+        launchDownloadAction("AcoustiQ library STFT scan") {
+            _acoustiQScanning.value = true
+            try {
+                val results = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+                        .filter { it.isLossless }
+                    val out = ArrayList<com.lastwave.app.data.download.AcoustiQMatchedItem>(tracks.size)
+                    for (track in tracks) {
+                        val report = com.lastwave.app.data.download.FlacQualityChecker.analyzeFile(
+                            context, track.trackKey, track.filePath, track.mediaStoreUri,
+                        )
+                        val existing = flacQualityCheckStore.getCheck(track.trackKey)
+                        flacQualityCheckStore.saveReport(report, previousRedownloadHash = existing?.redownloadAttemptedForHash)
+                        val verdictKind = report.acoustiQVerdict
+                            ?.let { runCatching { com.lastwave.app.data.download.AcoustiQVerdictKind.valueOf(it) }.getOrNull() }
+                            ?: when (report.verdict) {
+                                com.lastwave.app.data.download.FlacVerdict.VERIFIED_LOSSLESS -> com.lastwave.app.data.download.AcoustiQVerdictKind.GENUINE
+                                com.lastwave.app.data.download.FlacVerdict.SUSPECTED_FAKE_LOSSLESS -> com.lastwave.app.data.download.AcoustiQVerdictKind.FAKE
+                                com.lastwave.app.data.download.FlacVerdict.INCONCLUSIVE -> com.lastwave.app.data.download.AcoustiQVerdictKind.UNCLEAR
+                            }
+                        val entry = com.lastwave.app.data.download.AcoustiQAuditEntry(
+                            title = track.title,
+                            artist = track.artist,
+                            album = track.album,
+                            formatLabel = track.formatBadge,
+                            sampleRateHz = report.sampleRateHz,
+                            statedBitDepth = report.bitsPerSample,
+                            effectiveBitDepth = if (report.isFake24) 16 else report.bitsPerSample,
+                            purityScore = report.purityScore ?: 0,
+                            verdictKind = verdictKind,
+                            cutoffKhz = report.cutoffKhz,
+                            scanMode = "LastWave STFT",
+                            audioMd5 = report.audioMd5,
+                            filePath = track.filePath,
+                        )
+                        out += com.lastwave.app.data.download.AcoustiQMatchedItem(
+                            entry = entry,
+                            matchedTrack = track,
+                            matchMethod = com.lastwave.app.data.download.AcoustiQMatchMethod.PATH,
+                        )
+                    }
+                    out
+                }
+                _acoustiQReportLabel.value = "LastWave STFT Scan"
+                _acoustiQItems.value = results
+                val flagged = results.count {
+                    it.entry.isDefaultRepairTarget || (includeSuspicious && it.entry.isSuspicious)
+                }
+                _localNotices.tryEmit("STFT scan finished: $flagged flagged of ${results.size}")
+            } finally {
+                _acoustiQScanning.value = false
+            }
+        }
+    }
+
+    fun inspectTrackSpectrogram(track: DownloadedTrackEntity) {
+        _spectrogramState.value = SpectrogramPreviewState(
+            title = track.title,
+            artist = track.artist,
+            isLoading = true,
+            matchedTrack = track,
+        )
+        launchDownloadAction("compute spectrogram") {
+            val report = downloadManager.checkFlacQuality(track)
+            _spectrogramState.value = SpectrogramPreviewState(
+                title = track.title,
+                artist = track.artist,
+                report = report,
+                isLoading = false,
+                matchedTrack = track,
+            )
+        }
+    }
+
+    fun inspectAcoustiQItemSpectrogram(item: com.lastwave.app.data.download.AcoustiQMatchedItem) {
+        val targetPath = item.matchedTrack?.filePath?.takeIf { it.isNotBlank() } ?: item.entry.filePath
+        val targetUri = item.matchedTrack?.mediaStoreUri
+        val targetKey = item.matchedTrack?.trackKey ?: item.entry.stableKey
+        _spectrogramState.value = SpectrogramPreviewState(
+            title = item.entry.title,
+            artist = item.entry.artist,
+            isLoading = true,
+            matchedTrack = item.matchedTrack,
+            entryForRepair = item.entry,
+        )
+        launchDownloadAction("compute AcoustiQ spectrogram") {
+            val report = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                com.lastwave.app.data.download.FlacQualityChecker.analyzeFile(
+                    context = context,
+                    trackKey = targetKey,
+                    filePath = targetPath,
+                    mediaStoreUri = targetUri,
+                )
+            }
+            _spectrogramState.value = SpectrogramPreviewState(
+                title = item.entry.title,
+                artist = item.entry.artist,
+                report = report,
+                isLoading = false,
+                matchedTrack = item.matchedTrack,
+                entryForRepair = item.entry,
+            )
+        }
+    }
+
+    fun dismissSpectrogram() {
+        _spectrogramState.value = null
+    }
+
+    fun repairAcoustiQItems(items: List<com.lastwave.app.data.download.AcoustiQMatchedItem>) {
+        if (items.isEmpty()) return
+        launchDownloadAction("repair AcoustiQ flagged tracks") {
+            var replaced = 0
+            var fresh = 0
+            for (item in items) {
+                val track = item.matchedTrack
+                val issue = "ACOUSTIQ_${item.entry.verdictKind.name}"
+                if (track != null) {
+                    downloadManager.redownloadFlacTrack(track)
+                    replaced++
+                    com.lastwave.app.data.download.RepairHistoryStore.record(
+                        context = context,
+                        title = track.title,
+                        artist = track.artist,
+                        issue = issue,
+                        action = "Repair queued (${item.matchMethod?.label ?: "matched"})",
+                    )
+                } else {
+                    downloadManager.downloadFreshLosslessFromAcoustiQ(item.entry)
+                    fresh++
+                    com.lastwave.app.data.download.RepairHistoryStore.record(
+                        context = context,
+                        title = item.entry.title,
+                        artist = item.entry.artist,
+                        issue = issue,
+                        action = "Fresh lossless download queued",
+                    )
+                }
+            }
+            _localNotices.tryEmit("Queued $replaced repair(s), $fresh fresh lossless download(s)")
+        }
+    }
+
+    fun openOrGetAcoustiQ() {
+        if (!com.lastwave.app.data.download.AcoustiQBridge.launchAcoustiQ(context)) {
+            runCatching {
+                val intent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(com.lastwave.app.data.download.AcoustiQBridge.ACOUSTIQ_GITHUB_URL),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
         }
     }
 

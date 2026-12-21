@@ -144,6 +144,7 @@ internal fun DownloadedSongsList(
     onChangeFolder: () -> Unit,
     flacQualityChecks: Map<String, com.lastwave.app.data.download.StoredFlacCheck> = emptyMap(),
     onCheckFlacQuality: (DownloadedTrackEntity) -> Unit = {},
+    onInspectSpectrogram: (DownloadedTrackEntity) -> Unit = {},
     onRedownloadFlac: (DownloadedTrackEntity) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
@@ -259,6 +260,7 @@ internal fun DownloadedSongsList(
                         },
                         flacCheck = flacQualityChecks[track.trackKey],
                         onCheckFlacQuality = { onCheckFlacQuality(track) },
+                        onInspectSpectrogram = { onInspectSpectrogram(track) },
                         onRedownloadFlac = { onRedownloadFlac(track) },
                     )
                 }
