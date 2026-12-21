@@ -69,7 +69,7 @@ class Group1StreamingAndUpgradeTest {
 
     @Test
     fun `safe backup and restore preserves original file on failed upgrade`() {
-        val tempDir = createTempDir(prefix = "lw_upgrade_test")
+        val tempDir = java.nio.file.Files.createTempDirectory("lw_upgrade_test").toFile()
         try {
             val original = File(tempDir, "song.m4a").apply { writeText("original-audio") }
             val backup = DownloadUpgradePlanner.createBackupCopy(original)
