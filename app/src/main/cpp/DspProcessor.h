@@ -109,6 +109,8 @@ public:
         float roomMix,
         bool truePeakLimiterEnabled);
 
+    spatial::SpatialDspCore& spatialCore() noexcept { return spatialCore_; }
+
     void process(
         float* interleaved,
         std::int32_t frameCount,
@@ -122,6 +124,8 @@ public:
         return bitPerfectEnabled_.load(std::memory_order_acquire);
     }
 
+    spatial::SpatialDspCore& spatialCore() noexcept { return spatialCore_; }
+
 private:
     struct Biquad final {
         double b0{1.0};
@@ -133,6 +137,7 @@ private:
         std::array<double, 2> z2{};
 
         static Biquad highPass(double sampleRate, double frequency, double q) noexcept;
+        static Biquad lowPass(double sampleRate, double frequency, double q) noexcept;
         static Biquad peaking(
             double sampleRate,
             double frequency,
@@ -282,7 +287,6 @@ private:
     // only, like the equalizer path); high-pass stages update their linear
     // post gain. Control-rate only, called from the coefficient tick.
     void applyClarityTrim(std::size_t stage, float trimDb) noexcept;
-    spatial::SpatialDspCore& spatialCore() noexcept { return spatialCore_; }
 
     // 18-stage mastering chain atomic parameters & pre-allocated state
     std::atomic<bool> masteringEnabled_{false};
