@@ -480,62 +480,65 @@ fun SpatialStudioScreen(
             }
 
             item(key = "tab_content") {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AnimatedContent(
-                            targetState = selectedTab,
-                            transitionSpec = {
-                                if (config.reducedMotionUi) {
-                                    fadeIn(ExpressiveMotion.effectsDefault()) togetherWith fadeOut(ExpressiveMotion.effectsDefault())
-                                } else {
-                                    (fadeIn(ExpressiveMotion.effectsDefault()) + slideInVertically(ExpressiveMotion.spatialSlow()) { it / 8 }) togetherWith
-                                        (fadeOut(ExpressiveMotion.effectsDefault()) + slideOutVertically(ExpressiveMotion.spatialSlow()) { -it / 8 })
-                                }
-                            },
-                            label = "spatialTab",
-                        ) { tab ->
-                                when (tab) {
-                                0 -> TrajectoryTab(config, ::updateCfg)
-                                1 -> RoomTab(config, ::updateCfg)
-                                2 -> HeadTrackingTab(config, telemetry, headTracker.availabilityStatus(config.headTrackingEnabled).label, ::updateCfg) {
-                                    headTracker.recenter()
-                                }
-                                3 -> AmbisonicsTab(config, telemetry, sofaFiles, { sofaPicker.launch(arrayOf("*/*")) }, { name ->
-                                    if (SofaProfileImporter.activateProfile(context, name, engine)) {
-                                        updateCfg { it.copy(activeSofaName = name) }
-                                    }
-                                }, ::updateCfg)
-                                else -> SafetyTab(
-                                    config = config,
-                                    telemetry = telemetry,
-                                    currentTrackKey = currentTrackKey,
-                                    currentTrackTitle = currentTrackTitle,
-                                    hasTrackOverride = currentTrackKey != null && currentTrackKey in bundle.trackOverrides,
-                                    onSaveTrackOverride = {
-                                        if (currentTrackKey != null) {
-                                            scope.launch {
-                                                store.saveTrackOverride(
-                                                    TrackSpatialOverride(
-                                                        trackKey = currentTrackKey,
-                                                        presetId = config.presetId,
-                                                        intensityClamp = config.intensityClamp,
-                                                        roomPreset = config.roomPreset,
-                                                        dopplerEnabled = config.dopplerEnabled,
-                                                        anchoredCoreEnabled = config.anchoredCoreEnabled,
-                                                    ),
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onResetTrackOverride = {
-                                        if (currentTrackKey != null) {
-                                            scope.launch { store.clearTrackOverride(currentTrackKey) }
-                                        }
-                                    },
-                                    updateCfg = ::updateCfg,
-                                )
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        if (config.reducedMotionUi) {
+                            fadeIn(ExpressiveMotion.effectsDefault()) togetherWith fadeOut(ExpressiveMotion.effectsDefault())
+                        } else {
+                            (fadeIn(ExpressiveMotion.effectsDefault()) + slideInVertically(ExpressiveMotion.spatialSlow()) { it / 8 }) togetherWith
+                                (fadeOut(ExpressiveMotion.effectsDefault()) + slideOutVertically(ExpressiveMotion.spatialSlow()) { -it / 8 })
+                        }
+                    },
+                    label = "spatialTab",
+                ) { tab ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        when (tab) {
+                            0 -> TrajectoryTab(config, ::updateCfg)
+                            1 -> RoomTab(config, ::updateCfg)
+                            2 -> HeadTrackingTab(config, telemetry, headTracker.availabilityStatus(config.headTrackingEnabled).label, ::updateCfg) {
+                                headTracker.recenter()
                             }
+                            3 -> AmbisonicsTab(config, telemetry, sofaFiles, { sofaPicker.launch(arrayOf("*/*")) }, { name ->
+                                if (SofaProfileImporter.activateProfile(context, name, engine)) {
+                                    updateCfg { it.copy(activeSofaName = name) }
+                                }
+                            }, ::updateCfg)
+                            else -> SafetyTab(
+                                config = config,
+                                telemetry = telemetry,
+                                currentTrackKey = currentTrackKey,
+                                currentTrackTitle = currentTrackTitle,
+                                hasTrackOverride = currentTrackKey != null && currentTrackKey in bundle.trackOverrides,
+                                onSaveTrackOverride = {
+                                    if (currentTrackKey != null) {
+                                        scope.launch {
+                                            store.saveTrackOverride(
+                                                TrackSpatialOverride(
+                                                    trackKey = currentTrackKey,
+                                                    presetId = config.presetId,
+                                                    intensityClamp = config.intensityClamp,
+                                                    roomPreset = config.roomPreset,
+                                                    dopplerEnabled = config.dopplerEnabled,
+                                                    anchoredCoreEnabled = config.anchoredCoreEnabled,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
+                                onResetTrackOverride = {
+                                    if (currentTrackKey != null) {
+                                        scope.launch { store.clearTrackOverride(currentTrackKey) }
+                                    }
+                                },
+                                updateCfg = ::updateCfg,
+                            )
                         }
                     }
+                }
             }
         }
     }
