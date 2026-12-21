@@ -28,6 +28,7 @@ public:
         return sofaConvolver_.loadSofaBytes(data, sizeBytes);
     }
     void unloadSofa() noexcept { sofaConvolver_.unloadSofa(); }
+    int32_t sofaGridCount() const noexcept { return sofaConvolver_.gridCount(); }
 
     void process(
         float* interleavedStereo,
@@ -66,6 +67,8 @@ private:
     // Air-absorption LPF + Elevation Pinna-Notch EQ
     DoubleBiquad airLpfL_, airLpfR_;
     DoubleBiquad pinnaEqL_, pinnaEqR_;
+    float lastAirCutoffHz_{-1.0f};
+    float lastPinnaPhiDeg_{999.0f};
 
     // Trajectory state
     double phaseRad_{0.0};
@@ -74,6 +77,11 @@ private:
     float smoothedWet_{0.0f};
     float smoothedRadius_{1.0f};
     float smoothedWidth_{1.0f};
+    float smoothedPanL_{0.7071f};
+    float smoothedPanR_{0.7071f};
+    float smoothedDistGain_{0.8333f};
+    float smoothedCoreMix_{0.55f};
+    float smoothedRoomWet_{0.0f};
 
     // Head-tracking state
     uint32_t lastRecenterEpoch_{0};

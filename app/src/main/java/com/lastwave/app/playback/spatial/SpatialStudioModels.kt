@@ -300,6 +300,14 @@ class SpatialStudioStore(private val context: Context) {
         }
     }
 
+    suspend fun resetConfig() {
+        store.edit { prefs ->
+            val current = decodeBundle(prefs[key])
+            val next = current.copy(config = SpatialStudioConfig())
+            prefs[key] = json.encodeToString(SpatialStudioBundle.serializer(), next)
+        }
+    }
+
     suspend fun saveTrackOverride(override: TrackSpatialOverride) {
         store.edit { prefs ->
             val current = decodeBundle(prefs[key])

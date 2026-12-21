@@ -39,7 +39,7 @@ bool SofaHrtfConvolver::loadSofaBytes(const uint8_t* data, int32_t sizeBytes) no
         static_cast<float>(sampleRate_),
         &filterLen,
         &err);
-    if (next == nullptr || err != MYSOFA_OK || filterLen <= 0) {
+    if (next == nullptr || err != MYSOFA_OK || filterLen <= 0 || filterLen > kMaxIrLen) {
         if (next != nullptr) mysofa_close(next);
         return false;
     }
@@ -50,11 +50,11 @@ bool SofaHrtfConvolver::loadSofaBytes(const uint8_t* data, int32_t sizeBytes) no
     }
 
     std::lock_guard<std::mutex> lock(sofaMutex_);
-    MYSOFA_EASY* old = activeHandle_.exchange(next, std::memory_order_acq_rel);
-    irLen_.store(std::min(filterLen, kMaxIrLen), std::memory_order_release);
+    irLen_.store(filterLen, std::memory_order_release);
     gridCount_.store(measurements, std::memory_order_release);
     lastQueryTheta_ = 999.0f;
     lastQueryPhi_ = 999.0f;
+    MYSOFA_EASY* old = activeHandle_.exchange(next, std::memory_order_acq_rel);
     if (old != nullptr) {
         // Control-thread only: wait for any in-flight audio callback to finish
         // reading the previous handle before closing it (audio thread never locks).

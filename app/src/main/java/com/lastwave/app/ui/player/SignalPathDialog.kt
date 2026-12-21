@@ -427,11 +427,19 @@ fun SignalPathDialog(
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                                 Text(
-                                    if (spatialSnap.bypassedBitPerfect) "BYPASSED (BIT-PERFECT)"
-                                    else if (cfg.enabled) cfg.presetId.label
-                                    else "Off",
+                                    when {
+                                        spatialSnap.bypassedBitPerfect || report.bitPerfect -> "BYPASSED (BIT-PERFECT)"
+                                        cfg.enabled && (report.usbExclusiveActive || report.internalDirectActive) -> "BYPASSED (DIRECT)"
+                                        cfg.enabled && report.spatial8dActive -> "${cfg.presetId.label} • Active"
+                                        cfg.enabled -> cfg.presetId.label
+                                        else -> "Off"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (spatialSnap.bypassedBitPerfect) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                                    color = if (spatialSnap.bypassedBitPerfect || report.bitPerfect || (cfg.enabled && (report.usbExclusiveActive || report.internalDirectActive))) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                 )
                             }
                             Text(

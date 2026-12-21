@@ -98,6 +98,8 @@ data class SignalPathInput(
     val wireBits: Int = 0,
     /** AutoEQ / manual parametric EQ is changing the signal (any route). */
     val parametricEqActive: Boolean = false,
+    /** Spatial Studio is enabled and not bypassed by Bit-Perfect/Direct/Exclusive. */
+    val spatialStudioActive: Boolean = false,
     /** Active Bluetooth A2DP codec telemetry when routed over Bluetooth. */
     val bluetoothCodec: BluetoothCodecInfo? = null,
     /** Live crest factor (Peak - RMS dB) & engine underrun counter. */
@@ -756,7 +758,7 @@ private fun finishReport(
         integrityPenalties = integrity.penalties,
         resamplerActive = !isBp && MasteringChainPolicy.shouldResample(src, outRate),
         tpdfDitherActive = MasteringChainPolicy.shouldApplyTpdfDither(outBits, isBp),
-        spatial8dActive = false,
+        spatial8dActive = i.spatialStudioActive,
         masteringStages = stages,
     )
 }

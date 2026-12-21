@@ -1415,8 +1415,14 @@ void DspProcessor::process(
         targetSpatialSourceSpatial_.load(std::memory_order_acquire);
     const float spatialIntensityNow =
         std::clamp(targetSpatialIntensity_.load(std::memory_order_acquire), 0.0F, 1.0F);
+    // One spatializer per route: while Spatial Studio targets the signal,
+    // the legacy 8D node stands down instead of double-orbiting with it.
+    const auto& studioParams = sharedSpatialParams();
+    const bool studioTargeted = studioParams.enabled.load(std::memory_order_acquire) &&
+        studioParams.trajectoryMode.load(std::memory_order_acquire) != 0 &&
+        !studioParams.bitPerfectBypass.load(std::memory_order_acquire);
     const float spatialWetTarget =
-        (spatialModeNow == 0 || spatialVetoed || abBypassTargeted)
+        (spatialModeNow == 0 || spatialVetoed || abBypassTargeted || studioTargeted)
             ? 0.0F
             : spatialIntensityNow;
     const bool spatialTargeted = spatialWetTarget > 0.0005F;
@@ -2224,14 +2230,16 @@ spatial::SpatialTelemetry& sharedSpatialTelemetry() noexcept {
 bool loadSharedSofaBytes(const uint8_t* data, int32_t sizeBytes) noexcept {
     std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
     bool anyLoaded = false;
+    int32_t maxGridCount = 0;
     for (auto* instance : clarityRegistry()) {
         if (instance != nullptr && instance->spatialCore().loadSofaBytes(data, sizeBytes)) {
             anyLoaded = true;
+            maxGridCount = std::max(maxGridCount, instance->spatialCore().sofaGridCount());
         }
     }
     if (anyLoaded) {
-        sharedSpatialTelemetry().sofaGridCount.store(128, std::memory_order_relaxed);
-        sharedSpatialTelemetry().pinnaFallbackActive.store(false, std::memory_order_relaxed);
+        sharedSpatialTelemetry().sofaGridCount.store(maxGridCount, std::memory_order_relaxed);
+        sharedSpatialTelemetry().pinnaFallbackActive.store(maxGridCount < 12, std::memory_order_relaxed);
     }
     return anyLoaded;
 }

@@ -499,7 +499,10 @@ internal fun MusicPlayer.updateBitPerfectState() {
         // Dolby Atmos / Spatial audio requires system decoding & binaural virtualization;
         // forcing bit-perfect bypass or bit-perfect mixer on Atmos mutes the output.
         val isSpatial = isSpatialAudioCodec(_state.value.audioCodec)
-        val effectiveBitPerfect = bitPerfectEnabled && !isSpatial
+        // Spatial Studio is an explicit DSP enable: while it is on, the
+        // engine must leave bit-perfect mode or the native core self-vetoes
+        // (and the sink would take the dry direct route) on every route.
+        val effectiveBitPerfect = bitPerfectEnabled && !isSpatial && !spatialStudioEnabled
         val primaryOk = runCatching {
             val engine = nativeAudioEngine.get()
             engine.setBitPerfect(effectiveBitPerfect)

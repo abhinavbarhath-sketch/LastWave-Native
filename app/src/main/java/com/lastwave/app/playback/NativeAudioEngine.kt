@@ -1042,7 +1042,9 @@ class NativeAudioEngine @Inject constructor(
                 headTrackingEnabled, lockMode, driftMode, deadbandDeg, smoothingDamping,
                 busMode, msWidth, haasDecorrelationMs, bassMonoHz, autoPhaseGuard,
             )
-        } catch (_: LinkageError) { }
+        } catch (error: LinkageError) {
+            Log.e(TAG, "Spatial Studio params rejected by native lib", error)
+        }
     }
 
     fun setSpatialHeadPose(w: Float, x: Float, y: Float, z: Float) {

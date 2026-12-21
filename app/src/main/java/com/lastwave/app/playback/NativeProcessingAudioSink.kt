@@ -1604,6 +1604,18 @@ class NativeProcessingAudioSink(
             // are additionally dropped in setAuxEffectInfo while requested.)
             setSkipSilenceEnabled(false)
         }
+        if (!enabled && bitPerfectAtConfigure && !processingActive && !usbExclusive && !internalActive &&
+            hasConfigured && configuredFormat != null
+        ) {
+            // Mid-track disable (e.g. Spatial Studio engaged): without this
+            // the direct AudioTrack stays dry until the next configure.
+            val expectedLooper = playbackLooper
+            if (expectedLooper != null && Looper.myLooper() != expectedLooper) {
+                pendingAndroidReconfigure = true
+            } else {
+                reconfigureAndroidOutput()
+            }
+        }
         Log.i(TAG, "BIT-PERFECT requested=$enabled (takes effect on next configure)")
     }
 

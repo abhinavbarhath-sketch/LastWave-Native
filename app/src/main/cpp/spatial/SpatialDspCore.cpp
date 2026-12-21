@@ -119,7 +119,15 @@ void SpatialDspCore::reset() noexcept {
     hpL1_.reset(); hpL2_.reset(); hpR1_.reset(); hpR2_.reset();
     airLpfL_.reset(); airLpfR_.reset();
     pinnaEqL_.reset(); pinnaEqR_.reset();
+    lastAirCutoffHz_ = -1.0f;
+    lastPinnaPhiDeg_ = 999.0f;
     sofaConvolver_.reset();
+
+    smoothedPanL_ = 0.7071f;
+    smoothedPanR_ = 0.7071f;
+    smoothedDistGain_ = 0.8333f;
+    smoothedCoreMix_ = 0.55f;
+    smoothedRoomWet_ = 0.0f;
 
     dopplerBufL_.fill(0.0f);
     dopplerBufR_.fill(0.0f);
@@ -159,15 +167,23 @@ void SpatialDspCore::updateBassMonoCoeffs(int32_t hz) noexcept {
 }
 
 void SpatialDspCore::updateAirAndPinnaFilters(float airCutoffHz, float phiDeg) noexcept {
-    airLpfL_.setLowPass(sampleRate_, static_cast<double>(airCutoffHz), 0.7071);
-    airLpfR_.setLowPass(sampleRate_, static_cast<double>(airCutoffHz), 0.7071);
+    // Only refresh biquad coefficients on meaningful changes to avoid per-block
+    // phase steps / metallic chatter in the ear-sensitive 6-9 kHz band.
+    if (std::abs(airCutoffHz - lastAirCutoffHz_) >= 50.0f) {
+        lastAirCutoffHz_ = airCutoffHz;
+        airLpfL_.setLowPass(sampleRate_, static_cast<double>(airCutoffHz), 0.7071);
+        airLpfR_.setLowPass(sampleRate_, static_cast<double>(airCutoffHz), 0.7071);
+    }
 
-    // Subtle elevation-coupled pinna-notch (6.5 - 9.5 kHz) when vertical HRTF is sparse
-    const float normElev = std::clamp((phiDeg + 40.0f) / 130.0f, 0.0f, 1.0f);
-    const double notchFreq = 6500.0 + 3000.0 * static_cast<double>(normElev);
-    const double notchGainDb = -4.5 * static_cast<double>(std::abs(phiDeg) / 90.0f);
-    pinnaEqL_.setPeaking(sampleRate_, notchFreq, 2.2, notchGainDb);
-    pinnaEqR_.setPeaking(sampleRate_, notchFreq, 2.2, notchGainDb);
+    if (std::abs(phiDeg - lastPinnaPhiDeg_) >= 1.0f) {
+        lastPinnaPhiDeg_ = phiDeg;
+        // Gentle elevation-coupled pinna-notch (6.5 - 9.5 kHz) when vertical HRTF is sparse
+        const float normElev = std::clamp((phiDeg + 40.0f) / 130.0f, 0.0f, 1.0f);
+        const double notchFreq = 6500.0 + 3000.0 * static_cast<double>(normElev);
+        const double notchGainDb = -3.0 * static_cast<double>(std::abs(phiDeg) / 90.0f);
+        pinnaEqL_.setPeaking(sampleRate_, notchFreq, 1.6, notchGainDb);
+        pinnaEqR_.setPeaking(sampleRate_, notchFreq, 1.6, notchGainDb);
+    }
 }
 
 void SpatialDspCore::process(
@@ -237,7 +253,7 @@ void SpatialDspCore::process(
 
     const auto roomPreset = static_cast<RoomPreset>(params.roomPreset.load(std::memory_order_relaxed));
     const float earlyMix = std::clamp(params.earlyMix.load(std::memory_order_relaxed), 0.0f, 1.0f);
-    const float lateDecay = std::clamp(params.lateDecay.load(std::memory_order_relaxed), 0.0f, 0.92f);
+    const float lateDecay = std::clamp(params.lateDecay.load(std::memory_order_relaxed), 0.0f, 0.85f);
     const float airAmount = std::clamp(params.airAbsorptionAmount.load(std::memory_order_relaxed), 0.0f, 1.0f);
     const bool dopplerOn = params.dopplerEnabled.load(std::memory_order_relaxed);
 
@@ -402,16 +418,31 @@ void SpatialDspCore::process(
     const float azSin = std::sin(thetaRad) * cosPhi;
     const float azCos = std::cos(thetaRad) * cosPhi;
 
-    // Interaural level & virtual pan weights
-    const float panL = std::clamp(0.7071f * (1.0f - 0.65f * azSin + 0.15f * azCos), 0.15f, 1.35f);
-    const float panR = std::clamp(0.7071f * (1.0f + 0.65f * azSin + 0.15f * azCos), 0.15f, 1.35f);
+    // Equal-power-normalized interaural pan weights (ramped per sample below to
+    // prevent 50-200 Hz block-boundary zipper beating).
+    const float panAngle = (azSin * 0.5f + 0.5f) * static_cast<float>(kPi * 0.5);
+    const float frontLift = 0.92f + 0.08f * azCos;
+    const float targetPanL = std::clamp(std::cos(panAngle) * frontLift * 1.15f, 0.25f, 1.20f);
+    const float targetPanR = std::clamp(std::sin(panAngle) * frontLift * 1.15f, 0.25f, 1.20f);
+    const float targetCoreMix = anchoredCore ? centerAnchorMix : 0.0f;
     const float busBoost = (busMode == BusMode::HOA_HIGH_DETAIL) ? 1.05f : 1.0f;
 
-    const float wetStep = (targetWet - smoothedWet_) / static_cast<float>(frameCount);
-    const float radiusStep = (effRadius - smoothedRadius_) / static_cast<float>(frameCount);
+    const float invFrames = 1.0f / static_cast<float>(frameCount);
+    const float wetStep = (targetWet - smoothedWet_) * invFrames;
+    const float radiusStep = (effRadius - smoothedRadius_) * invFrames;
     const float effWidth = requestedWidth * (autoPhaseGuard ? autoGuardWidthScale_ : 1.0f);
-    const float widthStep = (effWidth - smoothedWidth_) / static_cast<float>(frameCount);
+    const float widthStep = (effWidth - smoothedWidth_) * invFrames;
+    const float panLStep = (targetPanL - smoothedPanL_) * invFrames;
+    const float panRStep = (targetPanR - smoothedPanR_) * invFrames;
+    const float distGainStep = (distGain - smoothedDistGain_) * invFrames;
+    const float coreMixStep = (targetCoreMix - smoothedCoreMix_) * invFrames;
+    const float roomWetStep = (roomWetScale - smoothedRoomWet_) * invFrames;
     const int32_t haasSamples = std::clamp(static_cast<int32_t>(haasMs * 0.001f * static_cast<float>(sampleRate_)), 0, 1024);
+
+    // Sample-rate-normalized limiter ballistics (~1 ms attack, ~120 ms release)
+    // so the limiter never pumps/beats inside low-frequency bass cycles.
+    const float limAttackCoeff = 1.0f - std::exp(-1.0f / (0.001f * static_cast<float>(sampleRate_)));
+    const float limReleaseCoeff = 1.0f - std::exp(-1.0f / (0.120f * static_cast<float>(sampleRate_)));
 
     float maxGrDb = 0.0f;
     double cNum = corrNum_, cDenL = corrDenL_, cDenR = corrDenR_;
@@ -421,6 +452,11 @@ void SpatialDspCore::process(
         smoothedWet_ += wetStep;
         smoothedRadius_ += radiusStep;
         smoothedWidth_ += widthStep;
+        smoothedPanL_ += panLStep;
+        smoothedPanR_ += panRStep;
+        smoothedDistGain_ += distGainStep;
+        smoothedCoreMix_ += coreMixStep;
+        smoothedRoomWet_ += roomWetStep;
 
         const float dryL = sanitizeFloat(interleavedStereo[i * channelCount]);
         const float dryR = sanitizeFloat(interleavedStereo[i * channelCount + 1]);
@@ -440,22 +476,26 @@ void SpatialDspCore::process(
         // 2. Anchored Core + Orbit Mid/Side Routing + M/S Width
         const double mid = 0.5 * (highL + highR);
         const double side = 0.5 * (highL - highR) * static_cast<double>(smoothedWidth_);
-        const float anchorFactor = anchoredCore ? centerAnchorMix : 0.0f;
-        const float coreSig = static_cast<float>(mid) * anchorFactor;
-        const float orbitBaseL = static_cast<float>(mid * (1.0 - anchorFactor) + side);
-        const float orbitBaseR = static_cast<float>(mid * (1.0 - anchorFactor) - side);
+        const float coreSig = static_cast<float>(mid) * smoothedCoreMix_;
+        const float orbitBaseL = static_cast<float>(mid * (1.0 - smoothedCoreMix_) + side);
+        const float orbitBaseR = static_cast<float>(mid * (1.0 - smoothedCoreMix_) - side);
 
-        // 3. Opt-In Doppler + Haas Delay Line
+        // 3. Opt-In Doppler + Haas Delay Line (bypassed symmetrically when both are off
+        // so R is never 1 sample out of phase with L).
         dopplerBufL_[dopplerWriteIdx_] = orbitBaseL;
         dopplerBufR_[dopplerWriteIdx_] = orbitBaseR;
-        dopplerDelaySamples_ += 0.005f * (dopplerTargetDelay - dopplerDelaySamples_);
-        const float orbL = dopplerOn
-            ? readDelayHermite(dopplerBufL_.data(), dopplerWriteIdx_, dopplerDelaySamples_)
-            : orbitBaseL;
-        const float orbR = readDelayHermite(
-            dopplerBufR_.data(),
-            dopplerWriteIdx_,
-            (dopplerOn ? dopplerDelaySamples_ : 1.0f) + static_cast<float>(haasSamples));
+        float orbL = orbitBaseL;
+        float orbR = orbitBaseR;
+        if (dopplerOn || haasSamples > 0) {
+            dopplerDelaySamples_ += 0.0005f * (dopplerTargetDelay - dopplerDelaySamples_);
+            orbL = dopplerOn
+                ? readDelayHermite(dopplerBufL_.data(), dopplerWriteIdx_, dopplerDelaySamples_)
+                : orbitBaseL;
+            orbR = readDelayHermite(
+                dopplerBufR_.data(),
+                dopplerWriteIdx_,
+                (dopplerOn ? dopplerDelaySamples_ : 1.0f) + static_cast<float>(haasSamples));
+        }
         dopplerWriteIdx_ = (dopplerWriteIdx_ + 1) & (kMaxDelaySamples - 1);
 
         // 4. Spherical Projection + libmysofa HRTF / Elevation Pinna-Notch + Air-Absorption LPF
@@ -465,11 +505,11 @@ void SpatialDspCore::process(
         telemetry.sofaGridCount.store(sofaGrids, std::memory_order_relaxed);
         float binauralL = 0.0f, binauralR = 0.0f;
         if (sofaConvolver_.processBinaural(orbL, orbR, thetaDeg, phiDeg, binauralL, binauralR)) {
-            spatL = coreSig + binauralL * distGain * busBoost;
-            spatR = coreSig + binauralR * distGain * busBoost;
+            spatL = coreSig + binauralL * smoothedDistGain_ * busBoost;
+            spatR = coreSig + binauralR * smoothedDistGain_ * busBoost;
         } else {
-            spatL = coreSig + orbL * panL * distGain * busBoost;
-            spatR = coreSig + orbR * panR * distGain * busBoost;
+            spatL = coreSig + orbL * smoothedPanL_ * smoothedDistGain_ * busBoost;
+            spatR = coreSig + orbR * smoothedPanR_ * smoothedDistGain_ * busBoost;
         }
         if (sofaGrids < 12) {
             spatL = static_cast<float>(pinnaEqL_.process(static_cast<double>(spatL)));
@@ -480,7 +520,7 @@ void SpatialDspCore::process(
 
         // 5. Hybrid Early Reflections + 4-Line Hadamard FDN Late Tail
         float roomL = 0.0f, roomR = 0.0f;
-        if (roomWetScale > 1e-4f) {
+        if (smoothedRoomWet_ > 1e-4f) {
             earlyBufL_[earlyWriteIdx_] = spatL;
             earlyBufR_[earlyWriteIdx_] = spatR;
             for (int32_t t = 0; t < kEarlyTapCount; ++t) {
@@ -500,15 +540,15 @@ void SpatialDspCore::process(
             for (int32_t l = 0; l < kFdnLines; ++l) {
                 const int32_t rIdx = (fdnWriteIdx_[l] - fdnDelays[l] + kMaxDelaySamples) & (kMaxDelaySamples - 1);
                 const float raw = fdnBuf_[l][rIdx];
-                fdnLpState_[l] += 0.35f * (raw - fdnLpState_[l]); // HF damping
+                fdnLpState_[l] += 0.25f * (raw - fdnLpState_[l]); // warmer HF damping
                 tap[l] = fdnLpState_[l];
             }
             const float h0 = 0.5f * (tap[0] + tap[1] + tap[2] + tap[3]);
             const float h1 = 0.5f * (tap[0] - tap[1] + tap[2] - tap[3]);
             const float h2 = 0.5f * (tap[0] + tap[1] - tap[2] - tap[3]);
             const float h3 = 0.5f * (tap[0] - tap[1] - tap[2] + tap[3]);
-            const float injL = spatL * 0.35f;
-            const float injR = spatR * 0.35f;
+            const float injL = spatL * 0.28f;
+            const float injR = spatR * 0.28f;
             fdnBuf_[0][fdnWriteIdx_[0]] = injL + h0 * lateDecay;
             fdnBuf_[1][fdnWriteIdx_[1]] = injR + h1 * lateDecay;
             fdnBuf_[2][fdnWriteIdx_[2]] = injL + h2 * lateDecay;
@@ -516,21 +556,21 @@ void SpatialDspCore::process(
             for (int32_t l = 0; l < kFdnLines; ++l) {
                 fdnWriteIdx_[l] = (fdnWriteIdx_[l] + 1) & (kMaxDelaySamples - 1);
             }
-            roomL += 0.35f * (tap[0] + tap[2]);
-            roomR += 0.35f * (tap[1] + tap[3]);
+            roomL += 0.30f * (tap[0] + tap[2]);
+            roomR += 0.30f * (tap[1] + tap[3]);
         }
 
         // Recombine Bass-Mono + Wet Spatial + Room
-        const float wetOutL = static_cast<float>(lowMono) + spatL + roomL * roomWetScale;
-        const float wetOutR = static_cast<float>(lowMono) + spatR + roomR * roomWetScale;
+        const float wetOutL = static_cast<float>(lowMono) + spatL + roomL * smoothedRoomWet_;
+        const float wetOutR = static_cast<float>(lowMono) + spatR + roomR * smoothedRoomWet_;
 
         float outL = dryL + smoothedWet_ * (wetOutL - dryL);
         float outR = dryR + smoothedWet_ * (wetOutR - dryR);
 
-        // 6. True-Peak Soft Limiter (-1.0 dBTP ceiling)
+        // 6. True-Peak Soft Limiter (-1.0 dBTP ceiling, bass-safe release)
         const float peak = std::max(std::abs(outL), std::abs(outR));
         const float envTarget = std::max(peak, kLimiterThreshold);
-        const float limCoeff = (envTarget > limiterEnv_) ? 0.5f : 0.0025f;
+        const float limCoeff = (envTarget > limiterEnv_) ? limAttackCoeff : limReleaseCoeff;
         limiterEnv_ += limCoeff * (envTarget - limiterEnv_);
         if (limiterEnv_ > kLimiterThreshold) {
             const float gain = kLimiterThreshold / limiterEnv_;

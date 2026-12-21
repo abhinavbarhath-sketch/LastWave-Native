@@ -1,6 +1,7 @@
 package com.lastwave.app.ui.spatial
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Button
@@ -148,6 +150,8 @@ fun SpatialStudioScreen(
         val loaded = bundleState
         if (loaded != null && !hydrated) {
             localConfig = loaded.config
+            player.spatialStudioEnabled = loaded.config.enabled &&
+                loaded.config.trajectoryMode != TrajectoryModeId.OFF
             hydrated = true
             engine.applySpatialConfig(loaded.config)
             headTracker.setActive(loaded.config.headTrackingEnabled)
@@ -193,6 +197,7 @@ fun SpatialStudioScreen(
             val imported = SofaProfileImporter.importFromUri(context, uri, engine)
             if (imported != null) {
                 sofaFiles = SofaProfileImporter.listProfiles(context)
+                localConfig = localConfig.copy(activeSofaName = imported)
                 scope.launch { store.updateConfig { it.copy(activeSofaName = imported) } }
             }
         }
@@ -211,8 +216,24 @@ fun SpatialStudioScreen(
     fun updateCfg(transform: (SpatialStudioConfig) -> SpatialStudioConfig) {
         val next = transform(localConfig)
         localConfig = next
+        player.spatialStudioEnabled = next.enabled && next.trajectoryMode != TrajectoryModeId.OFF
         engine.applySpatialConfig(next)
         scope.launch { store.updateConfig(transform) }
+    }
+
+    fun resetToDefaults() {
+        val defaults = SpatialStudioConfig()
+        localConfig = defaults
+        player.spatialStudioEnabled = false
+        engine.applySpatialConfig(defaults)
+        engine.unloadSofaDataset()
+        headTracker.recenter()
+        trail.clear()
+        camYawDeg = 24f
+        camPitchDeg = 28f
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch { store.resetConfig() }
+        Toast.makeText(context, "Spatial Studio reset to defaults", Toast.LENGTH_SHORT).show()
     }
 
     val isManualActive = config.enabled && config.trajectoryMode == TrajectoryModeId.MANUAL
@@ -255,6 +276,13 @@ fun SpatialStudioScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = ::resetToDefaults) {
+                        Icon(
+                            Icons.Rounded.RestartAlt,
+                            contentDescription = "Reset Spatial Studio to defaults",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     IconButton(
                         onClick = {
                             orbitCameraMode = !orbitCameraMode
@@ -333,8 +361,10 @@ fun SpatialStudioScreen(
                                             camPitchDeg = (camPitchDeg + drag.y * 0.35f).coerceIn(5f, 85f)
                                         } else {
                                             val cur = latestConfig
-                                            val nextTheta = ((cur.manualThetaDeg + drag.x * 0.55f + 180f) % 360f + 360f) % 360f - 180f
-                                            val nextPhi = (cur.manualPhiDeg - drag.y * 0.4f).coerceIn(-40f, 90f)
+                                            val startTheta = if (cur.trajectoryMode == TrajectoryModeId.MANUAL) cur.manualThetaDeg else telemetry.thetaDeg
+                                            val startPhi = if (cur.trajectoryMode == TrajectoryModeId.MANUAL) cur.manualPhiDeg else telemetry.phiDeg
+                                            val nextTheta = ((startTheta + drag.x * 0.55f + 180f) % 360f + 360f) % 360f - 180f
+                                            val nextPhi = (startPhi - drag.y * 0.4f).coerceIn(-40f, 90f)
                                             if (abs(nextTheta) < 2f || abs(abs(nextTheta) - 90f) < 2f || nextPhi > 87f) {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
@@ -532,6 +562,9 @@ fun SpatialStudioScreen(
                                 if (SofaProfileImporter.activateProfile(context, name, engine)) {
                                     updateCfg { it.copy(activeSofaName = name) }
                                 }
+                            }, {
+                                engine.unloadSofaDataset()
+                                updateCfg { it.copy(activeSofaName = "Built-in Binaural") }
                             }, ::updateCfg)
                             else -> SafetyTab(
                                 config = config,
@@ -578,7 +611,15 @@ private fun TrajectoryTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudi
         TrajectoryModeId.entries.forEach { mode ->
             FilterChip(
                 selected = config.trajectoryMode == mode,
-                onClick = { updateCfg { it.copy(enabled = mode != TrajectoryModeId.OFF, trajectoryMode = mode) } },
+                onClick = {
+                    updateCfg {
+                        it.copy(
+                            enabled = mode != TrajectoryModeId.OFF,
+                            presetId = if (mode == TrajectoryModeId.OFF) SpatialPresetId.OFF else it.presetId,
+                            trajectoryMode = mode,
+                        )
+                    }
+                },
                 label = { Text(mode.label, fontSize = 11.sp) },
             )
         }
@@ -715,6 +756,7 @@ private fun AmbisonicsTab(
     sofaFiles: List<java.io.File>,
     onImportSofa: () -> Unit,
     onSelectSofa: (String) -> Unit,
+    onClearSofa: () -> Unit,
     updateCfg: ((SpatialStudioConfig) -> SpatialStudioConfig) -> Unit,
 ) {
     Text("Spatial Bus Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -749,8 +791,13 @@ private fun AmbisonicsTab(
             Text("Import .sofa", fontSize = 11.sp)
         }
     }
-    if (sofaFiles.isNotEmpty()) {
+    if (sofaFiles.isNotEmpty() || config.activeSofaName != "Built-in Binaural") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = config.activeSofaName == "Built-in Binaural",
+                onClick = onClearSofa,
+                label = { Text("Built-in Binaural", fontSize = 11.sp) },
+            )
             sofaFiles.forEach { file ->
                 FilterChip(
                     selected = config.activeSofaName == file.name,
