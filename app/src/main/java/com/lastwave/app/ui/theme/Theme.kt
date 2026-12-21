@@ -134,11 +134,6 @@ fun LastWaveTheme(
                 LocalFontFamilyResolver provides fontResolver,
                 LocalHapticFeedback provides appHaptics,
                 LocalLiquidGlass provides themeState.liquidGlass,
-                LocalLiquidGlassTuning provides com.lastwave.app.ui.player.LiquidGlassTuning(
-                    blurScale = themeState.glassBlurScale,
-                    alphaScale = themeState.glassAlphaScale,
-                    flatFallback = themeState.glassFlatFallback,
-                ),
                 LocalMd3NavBar provides themeState.md3NavBar,
                 LocalHideNavTabs provides themeState.hideNavTabs,
                 LocalAppFont provides themeState.appFont,

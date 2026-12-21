@@ -43,7 +43,6 @@ data class ThemeUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val colorScheme: ColorScheme,
     val amoled: Boolean,
-    val neutralOled: Boolean = false,
     val mode: AccentMode,
     /** Raw hex of the manually-picked accent (preset or custom), independent
      *  of [colorScheme] — colorScheme.primary is a generated M3 tone of this
@@ -59,9 +58,6 @@ data class ThemeUiState(
      *  true, container roles in [colorScheme] are semi-translucent and the
      *  chrome surfaces get specular glass dressing. */
     val liquidGlass: Boolean = false,
-    val glassBlurScale: Float = 1.0f,
-    val glassAlphaScale: Float = 1.0f,
-    val glassFlatFallback: Boolean = false,
     val md3NavBar: Boolean = false,
     val hideNavTabs: Boolean = false,
     /** Haptic feedback on taps, buttons, toggles and gestures (Settings toggle). */
@@ -290,15 +286,10 @@ class ThemeRepository @Inject constructor(
         }
         // The cover owns the palette while there is one: blended 40% into the
         // wallpaper theme and muted, every song ended up the same generic tint.
-        val (rawDarkScheme, lightScheme) = if (nowPlayingActive) {
+        val (darkScheme, lightScheme) = if (nowPlayingActive) {
             Md3SchemeBuilder.buildArtworkSchemes(nowPlaying!!.seed, amoled = isAmoled, useLegacyColors = useLegacy)
         } else {
             baseDark to baseLight
-        }
-        val darkScheme = if (prefs.neutralOled) {
-            Md3SchemeBuilder.applyNeutralOledTheme(rawDarkScheme)
-        } else {
-            rawDarkScheme
         }
         ThemeUiState(
             darkColorScheme = darkScheme,
@@ -306,16 +297,12 @@ class ThemeRepository @Inject constructor(
             themeMode = prefs.themeMode,
             colorScheme = darkScheme,
             amoled = isAmoled,
-            neutralOled = prefs.neutralOled,
             mode = prefs.accentMode,
             accentColorHex = if (isLastWave) "#C9FB00" else prefs.accentColor,
             useCustomFont = misc.useCustomFont,
             appFont = misc.appFont,
             useBoldFont = misc.useBoldFont,
             liquidGlass = isGlass,
-            glassBlurScale = prefs.glassBlurScale,
-            glassAlphaScale = prefs.glassAlphaScale,
-            glassFlatFallback = prefs.glassFlatFallback,
             md3NavBar = prefs.md3NavBar,
             hideNavTabs = prefs.hideNavTabs,
             uiHaptics = prefs.uiHaptics,
@@ -390,8 +377,6 @@ class ThemeRepository @Inject constructor(
     }
 
     suspend fun setAmoled(enabled: Boolean) = themePreferences.setAmoled(enabled)
-    suspend fun setNeutralOled(enabled: Boolean) = themePreferences.setNeutralOled(enabled)
-    suspend fun setGlassFlatFallback(enabled: Boolean) = themePreferences.setGlassTuning(1.0f, 1.0f, enabled)
 
     suspend fun setLiquidGlass(enabled: Boolean) = themePreferences.setLiquidGlass(enabled)
 
