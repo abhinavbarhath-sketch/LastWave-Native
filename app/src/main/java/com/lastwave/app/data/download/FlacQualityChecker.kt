@@ -237,7 +237,7 @@ object FlacQualityChecker {
                 uri != null -> context.contentResolver.openInputStream(uri)?.use { sha256Hex(it) }
                 else -> ""
             }
-        }.getOrDefault("")
+        }.getOrNull().orEmpty()
 
         if (streamInfo == null) {
             return FlacQualityReport(

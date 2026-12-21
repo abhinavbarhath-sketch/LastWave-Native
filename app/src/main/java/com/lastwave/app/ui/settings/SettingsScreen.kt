@@ -1937,19 +1937,6 @@ fun SettingsScreen(
                                 isHighlighted = (highlightedSettingId == "audio.download_lyrics"),
                             )
                         }
-                        add { position ->
-                            SettingsToggleCard(
-                                icon = Icons.Rounded.Verified,
-                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                title = "Auto-check downloaded FLAC quality",
-                                subtitle = "Check FLAC metadata & high-frequency cutoff offline after download",
-                                checked = misc.autoCheckFlacQuality,
-                                onCheckedChange = viewModel::setAutoCheckFlacQuality,
-                                position = position,
-                                isHighlighted = (highlightedSettingId == "audio.auto_check_flac"),
-                            )
-                        }
                     }
                 }
             }

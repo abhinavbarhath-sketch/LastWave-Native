@@ -1820,6 +1820,36 @@ class TrackDownloadManager internal constructor(
                     totalBytesRecorded = totalBytesRecorded,
                     notifId = notifId,
                 )
+                if (isBestAvailableRequested && resolvedQualityTier != null && resolvedQualityTier != LosslessMusicApi.QUALITY_MAX_HI_RES) {
+                    _qualityNotices.tryEmit("$finalTitle: downloaded best available ($formatBadge)")
+                } else if (isBestAvailableRequested && !isLossless && !isYouTubeRequested) {
+                    _qualityNotices.tryEmit("$finalTitle: fell back to $formatBadge")
+                }
+                val redownloadBaseline = pendingRedownloadBaselines.remove(key)
+                if ((misc.autoCheckFlacQuality || redownloadBaseline != null) &&
+                    isLossless &&
+                    finalPath.endsWith(".flac", ignoreCase = true)
+                ) {
+                    applicationScope.launch(Dispatchers.IO) {
+                        val report = FlacQualityChecker.analyzeFile(context, finalKey, finalPath, uri?.toString())
+                        flacQualityCheckStore?.saveReport(
+                            report = report,
+                            previousRedownloadHash = redownloadBaseline?.first,
+                        )
+                        if (redownloadBaseline != null) {
+                            if (RedownloadLoopGuard.isSameSourceFileAfterRedownload(
+                                    previousHash = redownloadBaseline.first,
+                                    previousCutoffKhz = redownloadBaseline.second,
+                                    newReport = report,
+                                )
+                            ) {
+                                _qualityNotices.tryEmit("$finalTitle: source only provides the same file (${report.badgeLabel()})")
+                            } else if (report.verdict == FlacVerdict.VERIFIED_LOSSLESS) {
+                                _qualityNotices.tryEmit("$finalTitle: redownload verified lossless")
+                            }
+                        }
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 // Cancelled by user — clean up partial file
                 destinationUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
@@ -2060,36 +2090,6 @@ class TrackDownloadManager internal constructor(
         )
         downloadedTrackDao.insert(entity)
         unhideFromHistory(entity)
-        if (isBestAvailableRequested && resolvedQualityTier != null && resolvedQualityTier != LosslessMusicApi.QUALITY_MAX_HI_RES) {
-            _qualityNotices.tryEmit("$finalTitle: downloaded best available (${entity.formatBadge})")
-        } else if (isBestAvailableRequested && !entity.isLossless && !isYouTubeRequested) {
-            _qualityNotices.tryEmit("$finalTitle: fell back to ${entity.formatBadge}")
-        }
-        val redownloadBaseline = pendingRedownloadBaselines.remove(key)
-        if ((misc.autoCheckFlacQuality || redownloadBaseline != null) &&
-            entity.isLossless &&
-            entity.filePath.endsWith(".flac", ignoreCase = true)
-        ) {
-            applicationScope.launch(Dispatchers.IO) {
-                val report = FlacQualityChecker.analyzeFile(context, key, entity.filePath, entity.mediaStoreUri)
-                flacQualityCheckStore?.saveReport(
-                    report = report,
-                    previousRedownloadHash = redownloadBaseline?.first,
-                )
-                if (redownloadBaseline != null) {
-                    if (RedownloadLoopGuard.isSameSourceFileAfterRedownload(
-                            previousHash = redownloadBaseline.first,
-                            previousCutoffKhz = redownloadBaseline.second,
-                            newReport = report,
-                        )
-                    ) {
-                        _qualityNotices.tryEmit("$finalTitle: source only provides the same file (${report.badgeLabel()})")
-                    } else if (report.verdict == FlacVerdict.VERIFIED_LOSSLESS) {
-                        _qualityNotices.tryEmit("$finalTitle: redownload verified lossless")
-                    }
-                }
-            }
-        }
 
         val drm = moduleDescriptor?.drm
         if (moduleDescriptor != null && drm != null && transcodedFlac == null && !moduleClear) {
