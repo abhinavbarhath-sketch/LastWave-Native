@@ -1708,6 +1708,7 @@ private fun NativeTrackRow(
         modifier = modifier,
         // Off while selecting songs.
         queueTrack = if (selected != null) null else ({ track.toPlayableTrack() }),
+        badgeArtist = track.artist.takeIf { selected == null },
         leading = {
             Box(modifier = Modifier.size(52.dp)) {
                 ArtworkImage(

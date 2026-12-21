@@ -892,6 +892,7 @@ fun FeedScreen(
                                     onLongClick = { miniTrayTrack = trackTray(track, "Music", viewModel::playTrack) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 1.5.dp),
+                                    badgeArtist = track.artist,
                                     queueTrack = { track.toPlayableTrack() },
                                     leading = {
                                         ArtworkImage(

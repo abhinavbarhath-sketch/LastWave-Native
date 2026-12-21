@@ -136,6 +136,8 @@ import com.lastwave.app.data.repository.HomeAlbum
 import com.lastwave.app.data.repository.HomeArtistItem
 import com.lastwave.app.data.repository.HomeSortMode
 import com.lastwave.app.data.repository.HomeTrack
+import com.lastwave.app.data.repository.SongPopularity
+import com.lastwave.app.data.repository.SongStatsSnapshot
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -154,6 +156,12 @@ internal fun TrackRow(
     onMenuClick: () -> Unit,
 ) {
     val isNowPlaying = track.isNowPlaying
+    // HomeTrack already carries its play count, so the popularity chip needs
+    // no lookup. Computed here (not in the title Column) because the trailing
+    // count pill below must give way to it — a row never carries two badges.
+    val inlineBadge = androidx.compose.runtime.remember(track.playCount) {
+        SongPopularity.inlineBadge(SongStatsSnapshot(userPlays = track.playCount.toLong()))
+    }
     val secondaryTextColor =
         if (isNowPlaying) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
         else MaterialTheme.colorScheme.onSurfaceVariant
@@ -213,13 +221,25 @@ internal fun TrackRow(
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    track.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        track.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (inlineBadge != null) {
+                        com.lastwave.app.ui.common.SongAchievementChip(
+                            achievement = inlineBadge,
+                            userPlays = track.playCount.toLong(),
+                        )
+                    }
+                }
                 val displayArtist = com.lastwave.app.util.ArtistHelper.primaryArtist(track.artist)
                 if (displayArtist.isNotBlank()) {
                     Spacer(Modifier.height(2.dp))
@@ -282,7 +302,7 @@ internal fun TrackRow(
                     }
                 }
             }
-            if (badge != null) {
+            if (badge != null && inlineBadge == null) {
                 Surface(shape = BadgePillShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Text(
                         badge,

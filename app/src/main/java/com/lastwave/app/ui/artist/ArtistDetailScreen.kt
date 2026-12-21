@@ -689,6 +689,7 @@ fun ArtistDetailScreen(
                                             viewModel.playAll(startIndex = fullIndex)
                                         },
                                         modifier = Modifier.fillMaxWidth(),
+                                        badgeArtist = track.artist.ifBlank { data.name },
                                         queueTrack = { track },
                                         leading = {
                                             Box(

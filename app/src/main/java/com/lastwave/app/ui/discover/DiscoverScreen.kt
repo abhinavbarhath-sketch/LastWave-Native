@@ -312,6 +312,7 @@ private fun DiscoverCard(
         onClick = onPlay,
         onLongClick = onLongClick,
         modifier = modifier,
+        badgeArtist = track.artist,
         queueTrack = { track.toPlayableTrack() },
         leading = {
             Box(modifier = Modifier.size(52.dp)) {
