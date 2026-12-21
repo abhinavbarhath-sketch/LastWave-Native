@@ -692,6 +692,15 @@ class PlaylistViewModel @Inject constructor(
             _uiState.update { it.copy(toastMessage = "Reorder works for local playlists") }
             return
         }
+        // Synchronously update UI state so Compose never recomposes with the stale
+        // pre-drag order on drop while Room writes asynchronously.
+        _uiState.update { current ->
+            val updatedDetail = current.detailPlaylist?.takeIf { it.id == playlistId }?.copy(tracks = orderedTracks)
+            current.copy(
+                detailPlaylist = updatedDetail ?: current.detailPlaylist,
+                playlists = current.playlists.map { if (it.id == playlistId) it.copy(tracks = orderedTracks) else it },
+            )
+        }
         viewModelScope.launch {
             withContext(NonCancellable) {
                 try {

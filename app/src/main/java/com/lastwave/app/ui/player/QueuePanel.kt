@@ -22,6 +22,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import com.lastwave.app.ui.common.PredictiveBackScreen
 import com.lastwave.app.playback.haptics.MusicHapticsConfig
 import com.lastwave.app.playback.haptics.MusicHapticsEngineMode
@@ -336,25 +338,10 @@ internal fun QueuePanel(
     val listState = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    var draggingKey by remember { mutableStateOf<String?>(null) }
-    var draggingIndex by remember { mutableIntStateOf(-1) }
-    var dragStartIndex by remember { mutableIntStateOf(-1) }
     var isDraggingQueue by remember { mutableStateOf(false) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var dragStartOffsetY by remember { mutableFloatStateOf(0f) }
-    var dragEntries by remember { mutableStateOf<List<QueueDisplayEntry>?>(null) }
-    var pendingDropEntries by remember { mutableStateOf<List<QueueDisplayEntry>?>(null) }
-    var menuIndex by remember { mutableStateOf<Int?>(null) }
-    var showClearQueueDialog by remember { mutableStateOf(false) }
-    var showSaveQueueDialog by remember { mutableStateOf(false) }
-    var edgeScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    fun cancelEdgeScroll() {
-        edgeScrollJob?.cancel()
-        edgeScrollJob = null
-    }
-    DisposableEffect(Unit) {
-        onDispose { cancelEdgeScroll() }
-    }
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
+    var localEntries by remember { mutableStateOf<List<QueueDisplayEntry>>(emptyList()) }
+    var pendingDropKeys by remember { mutableStateOf<List<String>?>(null) }
 
     // Stable keys so animateItem() can animate moves instead of treating
     // every shifted row as a new item. Duplicates get occurrence suffixes.
@@ -368,62 +355,37 @@ internal fun QueuePanel(
             QueueDisplayEntry(key = "$base#$n", track = item, originalIndex = index)
         }
     }
-    val renderedEntries = dragEntries ?: pendingDropEntries ?: baseEntries
+    LaunchedEffect(baseEntries, isDraggingQueue, pendingDropKeys) {
+        if (isDraggingQueue) return@LaunchedEffect
+        val pending = pendingDropKeys
+        if (pending != null) {
+            if (baseEntries.map { it.key } == pending) {
+                pendingDropKeys = null
+                localEntries = baseEntries
+            } else {
+                kotlinx.coroutines.delay(1_200L)
+                pendingDropKeys = null
+                localEntries = baseEntries
+            }
+        } else {
+            localEntries = baseEntries
+        }
+    }
+    val renderedEntries = if (localEntries.isEmpty() && !isDraggingQueue && pendingDropKeys == null) baseEntries else localEntries
     val queueKeys = remember(renderedEntries) { renderedEntries.map { it.key } }
-    val currentBaseEntries by rememberUpdatedState(baseEntries)
     val currentRenderedEntries by rememberUpdatedState(renderedEntries)
     val currentQueue by rememberUpdatedState(state.queue)
     val displayNumbers = remember(state.queue, state.shuffleEnabled) { player.queueDisplayNumbers() }
     val currentQueueKeys by rememberUpdatedState(queueKeys)
-    fun moveDraggedItem() {
-        val key = draggingKey ?: return
+    val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
         val entries = currentRenderedEntries
-        val source = entries.indexOfFirst { it.key == key }
-        val visible = listState.layoutInfo.visibleItemsInfo
-        val draggedInfo = visible.firstOrNull { it.key == key } ?: return
-        // Wait for both composition and layout to acknowledge the last move; otherwise
-        // another pointer/scroll callback can move the neighbor now at the old index.
-        if (source !in entries.indices || source != draggingIndex || draggedInfo.index != source) return
-        val center = dragStartOffsetY + dragOffsetY + draggedInfo.size / 2f
-        val target = visible.firstOrNull { info ->
-            info.index != source && info.index in entries.indices &&
-                center >= info.offset && center <= info.offset + info.size &&
-                (if (info.index > source) center > info.offset + info.size / 2f
-                else center < info.offset + info.size / 2f)
-        } ?: return
-        // Keep the viewport fixed when the first visible song changes index.
-        listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-        draggingIndex = target.index
-        dragEntries = entries.toMutableList().apply {
-            add(target.index, removeAt(source))
-        }
-        runCatching { haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
-    }
-    // Keep pendingDropEntries visible until state.queue catches up to the committed order.
-    LaunchedEffect(baseEntries, pendingDropEntries) {
-        val pending = pendingDropEntries ?: return@LaunchedEffect
-        if (baseEntries.map { it.key } == pending.map { it.key }) {
-            pendingDropEntries = null
-        } else {
-            kotlinx.coroutines.delay(1_200L)
-            pendingDropEntries = null
-        }
-    }
-    // Abort a stale drag only if the underlying queue membership changes
-    // underneath us (track ended/removed, clear-upcoming, fresh playQueue).
-    // Incoming StateFlow updates while dragging do not overwrite dragEntries.
-    LaunchedEffect(baseEntries) {
-        if (!isDraggingQueue) return@LaunchedEffect
-        val key = draggingKey ?: return@LaunchedEffect
-        val baseKeys = baseEntries.map { it.key }
-        if (key !in baseKeys || baseEntries.size != (dragEntries?.size ?: baseEntries.size)) {
-            cancelEdgeScroll()
-            isDraggingQueue = false
-            draggingKey = null
-            draggingIndex = -1
-            dragStartIndex = -1
-            dragOffsetY = 0f
-            dragEntries = null
+        val fromIdx = from.index
+        val toIdx = to.index
+        if (fromIdx in entries.indices && toIdx in entries.indices && fromIdx != toIdx) {
+            localEntries = entries.toMutableList().apply {
+                add(toIdx, removeAt(fromIdx))
+            }
+            runCatching { haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
         }
     }
     // Follow the now-playing song in long queues: auto-scroll on every track
@@ -433,8 +395,11 @@ internal fun QueuePanel(
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) userScrollHoldUntil = System.currentTimeMillis() + 3_000L
     }
+    var menuIndex by remember { mutableStateOf<Int?>(null) }
+    var showClearQueueDialog by remember { mutableStateOf(false) }
+    var showSaveQueueDialog by remember { mutableStateOf(false) }
     LaunchedEffect(state.currentIndex, state.queue.size) {
-        if (draggingKey != null || state.queue.isEmpty()) return@LaunchedEffect
+        if (isDraggingQueue || state.queue.isEmpty()) return@LaunchedEffect
         if (System.currentTimeMillis() < userScrollHoldUntil) return@LaunchedEffect
         val target = state.currentIndex.coerceIn(0, state.queue.size - 1)
         runCatching { listState.animateScrollToItem(target) }
@@ -579,39 +544,6 @@ internal fun QueuePanel(
                 val currentIndex by rememberUpdatedState(index)
                 val isCurrent = entry.originalIndex == state.currentIndex
                 val stableKey = entry.key
-                val isDragging = stableKey == draggingKey
-                val dragTranslationY by remember(stableKey) {
-                    derivedStateOf {
-                        if (stableKey == draggingKey) {
-                            dragStartOffsetY + dragOffsetY - (listState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.key == stableKey }?.offset ?: dragStartOffsetY.toInt())
-                        } else 0f
-                    }
-                }
-                val rowOffsetY = remember(stableKey) { Animatable(0f) }
-                fun finishDrag(commit: Boolean) {
-                    cancelEdgeScroll()
-                    val offset = dragTranslationY
-                    val fromIdx = dragStartIndex
-                    val toIdx = dragEntries?.indexOfFirst { it.key == stableKey } ?: -1
-                    val preview = dragEntries
-                    isDraggingQueue = false
-                    if (commit && fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
-                        pendingDropEntries = preview
-                        player.moveQueueItem(fromIdx, toIdx)
-                    } else {
-                        pendingDropEntries = null
-                    }
-                    dragEntries = null
-                    dragStartIndex = -1
-                    draggingIndex = -1
-                    scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                        rowOffsetY.snapTo(offset)
-                        draggingKey = null
-                        dragOffsetY = 0f
-                        rowOffsetY.animateTo(0f, ExpressiveMotion.effectsDefault())
-                    }
-                }
                 val position = groupPositionFor(index, renderedEntries.size)
                 val itemShape = groupShape(position)
 
@@ -639,26 +571,24 @@ internal fun QueuePanel(
                     }
                 )
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .zIndex(if (isDragging || rowOffsetY.value != 0f) 10f else 0f)
-                        .animateItem(
-                            fadeInSpec = null,
-                            fadeOutSpec = null,
-                            placementSpec = if (isDragging) null else ExpressiveMotion.effectsDefault(),
-                        )
-                        .graphicsLayer {
-                            // Compensate the new layout origin immediately, without an animation frame of lag.
-                            translationY = if (isDragging) dragTranslationY else rowOffsetY.value
-                            shadowElevation = if (isDragging) 18f else 0f
-                            alpha = if (isDragging) 0.96f else 1f
-                        },
-                ) {
-                    androidx.compose.material3.SwipeToDismissBox(
-                        state = dismissState,
-                        enableDismissFromStartToEnd = draggingKey == null,
-                        enableDismissFromEndToStart = !isQueueLocked && draggingKey == null,
+                ReorderableItem(
+                    reorderableState,
+                    key = stableKey,
+                    enabled = !isQueueLocked,
+                ) { isDragging ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(if (isDragging) 10f else 0f)
+                            .graphicsLayer {
+                                shadowElevation = if (isDragging) 18f else 0f
+                                alpha = if (isDragging) 0.96f else 1f
+                            },
+                    ) {
+                        androidx.compose.material3.SwipeToDismissBox(
+                            state = dismissState,
+                            enableDismissFromStartToEnd = !isDragging && !isDraggingQueue,
+                            enableDismissFromEndToStart = !isQueueLocked && !isDragging && !isDraggingQueue,
                         modifier = Modifier.fillMaxWidth(),
                         backgroundContent = {
                             if (dismissState.dismissDirection == androidx.compose.material3.SwipeToDismissBoxValue.StartToEnd) {
@@ -759,70 +689,36 @@ internal fun QueuePanel(
                                                     else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
                                                 )
                                                 .padding(8.dp)
-                                                .pointerInput(stableKey) {
-                                                    detectDragGestures(
-                                                        onDragStart = {
-                                                            val info = listState.layoutInfo.visibleItemsInfo
-                                                                .firstOrNull { it.key == stableKey } ?: return@detectDragGestures
-                                                            val snapshotEntries = pendingDropEntries ?: currentBaseEntries
-                                                            val startIdx = snapshotEntries.indexOfFirst { it.key == stableKey }
-                                                            if (startIdx < 0) return@detectDragGestures
-                                                            pendingDropEntries = null
-                                                            dragEntries = snapshotEntries
-                                                            isDraggingQueue = true
-                                                            draggingKey = stableKey
-                                                            dragStartIndex = startIdx
-                                                            draggingIndex = startIdx
-                                                            dragStartOffsetY = info.offset + rowOffsetY.value
-                                                            dragOffsetY = 0f
-                                                            cancelEdgeScroll()
-                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        },
-                                                        onDragEnd = { finishDrag(commit = true) },
-                                                        onDragCancel = { finishDrag(commit = false) },
-                                                        onDrag = { change, dragAmount ->
-                                                            change.consume()
-                                                            if (draggingKey != stableKey) return@detectDragGestures
-                                                            dragOffsetY += dragAmount.y
-                                                            moveDraggedItem()
-                                                            val layoutInfo = listState.layoutInfo
-                                                            val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == stableKey }
-                                                                ?: return@detectDragGestures
-                                                            val draggedCenter = dragStartOffsetY + dragOffsetY + draggedInfo.size / 2f
-
-                                                            val viewportStart = runCatching { layoutInfo.viewportStartOffset }.getOrDefault(0)
-                                                            val viewportEnd = runCatching { layoutInfo.viewportEndOffset }.getOrDefault(0)
-                                                            if (viewportEnd <= viewportStart) {
-                                                                cancelEdgeScroll()
-                                                                return@detectDragGestures
-                                                            }
-                                                            val edgeZone = 180
-                                                            val direction = when {
-                                                                draggedCenter < viewportStart + edgeZone -> -1f
-                                                                draggedCenter > viewportEnd - edgeZone -> 1f
-                                                                else -> 0f
-                                                            }
-                                                            if (direction == 0f) {
-                                                                cancelEdgeScroll()
-                                                            } else if (edgeScrollJob?.isActive != true) {
-                                                                edgeScrollJob = scope.launch {
-                                                                    while (isActive) {
-                                                                        androidx.compose.runtime.withFrameNanos { }
-                                                                        val scrolled = listState.scrollBy(direction * 10f)
-                                                                        moveDraggedItem()
-                                                                        if (scrolled == 0f) break
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                    )
-                                                },
+                                                .draggableHandle(
+                                                    enabled = !isQueueLocked,
+                                                    onDragStarted = {
+                                                        val snapshot = currentRenderedEntries
+                                                        val idx = snapshot.indexOfFirst { it.key == stableKey }
+                                                        localEntries = snapshot
+                                                        isDraggingQueue = true
+                                                        dragStartIndex = idx
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    },
+                                                    onDragStopped = {
+                                                        val fromIdx = dragStartIndex
+                                                        val toIdx = localEntries.indexOfFirst { it.key == stableKey }
+                                                        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                                            pendingDropKeys = localEntries.map { it.key }
+                                                            player.moveQueueItem(fromIdx, toIdx)
+                                                        } else {
+                                                            pendingDropKeys = null
+                                                        }
+                                                        isDraggingQueue = false
+                                                        dragStartIndex = -1
+                                                    },
+                                                ),
                                         )
                                     }
                                 }
                             }
                         }
                     )
+                    }
                 }
             }
             item { Spacer(Modifier.height(12.dp)) }
