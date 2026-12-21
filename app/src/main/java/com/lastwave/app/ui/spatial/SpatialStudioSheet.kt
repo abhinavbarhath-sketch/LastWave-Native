@@ -245,7 +245,7 @@ fun SpatialStudioScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // Component 1: Interactive 3D Polar Dome Viewport
             item(key = "dome") {
@@ -344,34 +344,32 @@ fun SpatialStudioScreen(
                             }
                         }
 
-                        // Top-right CPU + GR
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            tonalElevation = 2.dp,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(12.dp),
-                        ) {
-                            Text(
-                                text = "GR -${"%.1f".format(telemetry.limiterGrDb)}dB • CPU ${"%.1f".format(telemetry.cpuLoadPercent)}%",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
                     }
                 }
             }
 
-            // Component 2A: Always-Visible Quick Control Strip
-            item(key = "quick_strip") {
-                Surface(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
+            // Limiter/CPU caption: flat row under the dome, cannot collide with the coords chip
+            item(key = "telemetry_caption") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "GR -${"%.1f".format(telemetry.limiterGrDb)} dB",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "CPU ${"%.1f".format(telemetry.cpuLoadPercent)}%",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Component 2A: Always-Visible Quick Control Strip (flat section, no card)
+            item(key = "quick_strip") {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -442,7 +440,6 @@ fun SpatialStudioScreen(
                             )
                         }
                     }
-                }
             }
 
             // Component 2B: 5-Tab Precision Studio Drawer
@@ -470,12 +467,7 @@ fun SpatialStudioScreen(
             }
 
             item(key = "tab_content") {
-                Surface(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         AnimatedContent(
                             targetState = selectedTab,
                             transitionSpec = {
@@ -531,7 +523,6 @@ fun SpatialStudioScreen(
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -876,7 +867,7 @@ private fun PolarDomeCanvas(
             val pt = project(deg.toFloat(), 0f, 1.0f)
             if (deg == 0) ringPath.moveTo(pt.x, pt.y) else ringPath.lineTo(pt.x, pt.y)
         }
-        drawPath(ringPath, hairline, style = Stroke(width = 2f))
+        drawPath(ringPath, hairline, style = Stroke(width = 1.5f))
         // Latitude rings give the dome its spherical depth
         for ((el, rN) in listOf(35f to 0.82f, 65f to 0.42f)) {
             val latPath = Path()
@@ -884,7 +875,7 @@ private fun PolarDomeCanvas(
                 val pt = project(deg.toFloat(), el, rN)
                 if (deg == 0) latPath.moveTo(pt.x, pt.y) else latPath.lineTo(pt.x, pt.y)
             }
-            drawPath(latPath, hairline.copy(alpha = 0.55f), style = Stroke(width = 1.2f))
+            drawPath(latPath, hairline.copy(alpha = 0.35f), style = Stroke(width = 1.2f))
         }
 
         if (roomPreset != RoomPresetId.NONE) {
@@ -908,7 +899,7 @@ private fun PolarDomeCanvas(
                 val (t1, p1, r1) = trail[i]
                 val alpha = i.toFloat() / trail.size.toFloat()
                 drawLine(
-                    color = primary.copy(alpha = alpha * 0.45f),
+                    color = primary.copy(alpha = alpha * 0.28f),
                     start = project(t0, p0, (r0 / 1.5f).coerceIn(0.3f, 1.3f)),
                     end = project(t1, p1, (r1 / 1.5f).coerceIn(0.3f, 1.3f)),
                     strokeWidth = 2.5f,
