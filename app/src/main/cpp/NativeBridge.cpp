@@ -658,3 +658,36 @@ Java_com_lastwave_app_playback_NativeAudioEngine_nativeGetSpatialTelemetry(
     env->SetFloatArrayRegion(outArray, 0, 15, buf.data());
     return JNI_TRUE;
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetMasteringConfig(
+    JNIEnv*,
+    jobject,
+    jboolean enabled,
+    jfloat replayGainDb,
+    jboolean headroomPadEnabled,
+    jfloat subBassExciterAmount,
+    jboolean multibandEnabled,
+    jfloat multibandAmount,
+    jboolean stereoWidenerEnabled,
+    jfloat stereoWidth,
+    jboolean tubeSaturationEnabled,
+    jfloat tubeDrive,
+    jboolean roomReverbEnabled,
+    jfloat roomMix,
+    jboolean truePeakLimiterEnabled) {
+    lastwave::audio::DspProcessor::broadcastMasteringConfig(
+        enabled == JNI_TRUE,
+        replayGainDb,
+        headroomPadEnabled == JNI_TRUE,
+        subBassExciterAmount,
+        multibandEnabled == JNI_TRUE,
+        multibandAmount,
+        stereoWidenerEnabled == JNI_TRUE,
+        stereoWidth,
+        tubeSaturationEnabled == JNI_TRUE,
+        tubeDrive,
+        roomReverbEnabled == JNI_TRUE,
+        roomMix,
+        truePeakLimiterEnabled == JNI_TRUE);
+}

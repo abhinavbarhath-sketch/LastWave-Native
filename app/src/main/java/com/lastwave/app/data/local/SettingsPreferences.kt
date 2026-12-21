@@ -326,6 +326,16 @@ data class MiscSettings(
     val downloadLyrics: Boolean = true,
     /** When true, runs an offline FLAC STREAMINFO & spectral roll-off check after a FLAC download finishes. */
     val autoCheckFlacQuality: Boolean = true,
+    /** When true (opt-in, OFF by default), checks for lossless upgrades on lower-quality downloads. */
+    val autoUpgradeLosslessDownloads: Boolean = false,
+    /** Opt-in 8D/binaural spatializer configuration (OFF by default). */
+    val spatialEnabled: Boolean = false,
+    val spatialTrajectoryMode: Int = 1,
+    val spatialSpeedHz: Float = 0.12f,
+    val spatialHeadTrackingEnabled: Boolean = false,
+    val spatialBassMonoHz: Int = 120,
+    val spatialAutoPhaseGuard: Boolean = true,
+    val spatialCustomSofaName: String? = null,
     /** When true, automatically downloads played songs that are in Liked Songs. */
     val autoSaveLikedOnPlay: Boolean = false,
     /** Quality preset for auto-saved Liked Songs (-3 matches playing quality, else concrete tier). */
@@ -654,6 +664,14 @@ class SettingsPreferences @Inject constructor(
         val USE_LEGACY_TRACK_MENU = booleanPreferencesKey("lw_use_legacy_track_menu")
         val USE_MENU_BLUR = booleanPreferencesKey("lw_use_menu_blur")
         val AUTO_CHECK_FLAC_QUALITY = booleanPreferencesKey("lw_auto_check_flac_quality")
+        val AUTO_UPGRADE_LOSSLESS_DOWNLOADS = booleanPreferencesKey("lw_auto_upgrade_lossless_downloads")
+        val SPATIAL_ENABLED = booleanPreferencesKey("lw_spatial_enabled")
+        val SPATIAL_TRAJECTORY_MODE = intPreferencesKey("lw_spatial_trajectory_mode")
+        val SPATIAL_SPEED_HZ = floatPreferencesKey("lw_spatial_speed_hz")
+        val SPATIAL_HEAD_TRACKING = booleanPreferencesKey("lw_spatial_head_tracking")
+        val SPATIAL_BASS_MONO_HZ = intPreferencesKey("lw_spatial_bass_mono_hz")
+        val SPATIAL_AUTO_PHASE_GUARD = booleanPreferencesKey("lw_spatial_auto_phase_guard")
+        val SPATIAL_CUSTOM_SOFA_NAME = stringPreferencesKey("lw_spatial_custom_sofa_name")
     }
 
     val settings: Flow<MiscSettings> = dataStore.data
@@ -754,6 +772,14 @@ class SettingsPreferences @Inject constructor(
                 translationLanguage = p.readSafely(Keys.TRANSLATION_LANGUAGE)?.trim().orEmpty(),
                 downloadLyrics = p.readSafely(Keys.DOWNLOAD_LYRICS) ?: true,
                 autoCheckFlacQuality = p.readSafely(Keys.AUTO_CHECK_FLAC_QUALITY) ?: true,
+                autoUpgradeLosslessDownloads = p.readSafely(Keys.AUTO_UPGRADE_LOSSLESS_DOWNLOADS) ?: false,
+                spatialEnabled = p.readSafely(Keys.SPATIAL_ENABLED) ?: false,
+                spatialTrajectoryMode = p.readSafely(Keys.SPATIAL_TRAJECTORY_MODE) ?: 1,
+                spatialSpeedHz = (p.readSafely(Keys.SPATIAL_SPEED_HZ) ?: 0.12f).coerceIn(0.03f, 0.45f),
+                spatialHeadTrackingEnabled = p.readSafely(Keys.SPATIAL_HEAD_TRACKING) ?: false,
+                spatialBassMonoHz = p.readSafely(Keys.SPATIAL_BASS_MONO_HZ) ?: 120,
+                spatialAutoPhaseGuard = p.readSafely(Keys.SPATIAL_AUTO_PHASE_GUARD) ?: true,
+                spatialCustomSofaName = p.readSafely(Keys.SPATIAL_CUSTOM_SOFA_NAME)?.takeIf { it.isNotBlank() },
                 autoSaveLikedOnPlay = p.readSafely(Keys.AUTO_SAVE_LIKED_ON_PLAY) ?: false,
                 autoSaveLikedQuality = p.readSafely(Keys.AUTO_SAVE_LIKED_QUALITY)
                     ?.takeIf { it in AUTO_SAVE_QUALITIES } ?: DOWNLOAD_QUALITY_MATCH_PLAYING,
@@ -1146,6 +1172,26 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setAutoCheckFlacQuality(enabled: Boolean) {
         dataStore.edit { it[Keys.AUTO_CHECK_FLAC_QUALITY] = enabled }
+    }
+
+    suspend fun setAutoUpgradeLosslessDownloads(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_UPGRADE_LOSSLESS_DOWNLOADS] = enabled }
+    }
+
+    suspend fun setSpatialConfig(config: com.lastwave.app.playback.SpatialAudioConfig) {
+        dataStore.edit {
+            it[Keys.SPATIAL_ENABLED] = config.enabled
+            it[Keys.SPATIAL_TRAJECTORY_MODE] = config.trajectoryMode
+            it[Keys.SPATIAL_SPEED_HZ] = config.speedHz.coerceIn(0.03f, 0.45f)
+            it[Keys.SPATIAL_HEAD_TRACKING] = config.headTrackingEnabled
+            it[Keys.SPATIAL_BASS_MONO_HZ] = com.lastwave.app.playback.SpatialSafetyPolicy.clampBassMonoHz(config.bassMonoHz)
+            it[Keys.SPATIAL_AUTO_PHASE_GUARD] = config.autoPhaseGuard
+            if (config.customSofaName != null) {
+                it[Keys.SPATIAL_CUSTOM_SOFA_NAME] = config.customSofaName
+            } else {
+                it.remove(Keys.SPATIAL_CUSTOM_SOFA_NAME)
+            }
+        }
     }
 
     suspend fun setAutoSaveLikedQuality(quality: Int) {

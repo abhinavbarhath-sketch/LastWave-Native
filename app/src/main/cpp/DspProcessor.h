@@ -78,6 +78,37 @@ public:
     static void broadcastClarityTrims(const float* trimsDb, std::size_t trimCount);
     static void broadcastClarityPreset(int preset);
     static void broadcastClarityAtmosBypass(bool bypass);
+
+    // 18-stage C++20 mastering chain controls (all enhancement stages OFF by default).
+    void setMasteringConfig(
+        bool enabled,
+        float replayGainDb,
+        bool headroomPadEnabled,
+        float subBassExciterAmount,
+        bool multibandEnabled,
+        float multibandAmount,
+        bool stereoWidenerEnabled,
+        float stereoWidth,
+        bool tubeSaturationEnabled,
+        float tubeDrive,
+        bool roomReverbEnabled,
+        float roomMix,
+        bool truePeakLimiterEnabled) noexcept;
+    static void broadcastMasteringConfig(
+        bool enabled,
+        float replayGainDb,
+        bool headroomPadEnabled,
+        float subBassExciterAmount,
+        bool multibandEnabled,
+        float multibandAmount,
+        bool stereoWidenerEnabled,
+        float stereoWidth,
+        bool tubeSaturationEnabled,
+        float tubeDrive,
+        bool roomReverbEnabled,
+        float roomMix,
+        bool truePeakLimiterEnabled);
+
     void process(
         float* interleaved,
         std::int32_t frameCount,
@@ -252,6 +283,45 @@ private:
     // post gain. Control-rate only, called from the coefficient tick.
     void applyClarityTrim(std::size_t stage, float trimDb) noexcept;
     spatial::SpatialDspCore& spatialCore() noexcept { return spatialCore_; }
+
+    // 18-stage mastering chain atomic parameters & pre-allocated state
+    std::atomic<bool> masteringEnabled_{false};
+    std::atomic<float> targetReplayGainDb_{0.0F};
+    std::atomic<bool> headroomPadEnabled_{false};
+    std::atomic<float> targetSubBassExciter_{0.0F};
+    std::atomic<bool> multibandEnabled_{false};
+    std::atomic<float> targetMultibandAmount_{0.25F};
+    std::atomic<bool> stereoWidenerEnabled_{false};
+    std::atomic<float> targetStereoWidth_{1.15F};
+    std::atomic<bool> tubeSaturationEnabled_{false};
+    std::atomic<float> targetTubeDrive_{0.20F};
+    std::atomic<bool> roomReverbEnabled_{false};
+    std::atomic<float> targetRoomMix_{0.12F};
+    std::atomic<bool> truePeakLimiterEnabled_{false};
+
+    float currentReplayGainLinear_{1.0F};
+    float currentHeadroomLinear_{1.0F};
+    float currentSubBassExciter_{0.0F};
+    float currentStereoWidth_{1.0F};
+    float currentTubeDrive_{0.0F};
+    float currentRoomMix_{0.0F};
+
+    // Stage 10/11/12/15 pre-allocated filters & delay lines
+    Biquad subBassLpL_{};
+    Biquad subBassLpR_{};
+    Biquad mbLowLpL_{};
+    Biquad mbLowLpR_{};
+    Biquad mbHighHpL_{};
+    Biquad mbHighHpR_{};
+    Biquad widenerHp_{};
+    std::array<float, 3> mbEnv_{};
+    std::array<float, 2> prevTpSampleL_{};
+    std::array<float, 2> prevTpSampleR_{};
+    float truePeakGain_{1.0F};
+    static constexpr std::size_t kRoomDelayLen = 4096;
+    std::array<float, kRoomDelayLen> roomDelayL_{};
+    std::array<float, kRoomDelayLen> roomDelayR_{};
+    std::size_t roomWriteIdx_{0};
 };
 
 spatial::SpatialParamBlock& sharedSpatialParams() noexcept;

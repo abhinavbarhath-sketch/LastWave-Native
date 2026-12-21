@@ -517,6 +517,29 @@ class NativeAudioEngine @Inject constructor(
         return try { nativeGetSpatialTelemetry(out) } catch (_: LinkageError) { false }
     }
 
+    fun setMasteringConfig(config: MasteringChainConfig, bitPerfectActive: Boolean) {
+        if (!nativeAvailable) return
+        val effective = MasteringChainPolicy.effectiveConfig(config, bitPerfectActive)
+        try {
+            nativeSetMasteringConfig(
+                enabled = effective.enabled,
+                replayGainDb = effective.replayGainDb,
+                headroomPadEnabled = effective.headroomPadEnabled,
+                subBassExciterAmount = effective.subBassExciterAmount,
+                multibandEnabled = effective.multibandEnabled,
+                multibandAmount = effective.multibandAmount,
+                stereoWidenerEnabled = effective.stereoWidenerEnabled,
+                stereoWidth = effective.stereoWidth,
+                tubeSaturationEnabled = effective.tubeSaturationEnabled,
+                tubeDrive = effective.tubeDrive,
+                roomReverbEnabled = effective.roomReverbEnabled,
+                roomMix = effective.roomMix,
+                truePeakLimiterEnabled = effective.truePeakLimiterEnabled,
+            )
+        } catch (_: LinkageError) {
+        }
+    }
+
     private external fun nativeSetSpatialStudioParams(
         enabled: Boolean,
         trajectoryMode: Int,
@@ -550,6 +573,21 @@ class NativeAudioEngine @Inject constructor(
     private external fun nativeLoadSofaDataset(data: ByteArray): Boolean
     private external fun nativeUnloadSofaDataset()
     private external fun nativeGetSpatialTelemetry(outArray: FloatArray): Boolean
+    private external fun nativeSetMasteringConfig(
+        enabled: Boolean,
+        replayGainDb: Float,
+        headroomPadEnabled: Boolean,
+        subBassExciterAmount: Float,
+        multibandEnabled: Boolean,
+        multibandAmount: Float,
+        stereoWidenerEnabled: Boolean,
+        stereoWidth: Float,
+        tubeSaturationEnabled: Boolean,
+        tubeDrive: Float,
+        roomReverbEnabled: Boolean,
+        roomMix: Float,
+        truePeakLimiterEnabled: Boolean,
+    )
 
     companion object {
         const val TAG = "NativeAudioEngine"

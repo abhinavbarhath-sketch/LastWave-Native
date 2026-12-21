@@ -150,6 +150,10 @@ data class SignalPathReport(
     val dspSummary: String = "Float32 / PCM",
     val fidelityScore: Int = 100,
     val dspScore: String = "—",
+    val resamplerActive: Boolean = false,
+    val tpdfDitherActive: Boolean = false,
+    val spatial8dActive: Boolean = false,
+    val masteringStages: List<MasteringStageStatus> = emptyList(),
 ) {
     companion object {
         fun initial() = SignalPathReport(
@@ -649,6 +653,16 @@ private fun finishReport(
 
     val dspScore = if (i.dspBypassEnabled && !i.crossfadeMixing && i.speed == 1f) "—" else "21"
 
+    val stages = MasteringChainPolicy.describeStages(
+        config = MasteringChainConfig(enabled = !i.dspBypassEnabled && !isBp),
+        bitPerfectActive = isBp,
+        autoEqActive = i.parametricEqActive,
+        eqActive = !i.dspBypassEnabled && !isBp,
+        spatialActive = false,
+        sourceRateHz = src,
+        outputRateHz = outRate,
+        outputBits = outBits,
+    )
     return SignalPathReport(
         checks = checks,
         bitPerfect = isBp,
@@ -680,6 +694,10 @@ private fun finishReport(
         dspSummary = dspSum,
         fidelityScore = fidelity,
         dspScore = dspScore,
+        resamplerActive = !isBp && MasteringChainPolicy.shouldResample(src, outRate),
+        tpdfDitherActive = MasteringChainPolicy.shouldApplyTpdfDither(outBits, isBp),
+        spatial8dActive = false,
+        masteringStages = stages,
     )
 }
 

@@ -386,6 +386,7 @@ class MusicPlayer @Inject constructor(
     private data class AdaptiveQualityTarget(val network: Network, val profile: Int, val quality: Int)
     @Volatile private var adaptiveTargetQuality: AdaptiveQualityTarget? = null
     private val adaptiveController = AdaptiveQualityController()
+    private val adaptiveLoadControl = AdaptiveBufferLoadControl()
     private data class MeasuredBandwidth(val network: Network?, val kbps: Int, val atMs: Long)
     @Volatile private var measuredBandwidth: MeasuredBandwidth? = null
 
@@ -1932,18 +1933,9 @@ class MusicPlayer @Inject constructor(
         }
         // The standby becomes the active player after every crossfade /
         // AutoMix / stream-upgrade swap and stays active for the following
-        // songs, so it needs the same deep buffer: the old 15-30s window ran
-        // dry on any network dip and stalled songs mid-way.
-        val baseLoadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ 45_000,
-                /* maxBufferMs = */ 120_000,
-                /* bufferForPlaybackMs = */ 250,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_500,
-            )
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(15_000, true)
-            .build()
+        // songs, so it uses the same resilient adaptive buffer: the old
+        // 15-30s window ran dry on network dips and stalled songs mid-way.
+        val baseLoadControl = adaptiveLoadControl
         var builtSink: NativeProcessingAudioSink? = null
         // One haptics analyser per player sink. It is fed from
         // NativeProcessingAudioSink.handleBuffer: Media3 1.2.1 drops custom
@@ -4835,9 +4827,9 @@ class MusicPlayer @Inject constructor(
     }
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = onMain {
         if (fromIndex == toIndex) return@onMain
-        if (isCasting) {
-            val snapshot = _state.value
-            if (fromIndex !in snapshot.queue.indices || toIndex !in snapshot.queue.indices) return@onMain
+        val snapshot = _state.value
+        if (fromIndex !in snapshot.queue.indices || toIndex !in snapshot.queue.indices) return@onMain
+        if (isCasting || !playerDelegate.isInitialized() || player.mediaItemCount == 0) {
             val queue = snapshot.queue.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
             val currentIndex = when (snapshot.currentIndex) {
                 fromIndex -> toIndex
@@ -7376,6 +7368,16 @@ class MusicPlayer @Inject constructor(
     @MainThread
     private fun considerAdaptiveNetworkQuality(route: NetworkMonitor.ActiveRoute, routeChanged: Boolean) {
         if (routeChanged) enforceProfileOnUpcoming()
+        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val batterySaver = powerManager?.isPowerSaveMode == true
+        val netProfile = AdaptiveProfileSelector.selectProfile(
+            isConnected = route.network != null,
+            isCellular = route.isCellular,
+            isUnmetered = route.isUnmetered,
+            bandwidthKbps = adaptiveBandwidthKbps(route),
+            batterySaver = batterySaver,
+        )
+        adaptiveLoadControl.updateProfile(AdaptiveProfileSelector.bufferProfileFor(netProfile))
         val network = route.network ?: return
         val settings = latestPlaybackSettings
         if (isAdaptive(settings, route)) {

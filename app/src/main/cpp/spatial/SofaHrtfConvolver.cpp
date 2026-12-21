@@ -56,6 +56,10 @@ bool SofaHrtfConvolver::loadSofaBytes(const uint8_t* data, int32_t sizeBytes) no
     lastQueryTheta_ = 999.0f;
     lastQueryPhi_ = 999.0f;
     if (old != nullptr) {
+        // Control-thread only: wait for any in-flight audio callback to finish
+        // reading the previous handle before closing it (audio thread never locks).
+        while (audioInUse_.load(std::memory_order_acquire) > 0) {
+        }
         mysofa_close(old);
     }
     return true;
@@ -67,6 +71,8 @@ void SofaHrtfConvolver::unloadSofa() noexcept {
     irLen_.store(0, std::memory_order_release);
     gridCount_.store(0, std::memory_order_release);
     if (old != nullptr) {
+        while (audioInUse_.load(std::memory_order_acquire) > 0) {
+        }
         mysofa_close(old);
     }
 }
@@ -104,8 +110,12 @@ bool SofaHrtfConvolver::processBinaural(
     float phiDeg,
     float& outL,
     float& outR) noexcept {
+    audioInUse_.fetch_add(1, std::memory_order_acq_rel);
     MYSOFA_EASY* h = activeHandle_.load(std::memory_order_acquire);
-    if (h == nullptr) return false;
+    if (h == nullptr) {
+        audioInUse_.fetch_sub(1, std::memory_order_release);
+        return false;
+    }
 
     if (queryCooldown_ > 0) {
         --queryCooldown_;
@@ -149,6 +159,7 @@ bool SofaHrtfConvolver::processBinaural(
     }
 
     writeIdx_ = (writeIdx_ + 1) & (kRingSize - 1);
+    audioInUse_.fetch_sub(1, std::memory_order_release);
     return true;
 }
 

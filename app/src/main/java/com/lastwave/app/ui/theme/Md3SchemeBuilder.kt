@@ -239,6 +239,28 @@ object Md3SchemeBuilder {
     )
 
     /**
+     * Zero-tint pure-black (#000000) Neutral OLED dark scheme with subtle
+     * neutral elevation and >= 4.5:1 text contrast.
+     */
+    fun applyNeutralOledTheme(scheme: ColorScheme): ColorScheme = scheme.copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceDim = Color.Black,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = Color(0xFF0A0A0A),
+        surfaceContainer = Color(0xFF121212),
+        surfaceContainerHigh = Color(0xFF1A1A1A),
+        surfaceContainerHighest = Color(0xFF222222),
+        surfaceVariant = Color(0xFF181818),
+        surfaceBright = Color(0xFF262626),
+        onBackground = Color(0xFFF5F5F5),
+        onSurface = Color(0xFFF5F5F5),
+        onSurfaceVariant = Color(0xFFD0D0D0),
+        outline = Color(0xFF8C8C8C),
+        outlineVariant = Color(0xFF333333),
+    )
+
+    /**
      * (dark, light) schemes for now-playing artwork using a single major dominant color.
      */
     fun buildArtworkSchemes(

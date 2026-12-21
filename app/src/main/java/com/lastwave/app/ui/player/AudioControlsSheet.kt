@@ -762,6 +762,66 @@ internal fun AudioControlsSheet(
                 }
             }
 
+            var showMasteringSheet by remember { mutableStateOf(false) }
+            var masteringConfig by remember { mutableStateOf(com.lastwave.app.playback.MasteringChainConfig()) }
+            val bitPerfectActive = player.isBitPerfectEnabled.value || player.isUsbExclusiveActive
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                onClick = { showMasteringSheet = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "18-Stage Mastering DSP",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = when {
+                                bitPerfectActive -> "Bypassed for Bit-Perfect output"
+                                masteringConfig.enabled -> "32-bit float chain active (-1.0 dBTP)"
+                                else -> "Tap to configure Dynamics, Tube & True-Peak"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = when {
+                            bitPerfectActive -> "Bit-Perfect"
+                            masteringConfig.enabled -> "Active"
+                            else -> "Off"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (masteringConfig.enabled && !bitPerfectActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (showMasteringSheet) {
+                MasteringDspSheet(
+                    config = masteringConfig,
+                    bitPerfectActive = bitPerfectActive,
+                    onConfigChange = { next ->
+                        masteringConfig = next
+                        player.nativeAudioEngine.setMasteringConfig(next, bitPerfectActive)
+                    },
+                    onDismiss = { showMasteringSheet = false },
+                )
+            }
+
             val hapticsConfig by player.hapticsController.config.collectAsStateWithLifecycle()
             val isUsbActive = player.isUsbExclusiveActive
             val isHardwareAvailable = player.hapticsController.isHardwareHapticGeneratorAvailable()

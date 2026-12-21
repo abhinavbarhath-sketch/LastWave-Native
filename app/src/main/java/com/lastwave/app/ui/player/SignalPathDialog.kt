@@ -181,6 +181,20 @@ fun SignalPathDialog(
                     Text(stringResource(R.string.sig_buffers_value, (report.appRateHz * 0.05).toInt()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     Text(stringResource(R.string.sig_latency), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.SemiBold)
                     Text("${report.outputLatencyMs * 2} ms", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    if (report.masteringStages.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        val activeCount = report.masteringStages.count { it.active }
+                        Text(
+                            text = if (report.bitPerfect) {
+                                "18-Stage Mastering: Bypassed (Bit-Perfect)"
+                            } else {
+                                "18-Stage Mastering: $activeCount/18 active · Resampler: ${if (report.resamplerActive) "Active" else "Off"} · TPDF Dither: ${if (report.tpdfDitherActive) "Single-pass" else "Off"}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
 
                 // 3. Volume Control Stage

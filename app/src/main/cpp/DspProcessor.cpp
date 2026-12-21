@@ -161,6 +161,14 @@ void DspProcessor::configure(double sampleRate) noexcept {
     monoBassFilter_ = Biquad::highPass(sampleRate_, 130.0, 0.7071067811865476);
     // 8. Harmonic air exciter: 6000 Hz highpass to isolate highs for tape-style harmonic sheen
     airExciterFilter_ = Biquad::highPass(sampleRate_, 6000.0, 0.7071067811865476);
+    // Mastering chain crossovers & widener filters
+    subBassLpL_ = Biquad::lowPass(sampleRate_, 110.0, 0.7071067811865476);
+    subBassLpR_ = Biquad::lowPass(sampleRate_, 110.0, 0.7071067811865476);
+    mbLowLpL_ = Biquad::lowPass(sampleRate_, 200.0, 0.7071067811865476);
+    mbLowLpR_ = Biquad::lowPass(sampleRate_, 200.0, 0.7071067811865476);
+    mbHighHpL_ = Biquad::highPass(sampleRate_, 3500.0, 0.7071067811865476);
+    mbHighHpR_ = Biquad::highPass(sampleRate_, 3500.0, 0.7071067811865476);
+    widenerHp_ = Biquad::highPass(sampleRate_, 250.0, 0.7071067811865476);
     crossfeed_.configure(sampleRate_, 700.0, 4.5);
     rampPerFrame_ = static_cast<float>(1.0 / (sampleRate_ * 0.050));
     equalizerGainSmoothing_ = static_cast<float>(1.0 - std::exp(
@@ -229,6 +237,20 @@ void DspProcessor::reset() noexcept {
     airDetail_.clear();
     monoBassFilter_.clear();
     airExciterFilter_.clear();
+    subBassLpL_.clear();
+    subBassLpR_.clear();
+    mbLowLpL_.clear();
+    mbLowLpR_.clear();
+    mbHighHpL_.clear();
+    mbHighHpR_.clear();
+    widenerHp_.clear();
+    mbEnv_.fill(0.0F);
+    prevTpSampleL_.fill(0.0F);
+    prevTpSampleR_.fill(0.0F);
+    truePeakGain_ = 1.0F;
+    roomDelayL_.fill(0.0F);
+    roomDelayR_.fill(0.0F);
+    roomWriteIdx_ = 0;
     crossfeed_.clear();
     for (auto& band : equalizerBands_) band.clear();
     parametricEq_.reset();
@@ -337,6 +359,61 @@ void DspProcessor::broadcastClarityAtmosBypass(bool bypass) {
     }
 }
 
+void DspProcessor::setMasteringConfig(
+    bool enabled,
+    float replayGainDb,
+    bool headroomPadEnabled,
+    float subBassExciterAmount,
+    bool multibandEnabled,
+    float multibandAmount,
+    bool stereoWidenerEnabled,
+    float stereoWidth,
+    bool tubeSaturationEnabled,
+    float tubeDrive,
+    bool roomReverbEnabled,
+    float roomMix,
+    bool truePeakLimiterEnabled) noexcept {
+    masteringEnabled_.store(enabled, std::memory_order_release);
+    targetReplayGainDb_.store(std::clamp(replayGainDb, -18.0F, 12.0F), std::memory_order_release);
+    headroomPadEnabled_.store(headroomPadEnabled, std::memory_order_release);
+    targetSubBassExciter_.store(std::clamp(subBassExciterAmount, 0.0F, 0.6F), std::memory_order_release);
+    multibandEnabled_.store(multibandEnabled, std::memory_order_release);
+    targetMultibandAmount_.store(std::clamp(multibandAmount, 0.0F, 1.0F), std::memory_order_release);
+    stereoWidenerEnabled_.store(stereoWidenerEnabled, std::memory_order_release);
+    targetStereoWidth_.store(std::clamp(stereoWidth, 0.5F, 1.6F), std::memory_order_release);
+    tubeSaturationEnabled_.store(tubeSaturationEnabled, std::memory_order_release);
+    targetTubeDrive_.store(std::clamp(tubeDrive, 0.0F, 1.0F), std::memory_order_release);
+    roomReverbEnabled_.store(roomReverbEnabled, std::memory_order_release);
+    targetRoomMix_.store(std::clamp(roomMix, 0.0F, 0.45F), std::memory_order_release);
+    truePeakLimiterEnabled_.store(truePeakLimiterEnabled, std::memory_order_release);
+}
+
+void DspProcessor::broadcastMasteringConfig(
+    bool enabled,
+    float replayGainDb,
+    bool headroomPadEnabled,
+    float subBassExciterAmount,
+    bool multibandEnabled,
+    float multibandAmount,
+    bool stereoWidenerEnabled,
+    float stereoWidth,
+    bool tubeSaturationEnabled,
+    float tubeDrive,
+    bool roomReverbEnabled,
+    float roomMix,
+    bool truePeakLimiterEnabled) {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) {
+            instance->setMasteringConfig(
+                enabled, replayGainDb, headroomPadEnabled, subBassExciterAmount,
+                multibandEnabled, multibandAmount, stereoWidenerEnabled, stereoWidth,
+                tubeSaturationEnabled, tubeDrive, roomReverbEnabled, roomMix,
+                truePeakLimiterEnabled);
+        }
+    }
+}
+
 void DspProcessor::applyClarityTrim(std::size_t stage, float trimDb) noexcept {
     const double trim = static_cast<double>(trimDb);
     switch (stage) {
@@ -426,19 +503,40 @@ void DspProcessor::process(
     // Peak protection is needed while an enhancement is active or releasing,
     // not on untouched program material. This restores a sample-transparent
     // bypass instead of permanently lowering ordinary 0 dBFS masters to -1 dB.
+    const bool masteringOn = masteringEnabled_.load(std::memory_order_acquire);
+    const bool spatialOn = sharedSpatialParams().enabled.load(std::memory_order_relaxed);
     const bool protectionRequired = peakProtectionEnabled &&
-        (enhancementTargeted || enhancementStateActive);
-    const bool controlsBypassed = !enhancementTargeted && !protectionRequired;
+        (enhancementTargeted || enhancementStateActive || masteringOn);
+    const bool controlsBypassed = !enhancementTargeted && !protectionRequired && !masteringOn && !spatialOn;
     const bool stateBypassed = currentWet_ == 0.0F &&
         activeEqualizerBands_ == 0U &&
         std::abs(currentPreampGain_ - 1.0F) < 0.00001F &&
-        std::abs(limiterGain_ - 1.0F) < 0.00001F;
+        std::abs(limiterGain_ - 1.0F) < 0.00001F &&
+        std::abs(currentReplayGainLinear_ - 1.0F) < 0.00001F &&
+        std::abs(currentHeadroomLinear_ - 1.0F) < 0.00001F;
     // With every enhancement disabled, decoded PCM stays transparent. This
     // avoids the old unconditional -1 dB attenuation and limiter/clamp pass.
     if (controlsBypassed && stateBypassed) {
         clampParametricOutput();
         return;
     }
+
+    const float targetRgLinear = masteringOn
+        ? std::pow(10.0F, targetReplayGainDb_.load(std::memory_order_relaxed) / 20.0F)
+        : 1.0F;
+    const float targetHeadroom = (masteringOn && headroomPadEnabled_.load(std::memory_order_relaxed))
+        ? 0.70794578F // -3.0 dB pre-stage headroom
+        : 1.0F;
+    const float targetSubExciter = masteringOn ? targetSubBassExciter_.load(std::memory_order_relaxed) : 0.0F;
+    const bool mbOn = masteringOn && multibandEnabled_.load(std::memory_order_relaxed);
+    const float mbAmt = targetMultibandAmount_.load(std::memory_order_relaxed);
+    const bool widenerOn = masteringOn && stereoWidenerEnabled_.load(std::memory_order_relaxed);
+    const float targetWidth = widenerOn ? targetStereoWidth_.load(std::memory_order_relaxed) : 1.0F;
+    const bool tubeOn = masteringOn && tubeSaturationEnabled_.load(std::memory_order_relaxed);
+    const float targetTube = tubeOn ? targetTubeDrive_.load(std::memory_order_relaxed) : 0.0F;
+    const bool roomOn = masteringOn && roomReverbEnabled_.load(std::memory_order_relaxed);
+    const float targetRoom = roomOn ? targetRoomMix_.load(std::memory_order_relaxed) : 0.0F;
+    const bool tpOn = masteringOn && truePeakLimiterEnabled_.load(std::memory_order_relaxed);
 
     // Once per block: an acquire load per frame is a barrier on ARM.
     const float targetClarityMix = targetClarityWet_.load(std::memory_order_acquire);
@@ -658,6 +756,114 @@ void DspProcessor::process(
             const float saturated = kSoftKneeThreshold + range * ratio;
             return x >= 0.0F ? saturated : -saturated;
         };
+
+        // Mastering Chain Stages 1, 2, 10, 11, 12, 13, 15, 18 (de-zippered per sample)
+        const float ramp = rampPerFrame_;
+        currentReplayGainLinear_ += (targetRgLinear - currentReplayGainLinear_) * ramp;
+        currentHeadroomLinear_ += (targetHeadroom - currentHeadroomLinear_) * ramp;
+        currentSubBassExciter_ += (targetSubExciter - currentSubBassExciter_) * ramp;
+        currentStereoWidth_ += (targetWidth - currentStereoWidth_) * ramp;
+        currentTubeDrive_ += (targetTube - currentTubeDrive_) * ramp;
+        currentRoomMix_ += (targetRoom - currentRoomMix_) * ramp;
+
+        outputLeft *= currentReplayGainLinear_ * currentHeadroomLinear_;
+        outputRight *= currentReplayGainLinear_ * currentHeadroomLinear_;
+
+        // Stage 10: Psychoacoustic sub-bass harmonic synthesis (< 110 Hz)
+        if (currentSubBassExciter_ > 0.0005F) {
+            const float subL = subBassLpL_.tick(outputLeft, 0);
+            const float subR = channelCount == 2 ? subBassLpR_.tick(outputRight, 1) : subL;
+            outputLeft += std::tanh(subL * 2.0F) * currentSubBassExciter_ * 0.35F;
+            outputRight += std::tanh(subR * 2.0F) * currentSubBassExciter_ * 0.35F;
+        }
+
+        // Stage 11: 3-Band Multiband Soft Compressor (Low < 200 Hz, Mid, High > 3500 Hz)
+        if (mbOn && mbAmt > 0.001F) {
+            const float lowL = mbLowLpL_.tick(outputLeft, 0);
+            const float lowR = channelCount == 2 ? mbLowLpR_.tick(outputRight, 1) : lowL;
+            const float highL = mbHighHpL_.tick(outputLeft, 0);
+            const float highR = channelCount == 2 ? mbHighHpR_.tick(outputRight, 1) : highL;
+            const float midL = outputLeft - lowL - highL;
+            const float midR = outputRight - lowR - highR;
+            auto compressBand = [mbAmt](float xL, float xR, float& env, float thresh) noexcept -> float {
+                const float pk = std::max(std::abs(xL), std::abs(xR));
+                env += (pk - env) * (pk > env ? 0.08F : 0.002F);
+                if (env <= thresh) return 1.0F;
+                const float over = env - thresh;
+                const float target = thresh + over / (1.0F + 2.5F * mbAmt);
+                return target / std::max(env, 1e-6F);
+            };
+            const float gLow = compressBand(lowL, lowR, mbEnv_[0], 0.45F);
+            const float gMid = compressBand(midL, midR, mbEnv_[1], 0.40F);
+            const float gHigh = compressBand(highL, highR, mbEnv_[2], 0.35F);
+            outputLeft = lowL * gLow + midL * gMid + highL * gHigh;
+            outputRight = lowR * gLow + midR * gMid + highR * gHigh;
+        }
+
+        // Stage 12: Mid/Side Stereo Widener (> 250 Hz) + Mono-Bass Anchor (< 150 Hz)
+        if (channelCount == 2 && std::abs(currentStereoWidth_ - 1.0F) > 0.001F) {
+            const float mid = (outputLeft + outputRight) * 0.5F;
+            const float side = (outputLeft - outputRight) * 0.5F;
+            const float sideHigh = widenerHp_.tick(side, 0);
+            const float sideOut = sideHigh * currentStereoWidth_;
+            outputLeft = mid + sideOut;
+            outputRight = mid - sideOut;
+        }
+
+        // Stage 13: Tube Soft Saturation (even + odd warm harmonic curve)
+        if (currentTubeDrive_ > 0.001F) {
+            const float drive = 1.0F + currentTubeDrive_ * 1.8F;
+            auto tubeCurve = [drive, mix = currentTubeDrive_](float x) noexcept -> float {
+                const float driven = x * drive;
+                const float sat = std::tanh(driven + 0.08F * driven * driven) / std::tanh(drive);
+                return x + (sat - x) * mix;
+            };
+            outputLeft = tubeCurve(outputLeft);
+            outputRight = tubeCurve(outputRight);
+        }
+
+        // Stage 15: Pre-allocated Room Reverb / Early Reflections
+        if (currentRoomMix_ > 0.001F) {
+            const std::size_t tap1 = (roomWriteIdx_ + kRoomDelayLen - 521U) % kRoomDelayLen;
+            const std::size_t tap2 = (roomWriteIdx_ + kRoomDelayLen - 1187U) % kRoomDelayLen;
+            const std::size_t tap3 = (roomWriteIdx_ + kRoomDelayLen - 2311U) % kRoomDelayLen;
+            const float revL = (roomDelayR_[tap1] * 0.5F + roomDelayL_[tap2] * 0.35F - roomDelayR_[tap3] * 0.25F);
+            const float revR = (roomDelayL_[tap1] * 0.5F + roomDelayR_[tap2] * 0.35F - roomDelayL_[tap3] * 0.25F);
+            roomDelayL_[roomWriteIdx_] = outputLeft + revL * 0.28F;
+            roomDelayR_[roomWriteIdx_] = outputRight + revR * 0.28F;
+            roomWriteIdx_ = (roomWriteIdx_ + 1U) % kRoomDelayLen;
+            outputLeft += revL * currentRoomMix_;
+            outputRight += revR * currentRoomMix_;
+        }
+
+        // Stage 18: 4x Oversampled True-Peak Limiter capped at -1.0 dBTP (0.89125094F)
+        if (tpOn) {
+            constexpr float kTruePeakCeiling = 0.89125094F; // -1.0 dBTP
+            auto estimate4xPeak = [](float x0, float x1, float x2) noexcept -> float {
+                float m = std::max(std::abs(x1), std::abs(x2));
+                const float dx = x2 - x1;
+                const float d2 = (x2 - 2.0F * x1 + x0) * 0.5F;
+                for (int k = 1; k <= 3; ++k) {
+                    const float t = static_cast<float>(k) * 0.25F;
+                    const float interp = x1 + t * dx - t * (1.0F - t) * d2;
+                    m = std::max(m, std::abs(interp));
+                }
+                return m;
+            };
+            const float tpL = estimate4xPeak(prevTpSampleL_[0], prevTpSampleL_[1], outputLeft);
+            const float tpR = estimate4xPeak(prevTpSampleR_[0], prevTpSampleR_[1], outputRight);
+            prevTpSampleL_[0] = prevTpSampleL_[1]; prevTpSampleL_[1] = outputLeft;
+            prevTpSampleR_[0] = prevTpSampleR_[1]; prevTpSampleR_[1] = outputRight;
+            const float tpMax = std::max(tpL, tpR);
+            const float reqTp = tpMax > kTruePeakCeiling ? (kTruePeakCeiling / tpMax) : 1.0F;
+            if (reqTp < truePeakGain_) {
+                truePeakGain_ = reqTp;
+            } else {
+                truePeakGain_ += (1.0F - truePeakGain_) * limiterRelease_;
+            }
+            outputLeft *= truePeakGain_;
+            outputRight *= truePeakGain_;
+        }
 
         const float peak = std::max(std::abs(outputLeft), std::abs(outputRight));
         // Envelope limiter for extreme overloads (> 1.25 peak), preserving dynamic punch

@@ -156,6 +156,22 @@ class DownloadsViewModel @Inject constructor(
         }
     }
 
+    suspend fun findLosslessUpgradeCandidates(): List<com.lastwave.app.data.download.UpgradeCandidate> =
+        downloadManager.findLosslessUpgradeCandidates()
+
+    fun queueLosslessUpgrades(candidates: List<com.lastwave.app.data.download.UpgradeCandidate>) {
+        if (candidates.isEmpty()) return
+        viewModelScope.launch {
+            var queued = 0
+            for (candidate in candidates) {
+                if (downloadManager.upgradeTrackWithBackup(candidate)) {
+                    queued++
+                }
+            }
+            _localNotices.tryEmit("Queued $queued lossless upgrade(s)")
+        }
+    }
+
     val downloadedTracks: StateFlow<List<DownloadedTrackEntity>> =
         downloadedTrackDao.getAll().withDownloadsFallback(emptyList()).stateIn(
             viewModelScope,

@@ -120,6 +120,7 @@ class TrackDownloadManager internal constructor(
     internal val flacTranscoder: ModuleFlacTranscoder,
     internal val losslessMusicApi: LosslessMusicApi,
     internal val flacQualityCheckStore: FlacQualityCheckStore? = null,
+    internal val downloadUpgradeStore: DownloadUpgradeStore? = null,
     internal val cachedPlaybackProvider: ((title: String, artist: String, videoId: String?, requestedQuality: Int, targetFile: File) -> com.lastwave.app.playback.CachedPlaybackMatch?)? = null,
 ) {
     @Inject
@@ -141,6 +142,7 @@ class TrackDownloadManager internal constructor(
         flacTranscoder: ModuleFlacTranscoder,
         losslessMusicApi: LosslessMusicApi,
         flacQualityCheckStore: FlacQualityCheckStore,
+        downloadUpgradeStore: DownloadUpgradeStore,
         musicPlayer: dagger.Lazy<com.lastwave.app.playback.MusicPlayer>,
     ) : this(
         context = context,
@@ -160,6 +162,7 @@ class TrackDownloadManager internal constructor(
         flacTranscoder = flacTranscoder,
         losslessMusicApi = losslessMusicApi,
         flacQualityCheckStore = flacQualityCheckStore,
+        downloadUpgradeStore = downloadUpgradeStore,
         cachedPlaybackProvider = { title, artist, videoId, requestedQuality, targetFile ->
             runCatching {
                 musicPlayer.get().findCachedPlaybackForDownload(title, artist, videoId, requestedQuality, targetFile)
@@ -470,6 +473,45 @@ class TrackDownloadManager internal constructor(
             durationMs = track.durationMs.takeIf { it > 0L },
             qualityOverride = DOWNLOAD_QUALITY_BEST_AVAILABLE,
         )
+    }
+
+    suspend fun findLosslessUpgradeCandidates(): List<UpgradeCandidate> = withContext(Dispatchers.IO) {
+        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+        val attempts = downloadUpgradeStore?.getAttempts().orEmpty()
+        DownloadUpgradePlanner.selectCandidates(
+            tracks = tracks,
+            targetTier = LosslessMusicApi.QUALITY_CD_LOSSLESS,
+            attempts = attempts,
+        )
+    }
+
+    suspend fun upgradeTrackWithBackup(candidate: UpgradeCandidate): Boolean = withContext(Dispatchers.IO) {
+        val track = candidate.track
+        val existingFile = track.filePath.takeIf { it.startsWith("/") }?.let(::File)
+        val backup = existingFile?.let(DownloadUpgradePlanner::createBackupCopy)
+        downloadUpgradeStore?.recordAttempt(
+            trackKey = track.trackKey,
+            wasLossless = track.isLossless,
+            bitrateKbps = track.bitrateKbps,
+        )
+        return@withContext try {
+            deleteDownloadedTrack(track)
+            downloadTrack(
+                title = track.title,
+                artist = track.artist,
+                album = track.album.takeIf { it.isNotBlank() },
+                artworkUrl = track.artworkUrl,
+                durationMs = track.durationMs.takeIf { it > 0L },
+                qualityOverride = candidate.targetTier,
+            )
+            DownloadUpgradePlanner.deleteBackup(backup)
+            true
+        } catch (t: Throwable) {
+            if (existingFile != null) {
+                DownloadUpgradePlanner.restoreFromBackup(backup, existingFile)
+            }
+            false
+        }
     }
 
     fun isDownloading(title: String, artist: String): Boolean {

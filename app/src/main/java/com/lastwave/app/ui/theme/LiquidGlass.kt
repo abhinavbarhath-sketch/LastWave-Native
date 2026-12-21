@@ -144,6 +144,11 @@ fun Modifier.hideGlassEdgeRim(edge: GlassEdge, backgroundColor: Color): Modifier
 /** Shared opt-in flag for Settings > Experimental > Liquid Glass. */
 val LocalLiquidGlass = staticCompositionLocalOf { false }
 
+/** Granular blur/translucency + flat-fallback tuning for Liquid Glass. */
+val LocalLiquidGlassTuning = staticCompositionLocalOf {
+    com.lastwave.app.ui.player.LiquidGlassTuning()
+}
+
 /** Floating player controls keep the live media visible through the lens. */
 val LocalLiquidGlassClearControls = staticCompositionLocalOf { false }
 
@@ -442,7 +447,7 @@ fun isDeviceGlassCapable(): Boolean {
 
 @Composable
 fun isLiquidGlassBackdropSupported(): Boolean =
-    LocalLiquidGlass.current && isDeviceGlassCapable()
+    LocalLiquidGlass.current && !LocalLiquidGlassTuning.current.flatFallback && isDeviceGlassCapable()
 
 @Composable
 fun Modifier.liquidGlassSource(

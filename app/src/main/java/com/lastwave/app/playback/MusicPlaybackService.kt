@@ -297,17 +297,41 @@ class MusicPlaybackService : MediaBrowserServiceCompat() {
                         MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS,
                 )
                 setPlaybackToLocal(android.media.AudioManager.STREAM_MUSIC)
+                setMediaButtonReceiver(
+                    PendingIntent.getBroadcast(
+                        this@MusicPlaybackService,
+                        0,
+                        Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(
+                            android.content.ComponentName(
+                                this@MusicPlaybackService,
+                                androidx.media.session.MediaButtonReceiver::class.java,
+                            ),
+                        ),
+                        PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
                 setCallback(object : MediaSessionCompat.Callback() {
                     override fun onMediaButtonEvent(mediaButtonEvent: Intent): Boolean {
                         @Suppress("DEPRECATION")
                         val key = runCatching { mediaButtonEvent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) }.getOrNull()
                         traceMediaControl("media-button key=${key?.keyCode} action=${key?.action} repeat=${key?.repeatCount}")
+                        if (key?.action == KeyEvent.ACTION_DOWN) {
+                            // Keep CPU awake past MediaSessionCompat's 300ms double-tap timeout when screen is off.
+                            runCatching { playbackWakeLock?.acquire(2_000L) }
+                            if (musicPlayer.state.value.current == null) {
+                                runCatching { musicPlayer.restoreSessionIfNeeded() }
+                            }
+                        }
                         val handled = super.onMediaButtonEvent(mediaButtonEvent)
                         MediaControlDiagnostics.event("media-button-super owner=$notificationOwnerId handled=$handled")
                         return handled
                     }
                     override fun onPlay() {
                         traceMediaControl("play")
+                        if (musicPlayer.state.value.current == null) {
+                            runCatching { musicPlayer.restoreSessionIfNeeded() }
+                        }
+                        promoteForPlayback()
                         musicPlayer.resume()
                     }
                     override fun onPause() {

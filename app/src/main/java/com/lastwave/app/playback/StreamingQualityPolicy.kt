@@ -238,3 +238,77 @@ internal class AdaptiveQualityController(
         return Decision.Switch(target, downshift = false)
     }
 }
+
+/** Network-aware streaming + buffering profile derived from live route & device state. */
+internal enum class AdaptiveNetworkProfile {
+    UNMETERED_FAST,
+    UNMETERED_CONSTRAINED,
+    CELLULAR_GOOD,
+    CELLULAR_WEAK,
+    ROAMING_OR_OFFLINE,
+}
+
+internal data class ResilientBufferProfile(
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int,
+    val label: String,
+)
+
+internal object AdaptiveProfileSelector {
+    fun selectProfile(
+        isConnected: Boolean,
+        isCellular: Boolean,
+        isUnmetered: Boolean,
+        bandwidthKbps: Int?,
+        batterySaver: Boolean,
+    ): AdaptiveNetworkProfile {
+        if (!isConnected) return AdaptiveNetworkProfile.ROAMING_OR_OFFLINE
+        val bw = bandwidthKbps ?: if (isUnmetered) 12_000 else 3_000
+        return when {
+            isCellular && (bw < 1_500 || batterySaver) -> AdaptiveNetworkProfile.CELLULAR_WEAK
+            isCellular -> AdaptiveNetworkProfile.CELLULAR_GOOD
+            !isUnmetered || bw < 4_000 || batterySaver -> AdaptiveNetworkProfile.UNMETERED_CONSTRAINED
+            else -> AdaptiveNetworkProfile.UNMETERED_FAST
+        }
+    }
+
+    fun bufferProfileFor(profile: AdaptiveNetworkProfile): ResilientBufferProfile = when (profile) {
+        AdaptiveNetworkProfile.UNMETERED_FAST -> ResilientBufferProfile(
+            minBufferMs = 45_000,
+            maxBufferMs = 120_000,
+            bufferForPlaybackMs = 250,
+            bufferForPlaybackAfterRebufferMs = 1_500,
+            label = "Wi-Fi Fast",
+        )
+        AdaptiveNetworkProfile.UNMETERED_CONSTRAINED -> ResilientBufferProfile(
+            minBufferMs = 50_000,
+            maxBufferMs = 120_000,
+            bufferForPlaybackMs = 500,
+            bufferForPlaybackAfterRebufferMs = 2_500,
+            label = "Constrained Wi-Fi",
+        )
+        AdaptiveNetworkProfile.CELLULAR_GOOD -> ResilientBufferProfile(
+            minBufferMs = 55_000,
+            maxBufferMs = 120_000,
+            bufferForPlaybackMs = 600,
+            bufferForPlaybackAfterRebufferMs = 2_500,
+            label = "Cellular Good",
+        )
+        AdaptiveNetworkProfile.CELLULAR_WEAK -> ResilientBufferProfile(
+            minBufferMs = 60_000,
+            maxBufferMs = 120_000,
+            bufferForPlaybackMs = 1_250,
+            bufferForPlaybackAfterRebufferMs = 4_000,
+            label = "Cellular Weak (Anti-Drop)",
+        )
+        AdaptiveNetworkProfile.ROAMING_OR_OFFLINE -> ResilientBufferProfile(
+            minBufferMs = 30_000,
+            maxBufferMs = 60_000,
+            bufferForPlaybackMs = 1_500,
+            bufferForPlaybackAfterRebufferMs = 5_000,
+            label = "Offline / Restricted",
+        )
+    }
+}

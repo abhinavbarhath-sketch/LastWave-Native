@@ -4,6 +4,7 @@ package com.lastwave.app.ui.settings
 
 import com.lastwave.app.R
 import com.lastwave.app.ui.common.PredictiveBackScreen
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -159,10 +160,45 @@ fun DownloadsScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val flacQualityChecks by viewModel.flacQualityChecks.collectAsStateWithLifecycle()
     var trackToRedownload by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var upgradeCandidates by remember { mutableStateOf<List<com.lastwave.app.data.download.UpgradeCandidate>?>(null) }
+    val upgradeScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(viewModel) {
         viewModel.qualityNotices.collect { msg ->
             android.widget.Toast.makeText(textContext, msg, android.widget.Toast.LENGTH_SHORT).show()
         }
+    }
+    if (upgradeCandidates != null) {
+        val candidates = upgradeCandidates!!
+        AlertDialog(
+            onDismissRequest = { upgradeCandidates = null },
+            title = { Text("Upgrade ${candidates.size} track(s) to lossless?") },
+            text = {
+                Text(
+                    if (candidates.isEmpty()) {
+                        "All eligible downloads are already lossless or recently checked."
+                    } else {
+                        "Existing files will be safely backed up before upgrading up to ${candidates.size} track(s)."
+                    },
+                )
+            },
+            confirmButton = {
+                if (candidates.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            viewModel.queueLosslessUpgrades(candidates)
+                            upgradeCandidates = null
+                        },
+                    ) {
+                        Text("Upgrade")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { upgradeCandidates = null }) {
+                    Text(if (candidates.isEmpty()) "OK" else stringResource(R.string.common_cancel))
+                }
+            },
+        )
     }
     if (trackToRedownload != null) {
         val target = trackToRedownload!!
@@ -393,6 +429,16 @@ fun DownloadsScreen(
                                 },
                                 leadingIcon = { Icon(Icons.Rounded.FormatQuote, contentDescription = null) },
                                 onClick = { viewModel.setDownloadLyrics(!downloadLyrics) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Check for lossless upgrades") },
+                                leadingIcon = { Icon(Icons.Rounded.CloudDownload, contentDescription = null) },
+                                onClick = {
+                                    showOptionsMenu = false
+                                    upgradeScope.launch {
+                                        upgradeCandidates = viewModel.findLosslessUpgradeCandidates()
+                                    }
+                                },
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.dl_open_manager)) },

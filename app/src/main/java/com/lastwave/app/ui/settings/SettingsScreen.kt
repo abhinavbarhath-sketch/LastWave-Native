@@ -1289,6 +1289,19 @@ fun SettingsScreen(
                         }
                         add { position ->
                             SettingsToggleCard(
+                                icon = Icons.Rounded.CloudDownload,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Auto-upgrade lower-quality downloads",
+                                subtitle = "Opt-in: queue lossless upgrades when sources offer higher quality (retry-capped)",
+                                checked = misc.autoUpgradeLosslessDownloads,
+                                onCheckedChange = viewModel::setAutoUpgradeLosslessDownloads,
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "audio.auto_upgrade_lossless"),
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
                                 icon = Icons.Rounded.Favorite,
                                 iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1569,18 +1582,32 @@ fun SettingsScreen(
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "appearance.lastwave_theme"),
                             )
-                            3 -> SettingsToggleCard(
-                                icon = Icons.Rounded.Contrast,
-                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                title = stringResource(R.string.settings_amoled),
-                                subtitle = stringResource(R.string.settings_amoled_sub),
-                                checked = theme?.amoled ?: false,
-                                enabled = theme?.themeMode != ThemeMode.LIGHT,
-                                onCheckedChange = viewModel::setAmoled,
-                                position = position,
-                                isHighlighted = (highlightedSettingId == "appearance.amoled"),
-                            )
+                            3 -> Column {
+                                SettingsToggleCard(
+                                    icon = Icons.Rounded.Contrast,
+                                    iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                    iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    title = stringResource(R.string.settings_amoled),
+                                    subtitle = stringResource(R.string.settings_amoled_sub),
+                                    checked = theme?.amoled ?: false,
+                                    enabled = theme?.themeMode != ThemeMode.LIGHT,
+                                    onCheckedChange = viewModel::setAmoled,
+                                    position = position,
+                                    isHighlighted = (highlightedSettingId == "appearance.amoled"),
+                                )
+                                SettingsToggleCard(
+                                    icon = Icons.Rounded.Contrast,
+                                    iconContainer = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    iconTint = MaterialTheme.colorScheme.onSurface,
+                                    title = "Neutral OLED (#000000)",
+                                    subtitle = "Pure-black surfaces with zero color tint & crisp contrast",
+                                    checked = theme?.neutralOled ?: false,
+                                    enabled = theme?.themeMode != ThemeMode.LIGHT,
+                                    onCheckedChange = viewModel::setNeutralOled,
+                                    position = position,
+                                    isHighlighted = (highlightedSettingId == "appearance.neutral_oled"),
+                                )
+                            }
                             4 -> SettingsToggleCard(
                                 icon = Icons.Rounded.Palette,
                                 iconContainer = MaterialTheme.colorScheme.primaryContainer,

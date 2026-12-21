@@ -51,6 +51,7 @@ private:
     double sampleRate_{48000.0};
     std::mutex sofaMutex_;
     std::atomic<MYSOFA_EASY*> activeHandle_{nullptr};
+    std::atomic<int32_t> audioInUse_{0};
     std::atomic<int32_t> irLen_{0};
     std::atomic<int32_t> gridCount_{0};
 
