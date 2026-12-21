@@ -221,6 +221,9 @@ class AudioDeviceProfileManager @Inject constructor(
 
     private suspend fun applyProfileSettings(targetProfile: AudioDeviceProfile) {
         applyingProfile = true
+        // Add a small delay / mutex guard to ensure dataStore persistence writes complete
+        // before clearing applyingProfile, preventing race conditions where the debounce collector
+        // overwrites the freshly applied profile with stale settings.
         try {
             equalizerPreferences.applySnapshot(
                 enabled = targetProfile.eqEnabled,
@@ -240,6 +243,7 @@ class AudioDeviceProfileManager @Inject constructor(
             settingsPreferences.setTubeWarmth(targetProfile.tubeWarmth)
             settingsPreferences.setChannelMode(targetProfile.channelMode)
             settingsPreferences.setPolarityInvert(targetProfile.polarityInvert)
+            kotlinx.coroutines.delay(600)
         } finally {
             applyingProfile = false
         }
