@@ -907,7 +907,10 @@ class MusicPlayer @Inject constructor(
     private var noisyReceiverRegistered = false
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && !isCasting) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                !isCasting &&
+                latestPlaybackSettings.pauseOnHeadphoneDisconnect
+            ) {
                 pauseTransport(animate = false, disconnectInitiated = true)
             }
         }
@@ -3262,8 +3265,9 @@ class MusicPlayer @Inject constructor(
                 }
                 if (playerDelegate.isInitialized()) {
                     onMain {
-                        player.setHandleAudioBecomingNoisy(settings.pauseOnHeadphoneDisconnect)
-                        runCatching { player.setAudioAttributes(player.audioAttributes, settings.audioFocusPolicy == 0) }
+                        // Audio focus and noisy-disconnect stay owned solely by
+                        // PlaybackAudioFocus + noisyReceiver (never ExoPlayer's
+                        // internal managers, which conflict on the same AudioManager).
                         // Any settings write (even the volume) lands here: an AutoMix arm/blend has its own gates.
                         val autoMixActive = autoMixCoordinator.get().isEnabled
                         if (bitPerfectEnabled || (!crossfadeEnabled && (!autoMixActive || _state.value.isCrossfading))) {
@@ -4319,13 +4323,19 @@ class MusicPlayer @Inject constructor(
                 pauseForAudioFocus(autoRestore = false)
                 abandonMediaAudioFocus()
             }
-            AudioFocusAction.PauseTransiently -> pauseForAudioFocus(autoRestore = true)
-            AudioFocusAction.Duck -> {
-                applyFocusGain(0.2f)
-                // DoP carries DSD marker bytes; PCM scaling would corrupt its payload.
-                if (exclusiveUsbOutput.isDsdActive()) {
-                    playbackFocus.markRequiresReacquire()
+            AudioFocusAction.PauseTransiently -> {
+                if (latestPlaybackSettings.audioFocusPolicy == 0) {
                     pauseForAudioFocus(autoRestore = true)
+                }
+            }
+            AudioFocusAction.Duck -> {
+                if (latestPlaybackSettings.audioFocusPolicy == 0) {
+                    applyFocusGain(0.2f)
+                    // DoP carries DSD marker bytes; PCM scaling would corrupt its payload.
+                    if (exclusiveUsbOutput.isDsdActive()) {
+                        playbackFocus.markRequiresReacquire()
+                        pauseForAudioFocus(autoRestore = true)
+                    }
                 }
             }
             AudioFocusAction.KeepPlaying -> Unit
@@ -5345,6 +5355,8 @@ class MusicPlayer @Inject constructor(
         }
         if (fromIndex in 0 until player.mediaItemCount && toIndex in 0 until player.mediaItemCount) {
             player.moveMediaItem(fromIndex, toIndex)
+            refresh(player)
+            persistPlaybackSession()
         }
     }
     fun clearError() = _state.update { it.copy(error = null) }
