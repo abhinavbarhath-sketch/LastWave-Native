@@ -112,7 +112,14 @@ target_include_directories(
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${soxr_source_SOURCE_DIR}/src"
     "${libmysofa_source_SOURCE_DIR}/src/hrtf"
+    "${libmysofa_source_BINARY_DIR}/src"
     "${pffft_source_SOURCE_DIR}/include"
+)
+
+target_compile_definitions(
+    lastwave_audio
+    PRIVATE
+    MYSOFA_STATIC_DEFINE
 )
 
 target_compile_options(

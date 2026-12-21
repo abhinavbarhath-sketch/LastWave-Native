@@ -107,7 +107,6 @@ class SpatialEngineBridge : AutoCloseable {
             SpatialTrajectoryMode.CIRCLE -> 1
             SpatialTrajectoryMode.FIGURE_8 -> 2
             SpatialTrajectoryMode.PENDULUM -> 5
-            SpatialTrajectoryMode.SPIRAL -> 4
         }
         val room = when (config.roomPreset) {
             SpatialRoomPreset.STUDIO -> 1
