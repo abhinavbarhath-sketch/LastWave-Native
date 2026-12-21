@@ -66,7 +66,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -107,19 +106,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
-
-private object StudioColors {
-    val Black = Color(0xFF000000)
-    val Panel = Color(0xFF0D0F14)
-    val Elevated = Color(0xFF141821)
-    val Hairline = Color(0xFF222836)
-    val Cyan = Color(0xFF38E1FF)
-    val Violet = Color(0xFF7A8CFF)
-    val Amber = Color(0xFFFFB547)
-    val Coral = Color(0xFFFF5468)
-    val Emerald = Color(0xFF3BE899)
-    val Muted = Color(0xFF8C96AA)
-}
 
 private val TnumStyle = TextStyle(
     fontFamily = FontFamily.Monospace,
@@ -199,13 +185,13 @@ fun SpatialStudioScreen(
     }
 
     Scaffold(
-        containerColor = StudioColors.Black,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = StudioColors.Black,
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 title = {
                     Column {
@@ -214,7 +200,7 @@ fun SpatialStudioScreen(
                             text = if (telemetry.bypassedBitPerfect) "BYPASSED (BIT-PERFECT)"
                             else "${config.presetId.label} • ${telemetry.sampleRateHz / 1000} kHz",
                             style = TnumStyle.copy(fontSize = 11.sp),
-                            color = if (telemetry.bypassedBitPerfect) StudioColors.Emerald else StudioColors.Cyan,
+                            color = if (telemetry.bypassedBitPerfect) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
                         )
                     }
                 },
@@ -233,7 +219,7 @@ fun SpatialStudioScreen(
                         Icon(
                             if (orbitCameraMode) Icons.Rounded.SurroundSound else Icons.Rounded.TouchApp,
                             contentDescription = if (orbitCameraMode) "Orbit Camera Mode" else "Move Source Mode",
-                            tint = if (orbitCameraMode) StudioColors.Violet else StudioColors.Cyan,
+                            tint = if (orbitCameraMode) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                         )
                     }
                 },
@@ -243,7 +229,7 @@ fun SpatialStudioScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .background(StudioColors.Black)
+                .background(MaterialTheme.colorScheme.background)
                 .padding(padding),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -252,8 +238,8 @@ fun SpatialStudioScreen(
             item(key = "dome") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = StudioColors.Panel,
-                    border = BorderStroke(1.dp, StudioColors.Hairline),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(235.dp)
@@ -311,12 +297,12 @@ fun SpatialStudioScreen(
                             Text(
                                 text = "θ ${"%+05.1f".format(telemetry.thetaDeg)}°  φ ${"%+04.1f".format(telemetry.phiDeg)}°  r ${"%.2f".format(telemetry.radius)}",
                                 style = TnumStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                color = StudioColors.Cyan,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
                                 text = if (orbitCameraMode) "Drag: Orbit Camera" else "Drag: Position Source",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioColors.Muted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
 
@@ -324,7 +310,7 @@ fun SpatialStudioScreen(
                         Text(
                             text = "GR -${"%.1f".format(telemetry.limiterGrDb)}dB • CPU ${"%.1f".format(telemetry.cpuLoadPercent)}%",
                             style = TnumStyle.copy(fontSize = 10.sp),
-                            color = StudioColors.Muted,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(10.dp),
@@ -336,9 +322,9 @@ fun SpatialStudioScreen(
             // Component 2A: Always-Visible Quick Control Strip
             item(key = "quick_strip") {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = StudioColors.Panel,
-                    border = BorderStroke(1.dp, StudioColors.Hairline),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -355,27 +341,27 @@ fun SpatialStudioScreen(
                                     },
                                     label = { Text(preset.label, fontSize = 12.sp) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = StudioColors.Cyan.copy(alpha = 0.2f),
-                                        selectedLabelColor = StudioColors.Cyan,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary,
                                     ),
                                 )
                             }
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Intensity", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                            Text("Intensity", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
                             Spacer(Modifier.width(8.dp))
                             Slider(
                                 value = config.intensityClamp,
                                 onValueChange = { v -> updateCfg { it.copy(intensityClamp = v) } },
                                 valueRange = 0f..1f,
-                                colors = SliderDefaults.colors(thumbColor = StudioColors.Cyan, activeTrackColor = StudioColors.Cyan),
+                                colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary),
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 "${(config.intensityClamp * 100).toInt()}%",
                                 style = TnumStyle.copy(fontSize = 12.sp),
-                                color = StudioColors.Cyan,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
 
@@ -406,9 +392,9 @@ fun SpatialStudioScreen(
                             }
                             Spacer(Modifier.weight(1f))
                             val corrColor = when {
-                                telemetry.correlation < 0f -> StudioColors.Coral
-                                telemetry.correlation < 0.25f -> StudioColors.Amber
-                                else -> StudioColors.Emerald
+                                telemetry.correlation < 0f -> MaterialTheme.colorScheme.error
+                                telemetry.correlation < 0.25f -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.primary
                             }
                             Text(
                                 "Corr ${"%+.2f".format(telemetry.correlation)}",
@@ -425,8 +411,8 @@ fun SpatialStudioScreen(
                 val tabs = listOf("Trajectory", "Room", "Head-Track", "Ambisonics", "Safety")
                 PrimaryScrollableTabRow(
                     selectedTabIndex = selectedTab,
-                    containerColor = StudioColors.Panel,
-                    contentColor = StudioColors.Cyan,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.primary,
                     edgePadding = 4.dp,
                 ) {
                     tabs.forEachIndexed { idx, title ->
@@ -441,9 +427,9 @@ fun SpatialStudioScreen(
 
             item(key = "tab_content") {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = StudioColors.Panel,
-                    border = BorderStroke(1.dp, StudioColors.Hairline),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -498,7 +484,7 @@ fun SpatialStudioScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TrajectoryTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudioConfig) -> SpatialStudioConfig) -> Unit) {
-    Text("Trajectory Mode", style = MaterialTheme.typography.labelLarge, color = StudioColors.Cyan)
+    Text("Trajectory Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         TrajectoryModeId.entries.forEach { mode ->
             FilterChip(
@@ -518,7 +504,7 @@ private fun TrajectoryTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudi
         updateCfg { it.copy(virtualRadius = v) }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Zenith Hold / Anchored Core", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+        Text("Zenith Hold / Anchored Core", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
         Switch(checked = config.anchoredCoreEnabled, onCheckedChange = { c -> updateCfg { it.copy(anchoredCoreEnabled = c) } })
     }
     if (config.anchoredCoreEnabled) {
@@ -534,7 +520,7 @@ private fun TrajectoryTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudi
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudioConfig) -> SpatialStudioConfig) -> Unit) {
-    Text("Room Acoustic Size", style = MaterialTheme.typography.labelLarge, color = StudioColors.Cyan)
+    Text("Room Acoustic Size", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         RoomPresetId.entries.forEach { preset ->
             FilterChip(
@@ -545,11 +531,13 @@ private fun RoomTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudioConfi
         }
     }
     // Early-Reflection Tap Timeline Graph
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp)
-            .background(StudioColors.Elevated, RoundedCornerShape(8.dp)),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp)),
     ) {
         val taps = listOf(4.3f to 0.85f, 8.7f to 0.68f, 13.5f to 0.55f, 19.2f to 0.44f, 26.8f to 0.34f, 34.5f to 0.25f)
         val scale = when (config.roomPreset) {
@@ -559,11 +547,11 @@ private fun RoomTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudioConfi
             RoomPresetId.CONCERT_HALL -> 1.25f
             RoomPresetId.OPEN_DOME -> 1.65f
         }
-        drawLine(StudioColors.Cyan, Offset(12f, size.height - 6f), Offset(12f, 8f), strokeWidth = 4f)
+        drawLine(primary, Offset(12f, size.height - 6f), Offset(12f, 8f), strokeWidth = 4f)
         taps.forEach { (ms, amp) ->
             val x = 12f + ((ms * scale) / 60f).coerceIn(0f, 1f) * (size.width - 24f)
             val y = size.height - 6f - amp * config.earlyMix * (size.height - 16f)
-            drawLine(StudioColors.Violet, Offset(x, size.height - 6f), Offset(x, y), strokeWidth = 3f)
+            drawLine(secondary, Offset(x, size.height - 6f), Offset(x, y), strokeWidth = 3f)
         }
     }
     LabeledSlider("Early Reflections Mix", "${(config.earlyMix * 100).toInt()}%", config.earlyMix, 0f..1f) { v ->
@@ -577,8 +565,8 @@ private fun RoomTab(config: SpatialStudioConfig, updateCfg: ((SpatialStudioConfi
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Column(Modifier.weight(1f)) {
-            Text("Doppler Micro-Pitch", color = Color.White, style = MaterialTheme.typography.bodyMedium)
-            Text("Alters Pitch — Off by default for purest playback", color = StudioColors.Amber, style = MaterialTheme.typography.labelSmall)
+            Text("Doppler Micro-Pitch", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+            Text("Alters Pitch — Off by default for purest playback", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelSmall)
         }
         Switch(checked = config.dopplerEnabled, onCheckedChange = { c -> updateCfg { it.copy(dopplerEnabled = c) } })
     }
@@ -595,8 +583,8 @@ private fun HeadTrackingTab(
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Column {
-            Text("IMU Head-Tracking", color = Color.White, style = MaterialTheme.typography.bodyMedium)
-            Text("Sensor: $sensorStatus", color = StudioColors.Cyan, style = MaterialTheme.typography.labelSmall)
+            Text("IMU Head-Tracking", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+            Text("Sensor: $sensorStatus", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
         }
         Switch(checked = config.headTrackingEnabled, onCheckedChange = { c -> updateCfg { it.copy(headTrackingEnabled = c) } })
     }
@@ -605,7 +593,7 @@ private fun HeadTrackingTab(
         PoseTile("Pitch", telemetry.headPitchDeg, Modifier.weight(1f))
         PoseTile("Roll", telemetry.headRollDeg, Modifier.weight(1f))
     }
-    Text("Drift Compensation", style = MaterialTheme.typography.labelMedium, color = StudioColors.Cyan)
+    Text("Drift Compensation", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         DriftModeId.entries.forEach { d ->
             FilterChip(
@@ -623,7 +611,7 @@ private fun HeadTrackingTab(
     }
     Button(
         onClick = onRecenter,
-        colors = ButtonDefaults.buttonColors(containerColor = StudioColors.Cyan, contentColor = Color.Black),
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text("Recenter Now", fontWeight = FontWeight.Bold)
@@ -640,7 +628,7 @@ private fun AmbisonicsTab(
     onSelectSofa: (String) -> Unit,
     updateCfg: ((SpatialStudioConfig) -> SpatialStudioConfig) -> Unit,
 ) {
-    Text("Spatial Bus Mode", style = MaterialTheme.typography.labelLarge, color = StudioColors.Cyan)
+    Text("Spatial Bus Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BusModeId.entries.forEach { bus ->
             FilterChip(
@@ -656,14 +644,14 @@ private fun AmbisonicsTab(
     LabeledSlider("Haas Decorrelation", "${"%.1f".format(config.haasDecorrelationMs)} ms", config.haasDecorrelationMs, 0f..8.0f) { v ->
         updateCfg { it.copy(haasDecorrelationMs = v) }
     }
-    HorizontalDivider(color = StudioColors.Hairline)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Column(Modifier.weight(1f)) {
-            Text("HRTF Dataset: ${config.activeSofaName}", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            Text("HRTF Dataset: ${config.activeSofaName}", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
             if (telemetry.pinnaFallbackActive) {
-                Text("Pinna-Notch Fallback Active", color = StudioColors.Amber, style = MaterialTheme.typography.labelSmall)
+                Text("Pinna-Notch Fallback Active", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelSmall)
             } else {
-                Text("SOFA Grid Points: ${telemetry.sofaGridCount}", color = StudioColors.Emerald, style = MaterialTheme.typography.labelSmall)
+                Text("SOFA Grid Points: ${telemetry.sofaGridCount}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
             }
         }
         OutlinedButton(onClick = onImportSofa) {
@@ -697,7 +685,7 @@ private fun SafetyTab(
     onResetTrackOverride: () -> Unit,
     updateCfg: ((SpatialStudioConfig) -> SpatialStudioConfig) -> Unit,
 ) {
-    Text("Bass-Mono Crossover", style = MaterialTheme.typography.labelLarge, color = StudioColors.Cyan)
+    Text("Bass-Mono Crossover", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(0, 80, 120, 150).forEach { hz ->
             FilterChip(
@@ -708,23 +696,23 @@ private fun SafetyTab(
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Auto Phase Guard", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+        Text("Auto Phase Guard", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
         Switch(checked = config.autoPhaseGuard, onCheckedChange = { c -> updateCfg { it.copy(autoPhaseGuard = c) } })
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Battery-Saver / Reduced-Motion UI", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+        Text("Battery-Saver / Reduced-Motion UI", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
         Switch(checked = config.reducedMotionUi, onCheckedChange = { c -> updateCfg { it.copy(reducedMotionUi = c) } })
     }
-    Text("True-Peak Limiter (-1.0 dBTP Ceiling): -${"%.1f".format(telemetry.limiterGrDb)} dB GR", style = TnumStyle.copy(fontSize = 12.sp), color = StudioColors.Muted)
+    Text("True-Peak Limiter (-1.0 dBTP Ceiling): -${"%.1f".format(telemetry.limiterGrDb)} dB GR", style = TnumStyle.copy(fontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     LinearProgressIndicator(
         progress = { (telemetry.limiterGrDb / 12f).coerceIn(0f, 1f) },
-        color = StudioColors.Amber,
-        trackColor = StudioColors.Elevated,
+        color = MaterialTheme.colorScheme.tertiary,
+        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth().height(6.dp),
     )
     if (currentTrackKey != null) {
-        HorizontalDivider(color = StudioColors.Hairline)
-        Text("Per-Track Profile: ${currentTrackTitle ?: "Current Track"}", color = Color.White, style = MaterialTheme.typography.labelMedium)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text("Per-Track Profile: ${currentTrackTitle ?: "Current Track"}", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onSaveTrackOverride, modifier = Modifier.weight(1f)) {
                 Text("Save Override", fontSize = 12.sp)
@@ -742,12 +730,12 @@ private fun SafetyTab(
 private fun PoseTile(label: String, deg: Float, modifier: Modifier = Modifier) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = StudioColors.Elevated,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier,
     ) {
         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = StudioColors.Muted)
-            Text("${"%+.1f".format(deg)}°", style = TnumStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), color = Color.White)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${"%+.1f".format(deg)}°", style = TnumStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -756,14 +744,14 @@ private fun PoseTile(label: String, deg: Float, modifier: Modifier = Modifier) {
 private fun LabeledSlider(label: String, valueText: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = Color.White)
-            Text(valueText, style = TnumStyle.copy(fontSize = 12.sp), color = StudioColors.Cyan)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(valueText, style = TnumStyle.copy(fontSize = 12.sp), color = MaterialTheme.colorScheme.primary)
         }
         Slider(
             value = value,
             onValueChange = onChange,
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = StudioColors.Cyan, activeTrackColor = StudioColors.Cyan),
+            colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary),
         )
     }
 }
@@ -783,6 +771,10 @@ private fun PolarDomeCanvas(
     reducedMotion: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val hairline = MaterialTheme.colorScheme.outlineVariant
+    val secondary = MaterialTheme.colorScheme.secondary
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
     Canvas(modifier = modifier) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.58f
@@ -810,7 +802,7 @@ private fun PolarDomeCanvas(
             val pt = project(deg.toFloat(), 0f, 1.0f)
             if (deg == 0) ringPath.moveTo(pt.x, pt.y) else ringPath.lineTo(pt.x, pt.y)
         }
-        drawPath(ringPath, StudioColors.Hairline, style = Stroke(width = 2f))
+        drawPath(ringPath, hairline, style = Stroke(width = 2f))
 
         if (roomPreset != RoomPresetId.NONE) {
             val arcPath = Path()
@@ -818,13 +810,13 @@ private fun PolarDomeCanvas(
                 val pt = project(0f, deg.toFloat(), 1.0f)
                 if (deg == -90) arcPath.moveTo(pt.x, pt.y) else arcPath.lineTo(pt.x, pt.y)
             }
-            drawPath(arcPath, StudioColors.Violet.copy(alpha = 0.28f), style = Stroke(width = 1.5f))
+            drawPath(arcPath, secondary.copy(alpha = 0.28f), style = Stroke(width = 1.5f))
         }
 
         // Central head & gaze cone
-        drawCircle(StudioColors.Muted.copy(alpha = 0.35f), radius = 10f, center = Offset(cx, cy))
+        drawCircle(muted.copy(alpha = 0.35f), radius = 10f, center = Offset(cx, cy))
         val gaze = project(headYawDeg, headPitchDeg.coerceIn(-40f, 60f), 0.42f)
-        drawLine(StudioColors.Emerald, Offset(cx, cy), gaze, strokeWidth = 2.5f)
+        drawLine(primary, Offset(cx, cy), gaze, strokeWidth = 2.5f)
 
         // Motion trail
         if (!reducedMotion && trail.size > 1) {
@@ -833,7 +825,7 @@ private fun PolarDomeCanvas(
                 val (t1, p1, r1) = trail[i]
                 val alpha = i.toFloat() / trail.size.toFloat()
                 drawLine(
-                    color = StudioColors.Cyan.copy(alpha = alpha * 0.45f),
+                    color = primary.copy(alpha = alpha * 0.45f),
                     start = project(t0, p0, (r0 / 1.5f).coerceIn(0.3f, 1.3f)),
                     end = project(t1, p1, (r1 / 1.5f).coerceIn(0.3f, 1.3f)),
                     strokeWidth = 2.5f,
@@ -844,15 +836,15 @@ private fun PolarDomeCanvas(
         // Anchored Core ghost node
         if (anchoredCore) {
             val corePt = project(0f, 0f, 0.35f)
-            drawCircle(StudioColors.Violet.copy(alpha = 0.7f), radius = 6f, center = corePt)
+            drawCircle(secondary.copy(alpha = 0.7f), radius = 6f, center = corePt)
         }
 
         // Active virtual source + drop line to horizon
         val rProj = (radius / 1.5f).coerceIn(0.3f, 1.35f)
         val srcPt = project(thetaDeg, phiDeg, rProj)
         val floorPt = project(thetaDeg, 0f, rProj)
-        drawLine(StudioColors.Cyan.copy(alpha = 0.4f), floorPt, srcPt, strokeWidth = 1.5f)
-        drawCircle(StudioColors.Cyan.copy(alpha = 0.25f), radius = 18f, center = srcPt)
-        drawCircle(StudioColors.Cyan, radius = 8f, center = srcPt)
+        drawLine(primary.copy(alpha = 0.4f), floorPt, srcPt, strokeWidth = 1.5f)
+        drawCircle(primary.copy(alpha = 0.25f), radius = 18f, center = srcPt)
+        drawCircle(primary, radius = 8f, center = srcPt)
     }
 }

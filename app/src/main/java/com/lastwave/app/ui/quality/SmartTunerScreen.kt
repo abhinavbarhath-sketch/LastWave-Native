@@ -521,9 +521,6 @@ private fun DirectAllSettingsPanel(
                     }
                 }
             }
-            ManualSwitchRow("8D Binaural Spatializer", misc.spatial8dEnabled) { enabled ->
-                musicPlayer.updateSpatial8d(enabled = enabled)
-            }
             ManualSwitchRow("Headphone Crossfeed", misc.crossfeedEnabled) { enabled ->
                 scope.launch { settingsPreferences.setCrossfeed(enabled, misc.crossfeedIntensity) }
             }

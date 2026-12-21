@@ -2206,37 +2206,6 @@ internal fun FullPlayer(
                                                     )
                                                 }
                                             }
-                                            Spacer(Modifier.height(8.dp))
-                                            val pillContext = LocalContext.current
-                                            var hearingSnap by remember {
-                                                mutableStateOf(
-                                                    com.lastwave.app.ui.player.obsidian.HearingCheckEngine.inspectCurrent(pillContext),
-                                                )
-                                            }
-                                            LaunchedEffect(state.isPlaying, track.videoId) {
-                                                hearingSnap = com.lastwave.app.ui.player.obsidian.HearingCheckEngine.inspectCurrent(pillContext)
-                                                while (state.isPlaying) {
-                                                    delay(15_000L)
-                                                    hearingSnap = com.lastwave.app.ui.player.obsidian.HearingCheckEngine.recordListeningTick(
-                                                        pillContext,
-                                                        15_000L,
-                                                        isPlaying = true,
-                                                    )
-                                                }
-                                            }
-                                            val isHiResQuality = state.isLossless &&
-                                                ((state.samplingRateKHz ?: 44.1) > 48.0 || (state.bitDepth ?: 16) > 16)
-                                            val qualityShort = when {
-                                                isHiResQuality -> "Hi-Res"
-                                                state.isLossless -> "Lossless"
-                                                else -> "Standard"
-                                            }
-                                            com.lastwave.app.ui.player.obsidian.ObsidianCompactStatusPill(
-                                                qualityLabel = qualityShort,
-                                                earsSafeShort = hearingSnap.shortPillLabel,
-                                                isSafe = hearingSnap.isSafe,
-                                                onClick = { showHearingCheck = true },
-                                            )
                                         }
 
                                         androidx.compose.animation.AnimatedVisibility(
@@ -2282,37 +2251,6 @@ internal fun FullPlayer(
                                                     )
                                                 }
                                             }
-                                            Spacer(Modifier.height(8.dp))
-                                            val pillContext = LocalContext.current
-                                            var hearingSnap by remember {
-                                                mutableStateOf(
-                                                    com.lastwave.app.ui.player.obsidian.HearingCheckEngine.inspectCurrent(pillContext),
-                                                )
-                                            }
-                                            LaunchedEffect(state.isPlaying, track.videoId) {
-                                                hearingSnap = com.lastwave.app.ui.player.obsidian.HearingCheckEngine.inspectCurrent(pillContext)
-                                                while (state.isPlaying) {
-                                                    delay(15_000L)
-                                                    hearingSnap = com.lastwave.app.ui.player.obsidian.HearingCheckEngine.recordListeningTick(
-                                                        pillContext,
-                                                        15_000L,
-                                                        isPlaying = true,
-                                                    )
-                                                }
-                                            }
-                                            val isHiResQuality = state.isLossless &&
-                                                ((state.samplingRateKHz ?: 44.1) > 48.0 || (state.bitDepth ?: 16) > 16)
-                                            val qualityShort = when {
-                                                isHiResQuality -> "Hi-Res"
-                                                state.isLossless -> "Lossless"
-                                                else -> "Standard"
-                                            }
-                                            com.lastwave.app.ui.player.obsidian.ObsidianCompactStatusPill(
-                                                qualityLabel = qualityShort,
-                                                earsSafeShort = hearingSnap.shortPillLabel,
-                                                isSafe = hearingSnap.isSafe,
-                                                onClick = { showHearingCheck = true },
-                                            )
                                         }
                                     }
                                     }
@@ -2405,37 +2343,6 @@ internal fun FullPlayer(
                                                     }
                                                 }
                                             }
-                                            Spacer(Modifier.height(8.dp))
-                                            val pillContext = LocalContext.current
-                                            var hearingSnap by remember {
-                                                mutableStateOf(
-                                                    com.lastwave.app.ui.player.obsidian.HearingCheckEngine.inspectCurrent(pillContext),
-                                                )
-                                            }
-                                            LaunchedEffect(state.isPlaying, track.videoId) {
-                                                hearingSnap = com.lastwave.app.ui.player.obsidian.HearingCheckEngine.inspectCurrent(pillContext)
-                                                while (state.isPlaying) {
-                                                    delay(15_000L)
-                                                    hearingSnap = com.lastwave.app.ui.player.obsidian.HearingCheckEngine.recordListeningTick(
-                                                        pillContext,
-                                                        15_000L,
-                                                        isPlaying = true,
-                                                    )
-                                                }
-                                            }
-                                            val isHiResQuality = state.isLossless &&
-                                                ((state.samplingRateKHz ?: 44.1) > 48.0 || (state.bitDepth ?: 16) > 16)
-                                            val qualityShort = when {
-                                                isHiResQuality -> "Hi-Res"
-                                                state.isLossless -> "Lossless"
-                                                else -> "Standard"
-                                            }
-                                            com.lastwave.app.ui.player.obsidian.ObsidianCompactStatusPill(
-                                                qualityLabel = qualityShort,
-                                                earsSafeShort = hearingSnap.shortPillLabel,
-                                                isSafe = hearingSnap.isSafe,
-                                                onClick = { showHearingCheck = true },
-                                            )
                                         }
 
                                         Spacer(Modifier.width(12.dp))
@@ -2510,37 +2417,6 @@ internal fun FullPlayer(
                                                     }
                                                 }
                                             }
-                                            Spacer(Modifier.height(8.dp))
-                                            val pillContext = LocalContext.current
-                                            var hearingSnap by remember {
-                                                mutableStateOf(
-                                                    com.lastwave.app.ui.player.obsidian.HearingCheckEngine.inspectCurrent(pillContext),
-                                                )
-                                            }
-                                            LaunchedEffect(state.isPlaying, track.videoId) {
-                                                hearingSnap = com.lastwave.app.ui.player.obsidian.HearingCheckEngine.inspectCurrent(pillContext)
-                                                while (state.isPlaying) {
-                                                    delay(15_000L)
-                                                    hearingSnap = com.lastwave.app.ui.player.obsidian.HearingCheckEngine.recordListeningTick(
-                                                        pillContext,
-                                                        15_000L,
-                                                        isPlaying = true,
-                                                    )
-                                                }
-                                            }
-                                            val isHiResQuality = state.isLossless &&
-                                                ((state.samplingRateKHz ?: 44.1) > 48.0 || (state.bitDepth ?: 16) > 16)
-                                            val qualityShort = when {
-                                                isHiResQuality -> "Hi-Res"
-                                                state.isLossless -> "Lossless"
-                                                else -> "Standard"
-                                            }
-                                            com.lastwave.app.ui.player.obsidian.ObsidianCompactStatusPill(
-                                                qualityLabel = qualityShort,
-                                                earsSafeShort = hearingSnap.shortPillLabel,
-                                                isSafe = hearingSnap.isSafe,
-                                                onClick = { showHearingCheck = true },
-                                            )
                                         }
                                     }
                                     Spacer(Modifier.height(10.dp))

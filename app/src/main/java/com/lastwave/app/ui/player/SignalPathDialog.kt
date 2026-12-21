@@ -412,7 +412,7 @@ fun SignalPathDialog(
                     }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF0D0F14),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 10.dp),
@@ -424,30 +424,30 @@ fun SignalPathDialog(
                                     "Spatial Studio Chain",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF38E1FF),
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                                 Text(
                                     if (spatialSnap.bypassedBitPerfect) "BYPASSED (BIT-PERFECT)"
                                     else if (cfg.enabled) cfg.presetId.label
                                     else "Off",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (spatialSnap.bypassedBitPerfect) Color(0xFF3BE899) else Color.White,
+                                    color = if (spatialSnap.bypassedBitPerfect) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                             Text(
                                 "Bass-Mono: ${if (cfg.bassMonoHz == 0) "Off" else "${cfg.bassMonoHz} Hz"} -> Bus: ${cfg.busMode.label} -> HRTF: ${cfg.activeSofaName}${if (spatialSnap.pinnaFallbackActive) " (Pinna-Notch)" else ""}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFB4BED0),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
                                 "Pos: θ ${"%+.1f".format(spatialSnap.thetaDeg)}° φ ${"%+.1f".format(spatialSnap.phiDeg)}° r ${"%.2f".format(spatialSnap.radius)} | HT: Y ${"%+.1f".format(spatialSnap.headYawDeg)}° P ${"%+.1f".format(spatialSnap.headPitchDeg)}° R ${"%+.1f".format(spatialSnap.headRollDeg)}°",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 "Corr: ${"%+.2f".format(spatialSnap.correlation)} | GR: -${"%.1f".format(spatialSnap.limiterGrDb)} dB | Xruns: ${spatialSnap.xrunCount} | CPU: ${"%.1f".format(spatialSnap.cpuLoadPercent)}%",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (spatialSnap.correlation < 0f) Color(0xFFFF5468) else Color(0xFF3BE899),
+                                color = if (spatialSnap.correlation < 0f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             )
                         }
                     }

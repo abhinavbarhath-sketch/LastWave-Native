@@ -152,51 +152,6 @@ private fun SegmentOption(
     }
 }
 
-/**
- * Compact status pill under the artist name in FullPlayer:
- * e.g. emerald dot + `Hi-Res · Ears Safe 3h`.
- */
-@Composable
-internal fun ObsidianCompactStatusPill(
-    qualityLabel: String,
-    earsSafeShort: String,
-    isSafe: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val dotColor = if (isSafe) ObsidianTokens.Emerald else ObsidianTokens.Amber
-    Surface(
-        onClick = onClick,
-        shape = ObsidianTokens.PillShape,
-        color = Color(0xFF0C0E12).copy(alpha = 0.78f),
-        border = BorderStroke(1.dp, ObsidianTokens.SpecularEdgeBrush),
-        modifier = modifier.defaultMinSize(minHeight = 32.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
-            )
-            Text(
-                text = "$qualityLabel · $earsSafeShort",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = ObsidianTokens.TextPrimary.copy(alpha = 0.90f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
 internal data class WelcomeTipCard(
     val title: String,
     val body: String,

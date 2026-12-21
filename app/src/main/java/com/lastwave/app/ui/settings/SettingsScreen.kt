@@ -505,7 +505,6 @@ fun SettingsScreen(
     onOpenCompanion: () -> Unit = {},
     onOpenSoundQuality: () -> Unit = {},
     onOpenSmartTuner: () -> Unit = {},
-    onOpenBinauralCircle: () -> Unit = {},
     onOpenDspChain: () -> Unit = {},
     onOpenStreamingExpansion: () -> Unit = {},
     onOpenExtraUiExpansion: () -> Unit = {},
@@ -1157,17 +1156,6 @@ fun SettingsScreen(
                                 title = "Extra UI & Appearance",
                                 subtitle = "Opt-in widget, list, badge, row & chrome options",
                                 onClick = onOpenExtraUiExpansion,
-                                position = position,
-                            )
-                        }
-                        add { position ->
-                            SettingsActionCard(
-                                icon = Icons.Rounded.Headphones,
-                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                title = stringResource(R.string.binaural_circle_title),
-                                subtitle = stringResource(R.string.binaural_circle_sub),
-                                onClick = onOpenBinauralCircle,
                                 position = position,
                             )
                         }
