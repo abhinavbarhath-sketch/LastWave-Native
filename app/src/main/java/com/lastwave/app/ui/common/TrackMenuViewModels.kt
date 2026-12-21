@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.lastwave.app.R
-import com.lastwave.app.data.local.DOWNLOAD_QUALITY_BEST_AVAILABLE
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME
 
 import androidx.lifecycle.ViewModel
@@ -139,7 +138,6 @@ fun downloadLabelForQuality(context: android.content.Context, quality: Int): Str
 
 internal fun downloadTierForQuality(context: android.content.Context, quality: Int): String {
     val tier = when (quality) {
-        DOWNLOAD_QUALITY_BEST_AVAILABLE -> "Best available"
         DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME -> context.getString(R.string.settings_download_quality_select)
         28 -> context.getString(R.string.menu_quality_atmos)
         27, 7 -> context.getString(R.string.menu_quality_hires)
