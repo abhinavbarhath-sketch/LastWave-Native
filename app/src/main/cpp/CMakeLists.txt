@@ -13,6 +13,7 @@ project(lastwave_audio LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # Support 16 KB page sizes on Android 15+ (e.g. Galaxy S25 series)
 # Android 15+ devices may run 16 KB memory-page kernels. Shared libraries
