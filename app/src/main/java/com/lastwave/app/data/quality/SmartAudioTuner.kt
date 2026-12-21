@@ -322,9 +322,9 @@ object SmartAudioTunerEngine {
                     title = "Bit-Perfect Direct Output",
                     reason = if (wantBitPerfect) "Your ${device.deviceLabel} supports direct PCM without DSP coloration."
                     else "Keep DSP active for ${goal.label} & ${target.label} shaping.",
-                    currentValueLabel = if (misc.bitPerfectEnabled) "On" else "Off",
+                    currentValueLabel = if (misc.isBitPerfectEnabled) "On" else "Off",
                     recommendedValueLabel = if (wantBitPerfect) "On" else "Off",
-                    isAlreadyOptimal = misc.bitPerfectEnabled == wantBitPerfect,
+                    isAlreadyOptimal = misc.isBitPerfectEnabled == wantBitPerfect,
                 )
             )
             add(
@@ -334,9 +334,9 @@ object SmartAudioTunerEngine {
                     title = "Studio Master Clarity",
                     reason = if (wantClarity) "Enhances micro-detail & transient definition for ${device.deviceLabel}."
                     else "Disabled to preserve Bit-Perfect / battery efficiency.",
-                    currentValueLabel = if (misc.studioMasterClarity) "On" else "Off",
+                    currentValueLabel = if (misc.isStudioMasterClarityEnabled) "On" else "Off",
                     recommendedValueLabel = if (wantClarity) "On" else "Off",
-                    isAlreadyOptimal = misc.studioMasterClarity == wantClarity && (!wantClarity || misc.clarityPreset == wantClarityPreset),
+                    isAlreadyOptimal = misc.isStudioMasterClarityEnabled == wantClarity && (!wantClarity || misc.clarityPreset == wantClarityPreset),
                 )
             )
             add(

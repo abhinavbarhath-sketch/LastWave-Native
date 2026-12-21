@@ -489,13 +489,13 @@ private fun DirectAllSettingsPanel(
             Text("Direct All-Settings Controls", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
             // Output & DSP toggles
-            ManualSwitchRow("Bit-Perfect Direct Output", misc.bitPerfectEnabled) { enabled ->
+            ManualSwitchRow("Bit-Perfect Direct Output", misc.isBitPerfectEnabled) { enabled ->
                 scope.launch {
                     settingsPreferences.setBitPerfectEnabled(enabled)
                     runCatching { musicPlayer.nativeAudioEngine.get().setBitPerfect(enabled) }
                 }
             }
-            ManualSwitchRow("Studio Master Clarity", misc.studioMasterClarity) { enabled ->
+            ManualSwitchRow("Studio Master Clarity", misc.isStudioMasterClarityEnabled) { enabled ->
                 scope.launch {
                     settingsPreferences.setStudioMasterClarity(enabled)
                     runCatching { musicPlayer.nativeAudioEngine.get().setStudioMasterClarity(enabled) }

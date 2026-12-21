@@ -805,7 +805,7 @@ internal fun AudioControlsSheet(
                         )
                     }
                     if (quickPlan.pendingCount > 0) {
-                        FilledTonalButton(
+                        androidx.compose.material3.FilledTonalButton(
                             onClick = {
                                 sheetScope.launch {
                                     val ids = quickPlan.recommendations.filter { !it.isAlreadyOptimal }.map { it.id }.toSet()
