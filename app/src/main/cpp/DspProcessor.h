@@ -124,8 +124,6 @@ public:
         return bitPerfectEnabled_.load(std::memory_order_acquire);
     }
 
-    spatial::SpatialDspCore& spatialCore() noexcept { return spatialCore_; }
-
 private:
     struct Biquad final {
         double b0{1.0};
