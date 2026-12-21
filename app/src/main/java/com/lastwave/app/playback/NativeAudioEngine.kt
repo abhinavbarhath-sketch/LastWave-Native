@@ -479,7 +479,7 @@ class NativeAudioEngine @Inject constructor(
         bassMonoHz: Int,
         autoPhaseGuard: Boolean,
     ) {
-        if (!nativeAvailable) return
+        if (!libraryLoaded) return
         try {
             nativeSetSpatialStudioParams(
                 enabled, trajectoryMode, speedHz, elevationRangeDeg,
@@ -493,32 +493,32 @@ class NativeAudioEngine @Inject constructor(
     }
 
     fun setSpatialHeadPose(w: Float, x: Float, y: Float, z: Float) {
-        if (!nativeAvailable) return
+        if (!libraryLoaded) return
         try { nativeSetSpatialHeadPose(w, x, y, z) } catch (_: LinkageError) { }
     }
 
     fun triggerSpatialRecenter() {
-        if (!nativeAvailable) return
+        if (!libraryLoaded) return
         try { nativeTriggerSpatialRecenter() } catch (_: LinkageError) { }
     }
 
     fun loadSofaDataset(bytes: ByteArray): Boolean {
-        if (!nativeAvailable || bytes.isEmpty()) return false
+        if (!libraryLoaded || bytes.isEmpty()) return false
         return try { nativeLoadSofaDataset(bytes) } catch (_: LinkageError) { false }
     }
 
     fun unloadSofaDataset() {
-        if (!nativeAvailable) return
+        if (!libraryLoaded) return
         try { nativeUnloadSofaDataset() } catch (_: LinkageError) { }
     }
 
     fun getSpatialTelemetry(out: FloatArray): Boolean {
-        if (!nativeAvailable || out.size < 15) return false
+        if (!libraryLoaded || out.size < 15) return false
         return try { nativeGetSpatialTelemetry(out) } catch (_: LinkageError) { false }
     }
 
     fun setMasteringConfig(config: MasteringChainConfig, bitPerfectActive: Boolean) {
-        if (!nativeAvailable) return
+        if (!libraryLoaded) return
         val effective = MasteringChainPolicy.effectiveConfig(config, bitPerfectActive)
         try {
             nativeSetMasteringConfig(

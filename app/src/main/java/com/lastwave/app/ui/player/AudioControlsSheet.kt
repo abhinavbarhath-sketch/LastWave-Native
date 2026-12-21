@@ -755,7 +755,7 @@ internal fun AudioControlsSheet(
                 ) {
                     com.lastwave.app.ui.spatial.SpatialStudioScreen(
                         player = player,
-                        currentTrackKey = state.current?.mediaIdKey(),
+                        currentTrackKey = state.current?.videoId ?: state.current?.internalTrackId ?: state.current?.title,
                         currentTrackTitle = state.current?.title,
                         onBack = { showSpatialStudio = false },
                     )
@@ -764,7 +764,7 @@ internal fun AudioControlsSheet(
 
             var showMasteringSheet by remember { mutableStateOf(false) }
             var masteringConfig by remember { mutableStateOf(com.lastwave.app.playback.MasteringChainConfig()) }
-            val bitPerfectActive = player.isBitPerfectEnabled.value || player.isUsbExclusiveActive
+            val bitPerfectActive = player.bitPerfectEnabled || player.isUsbExclusiveActive
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -816,7 +816,7 @@ internal fun AudioControlsSheet(
                     bitPerfectActive = bitPerfectActive,
                     onConfigChange = { next ->
                         masteringConfig = next
-                        player.nativeAudioEngine.setMasteringConfig(next, bitPerfectActive)
+                        player.setMasteringConfig(next)
                     },
                     onDismiss = { showMasteringSheet = false },
                 )

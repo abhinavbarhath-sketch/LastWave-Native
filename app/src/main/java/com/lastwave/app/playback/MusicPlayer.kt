@@ -1935,7 +1935,7 @@ class MusicPlayer @Inject constructor(
         // AutoMix / stream-upgrade swap and stays active for the following
         // songs, so it uses the same resilient adaptive buffer: the old
         // 15-30s window ran dry on network dips and stalled songs mid-way.
-        val baseLoadControl = adaptiveLoadControl
+        val baseLoadControl = adaptiveLoadControl.buildLoadControl()
         var builtSink: NativeProcessingAudioSink? = null
         // One haptics analyser per player sink. It is fed from
         // NativeProcessingAudioSink.handleBuffer: Media3 1.2.1 drops custom
@@ -4825,6 +4825,10 @@ class MusicPlayer @Inject constructor(
             persistPlaybackSession()
         }
     }
+    fun setMasteringConfig(config: MasteringChainConfig) {
+        nativeAudioEngine.get().setMasteringConfig(config, bitPerfectEnabled || exclusiveUsbOutput.isActive())
+    }
+
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = onMain {
         if (fromIndex == toIndex) return@onMain
         val snapshot = _state.value

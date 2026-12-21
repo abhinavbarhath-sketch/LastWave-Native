@@ -956,6 +956,23 @@ void unloadSharedSofa() noexcept {
     sharedSpatialTelemetry().pinnaFallbackActive.store(true, std::memory_order_relaxed);
 }
 
+DspProcessor::Biquad DspProcessor::Biquad::lowPass(
+    double sampleRate,
+    double frequency,
+    double q) noexcept {
+    Biquad filter;
+    const double omega = 2.0 * kPi * safeFrequency(sampleRate, frequency) / sampleRate;
+    const double cosine = std::cos(omega);
+    const double alpha = std::sin(omega) / (2.0 * std::max(q, 0.01));
+    const double a0 = 1.0 + alpha;
+    filter.b0 = ((1.0 - cosine) * 0.5) / a0;
+    filter.b1 = (1.0 - cosine) / a0;
+    filter.b2 = filter.b0;
+    filter.a1 = (-2.0 * cosine) / a0;
+    filter.a2 = (1.0 - alpha) / a0;
+    return filter;
+}
+
 DspProcessor::Biquad DspProcessor::Biquad::highPass(
     double sampleRate,
     double frequency,

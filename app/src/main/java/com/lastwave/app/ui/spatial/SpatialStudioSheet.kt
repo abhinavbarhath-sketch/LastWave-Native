@@ -29,7 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.ThreeSixty
+import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -231,7 +231,7 @@ fun SpatialStudioScreen(
                         },
                     ) {
                         Icon(
-                            if (orbitCameraMode) Icons.Rounded.ThreeSixty else Icons.Rounded.TouchApp,
+                            if (orbitCameraMode) Icons.Rounded.SurroundSound else Icons.Rounded.TouchApp,
                             contentDescription = if (orbitCameraMode) "Orbit Camera Mode" else "Move Source Mode",
                             tint = if (orbitCameraMode) StudioColors.Violet else StudioColors.Cyan,
                         )
