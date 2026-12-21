@@ -28,6 +28,7 @@
 #include <cstdint>
 
 #include "ParametricEq.h"
+#include "spatial/SpatialDspCore.h"
 
 namespace lastwave::audio {
 
@@ -243,12 +244,19 @@ private:
     // the rest of the DSP, also while Bit-Perfect is on: the user asked for
     // the correction, so it is applied and the verdict reports "Direct + EQ".
     ParametricEq parametricEq_{};
+    spatial::SpatialDspCore spatialCore_{};
 
     // Rebuilds one trimmed stage from its design spec plus the smoothed
     // trim value. Peaking/shelf stages keep filter state (coefficients
     // only, like the equalizer path); high-pass stages update their linear
     // post gain. Control-rate only, called from the coefficient tick.
     void applyClarityTrim(std::size_t stage, float trimDb) noexcept;
+    spatial::SpatialDspCore& spatialCore() noexcept { return spatialCore_; }
 };
+
+spatial::SpatialParamBlock& sharedSpatialParams() noexcept;
+spatial::SpatialTelemetry& sharedSpatialTelemetry() noexcept;
+bool loadSharedSofaBytes(const uint8_t* data, int32_t sizeBytes) noexcept;
+void unloadSharedSofa() noexcept;
 
 }  // namespace lastwave::audio

@@ -530,3 +530,131 @@ Java_com_lastwave_app_playback_NativeAudioEngine_nativeRateAdaptationCount(
     const auto* engine = fromHandle(handle);
     return engine == nullptr ? 0 : static_cast<jlong>(engine->rateAdaptationCount());
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatialStudioParams(
+    JNIEnv*,
+    jobject,
+    jboolean enabled,
+    jint trajectoryMode,
+    jfloat speedHz,
+    jfloat elevationRangeDeg,
+    jfloat manualThetaDeg,
+    jfloat manualPhiDeg,
+    jfloat virtualRadius,
+    jfloat intensityClamp,
+    jboolean anchoredCoreEnabled,
+    jfloat centerAnchorMix,
+    jfloat transientPinStrength,
+    jint roomPreset,
+    jfloat earlyMix,
+    jfloat lateDecay,
+    jfloat airAbsorptionAmount,
+    jboolean dopplerEnabled,
+    jboolean headTrackingEnabled,
+    jint lockMode,
+    jint driftMode,
+    jfloat deadbandDeg,
+    jfloat smoothingDamping,
+    jint busMode,
+    jfloat msWidth,
+    jfloat haasDecorrelationMs,
+    jint bassMonoHz,
+    jboolean autoPhaseGuard) {
+    auto& p = lastwave::audio::sharedSpatialParams();
+    p.enabled.store(enabled == JNI_TRUE, std::memory_order_release);
+    p.trajectoryMode.store(trajectoryMode, std::memory_order_relaxed);
+    p.speedHz.store(speedHz, std::memory_order_relaxed);
+    p.elevationRangeDeg.store(elevationRangeDeg, std::memory_order_relaxed);
+    p.manualThetaDeg.store(manualThetaDeg, std::memory_order_relaxed);
+    p.manualPhiDeg.store(manualPhiDeg, std::memory_order_relaxed);
+    p.virtualRadius.store(virtualRadius, std::memory_order_relaxed);
+    p.intensityClamp.store(intensityClamp, std::memory_order_relaxed);
+    p.anchoredCoreEnabled.store(anchoredCoreEnabled == JNI_TRUE, std::memory_order_relaxed);
+    p.centerAnchorMix.store(centerAnchorMix, std::memory_order_relaxed);
+    p.transientPinStrength.store(transientPinStrength, std::memory_order_relaxed);
+    p.roomPreset.store(roomPreset, std::memory_order_relaxed);
+    p.earlyMix.store(earlyMix, std::memory_order_relaxed);
+    p.lateDecay.store(lateDecay, std::memory_order_relaxed);
+    p.airAbsorptionAmount.store(airAbsorptionAmount, std::memory_order_relaxed);
+    p.dopplerEnabled.store(dopplerEnabled == JNI_TRUE, std::memory_order_relaxed);
+    p.headTrackingEnabled.store(headTrackingEnabled == JNI_TRUE, std::memory_order_relaxed);
+    p.lockMode.store(lockMode, std::memory_order_relaxed);
+    p.driftMode.store(driftMode, std::memory_order_relaxed);
+    p.deadbandDeg.store(deadbandDeg, std::memory_order_relaxed);
+    p.smoothingDamping.store(smoothingDamping, std::memory_order_relaxed);
+    p.busMode.store(busMode, std::memory_order_relaxed);
+    p.msWidth.store(msWidth, std::memory_order_relaxed);
+    p.haasDecorrelationMs.store(haasDecorrelationMs, std::memory_order_relaxed);
+    p.bassMonoHz.store(bassMonoHz, std::memory_order_relaxed);
+    p.autoPhaseGuard.store(autoPhaseGuard == JNI_TRUE, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeSetSpatialHeadPose(
+    JNIEnv*,
+    jobject,
+    jfloat w,
+    jfloat x,
+    jfloat y,
+    jfloat z) {
+    lastwave::audio::sharedSpatialParams().writeQuaternion(w, x, y, z);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeTriggerSpatialRecenter(
+    JNIEnv*,
+    jobject) {
+    lastwave::audio::sharedSpatialParams().recenterEpoch.fetch_add(1u, std::memory_order_release);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeLoadSofaDataset(
+    JNIEnv* env,
+    jobject,
+    jbyteArray data) {
+    if (data == nullptr) return JNI_FALSE;
+    const jsize len = env->GetArrayLength(data);
+    if (len <= 0) return JNI_FALSE;
+    jbyte* ptr = env->GetByteArrayElements(data, nullptr);
+    if (ptr == nullptr) return JNI_FALSE;
+    const bool ok = lastwave::audio::loadSharedSofaBytes(reinterpret_cast<const uint8_t*>(ptr), static_cast<int32_t>(len));
+    env->ReleaseByteArrayElements(data, ptr, JNI_ABORT);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeUnloadSofaDataset(
+    JNIEnv*,
+    jobject) {
+    lastwave::audio::unloadSharedSofa();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_lastwave_app_playback_NativeAudioEngine_nativeGetSpatialTelemetry(
+    JNIEnv* env,
+    jobject,
+    jfloatArray outArray) {
+    if (outArray == nullptr) return JNI_FALSE;
+    if (env->GetArrayLength(outArray) < 15) return JNI_FALSE;
+    const auto& t = lastwave::audio::sharedSpatialTelemetry();
+    std::array<float, 15> buf{
+        t.thetaDeg.load(std::memory_order_relaxed),
+        t.phiDeg.load(std::memory_order_relaxed),
+        t.radius.load(std::memory_order_relaxed),
+        t.headYawDeg.load(std::memory_order_relaxed),
+        t.headPitchDeg.load(std::memory_order_relaxed),
+        t.headRollDeg.load(std::memory_order_relaxed),
+        t.driftBiasDeg.load(std::memory_order_relaxed),
+        t.correlation.load(std::memory_order_relaxed),
+        t.limiterGrDb.load(std::memory_order_relaxed),
+        t.cpuLoadPercent.load(std::memory_order_relaxed),
+        static_cast<float>(t.xrunCount.load(std::memory_order_relaxed)),
+        t.bypassedBitPerfect.load(std::memory_order_relaxed) ? 1.0f : 0.0f,
+        t.pinnaFallbackActive.load(std::memory_order_relaxed) ? 1.0f : 0.0f,
+        static_cast<float>(t.sofaGridCount.load(std::memory_order_relaxed)),
+        static_cast<float>(t.sampleRateHz.load(std::memory_order_relaxed)),
+    };
+    env->SetFloatArrayRegion(outArray, 0, 15, buf.data());
+    return JNI_TRUE;
+}

@@ -216,6 +216,7 @@ void DspProcessor::configure(double sampleRate) noexcept {
     limiterGain_ = 1.0F;
     clarityChainActive_ = currentWet_ > 0.0F;
     parametricEq_.configure(sampleRate_, 2);
+    spatialCore_.configure(sampleRate_);
     reset();
 }
 
@@ -231,6 +232,7 @@ void DspProcessor::reset() noexcept {
     crossfeed_.clear();
     for (auto& band : equalizerBands_) band.clear();
     parametricEq_.reset();
+    spatialCore_.reset();
     limiterGain_ = 1.0F;
     microFadePosition_ = 0;
     dcXPrev_.fill(0.0);
@@ -243,6 +245,8 @@ void DspProcessor::setStudioMasterClarity(bool enabled) noexcept {
 
 void DspProcessor::setBitPerfect(bool enabled) noexcept {
     bitPerfectEnabled_.store(enabled, std::memory_order_release);
+    sharedSpatialParams().bitPerfectBypass.store(enabled, std::memory_order_release);
+    sharedSpatialTelemetry().bypassedBitPerfect.store(enabled, std::memory_order_relaxed);
 }
 
 void DspProcessor::setPeakProtectionEnabled(bool enabled) noexcept {
@@ -384,6 +388,7 @@ void DspProcessor::process(
     };
     if (bitPerfectEnabled_.load(std::memory_order_acquire)) {
         clampParametricOutput();
+        sharedSpatialTelemetry().bypassedBitPerfect.store(true, std::memory_order_relaxed);
         return;
     }
     // Atmos-aware bypass forces the clarity chain off independent of the
@@ -706,6 +711,43 @@ void DspProcessor::process(
         crossfeed_.clear();
         clarityChainActive_ = false;
     }
+    if (channelCount == 2) {
+        spatialCore_.process(samples, frameCount, channelCount, sharedSpatialParams(), sharedSpatialTelemetry());
+    }
+}
+
+spatial::SpatialParamBlock& sharedSpatialParams() noexcept {
+    static spatial::SpatialParamBlock instance;
+    return instance;
+}
+
+spatial::SpatialTelemetry& sharedSpatialTelemetry() noexcept {
+    static spatial::SpatialTelemetry instance;
+    return instance;
+}
+
+bool loadSharedSofaBytes(const uint8_t* data, int32_t sizeBytes) noexcept {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    bool anyLoaded = false;
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr && instance->spatialCore().loadSofaBytes(data, sizeBytes)) {
+            anyLoaded = true;
+        }
+    }
+    if (anyLoaded) {
+        sharedSpatialTelemetry().sofaGridCount.store(128, std::memory_order_relaxed);
+        sharedSpatialTelemetry().pinnaFallbackActive.store(false, std::memory_order_relaxed);
+    }
+    return anyLoaded;
+}
+
+void unloadSharedSofa() noexcept {
+    std::lock_guard<std::mutex> registryLock(clarityRegistryMutex());
+    for (auto* instance : clarityRegistry()) {
+        if (instance != nullptr) instance->spatialCore().unloadSofa();
+    }
+    sharedSpatialTelemetry().sofaGridCount.store(0, std::memory_order_relaxed);
+    sharedSpatialTelemetry().pinnaFallbackActive.store(true, std::memory_order_relaxed);
 }
 
 DspProcessor::Biquad DspProcessor::Biquad::highPass(

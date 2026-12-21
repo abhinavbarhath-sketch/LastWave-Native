@@ -50,6 +50,19 @@ if(NOT soxr_source_POPULATED)
     set_target_properties(soxr PROPERTIES VERSION "" SOVERSION "")
 endif()
 
+FetchContent_Declare(
+    mysofa_source
+    URL https://github.com/hoene/libmysofa/archive/refs/tags/v1.3.3.tar.gz
+    URL_HASH SHA256=563be91f9e6db2c3d79e4f58f9915048fb9986d60d9d5b102536fb099f98b343
+)
+FetchContent_GetProperties(mysofa_source)
+if(NOT mysofa_source_POPULATED)
+    FetchContent_Populate(mysofa_source)
+    set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${mysofa_source_SOURCE_DIR}" "${mysofa_source_BINARY_DIR}" EXCLUDE_FROM_ALL)
+endif()
+
 add_library(
     lastwave_audio
     SHARED
@@ -64,6 +77,8 @@ add_library(
     SecretsBridge.cpp
     dsd/DsdDecimator.cpp
     dsd/DsdJniBridge.cpp
+    spatial/SpatialDspCore.cpp
+    spatial/SofaHrtfConvolver.cpp
 )
 
 target_include_directories(
@@ -71,6 +86,7 @@ target_include_directories(
     PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${soxr_source_SOURCE_DIR}/src"
+    "${mysofa_source_SOURCE_DIR}/src/hrtf"
 )
 
 target_compile_options(
@@ -91,6 +107,8 @@ target_link_libraries(
     PRIVATE
     oboe::oboe
     soxr
+    mysofa-static
+    z
     android
     log
 )

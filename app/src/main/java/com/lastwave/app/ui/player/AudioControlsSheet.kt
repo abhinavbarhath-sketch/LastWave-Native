@@ -704,6 +704,64 @@ internal fun AudioControlsSheet(
                 modifier = Modifier.heightIn(min = 48.dp),
             )
 
+            var showSpatialStudio by remember { mutableStateOf(false) }
+            val spatialStore = remember(textContext) {
+                com.lastwave.app.playback.spatial.SpatialStudioStore(textContext.applicationContext)
+            }
+            val spatialBundle by spatialStore.bundle.collectAsStateWithLifecycle(
+                initialValue = com.lastwave.app.playback.spatial.SpatialStudioBundle(),
+            )
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                onClick = { showSpatialStudio = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Spatial Studio (9D / 12D Dome)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (spatialBundle.config.enabled) {
+                                "${spatialBundle.config.presetId.label} • ${spatialBundle.config.busMode.label}"
+                            } else {
+                                "Tap to open 3D Polar Dome, Room & Head-Tracking"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = if (spatialBundle.config.enabled) "Active" else "Off",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (spatialBundle.config.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (showSpatialStudio) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showSpatialStudio = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    com.lastwave.app.ui.spatial.SpatialStudioScreen(
+                        player = player,
+                        currentTrackKey = state.current?.mediaIdKey(),
+                        currentTrackTitle = state.current?.title,
+                        onBack = { showSpatialStudio = false },
+                    )
+                }
+            }
+
             val hapticsConfig by player.hapticsController.config.collectAsStateWithLifecycle()
             val isUsbActive = player.isUsbExclusiveActive
             val isHardwareAvailable = player.hapticsController.isHardwareHapticGeneratorAvailable()
