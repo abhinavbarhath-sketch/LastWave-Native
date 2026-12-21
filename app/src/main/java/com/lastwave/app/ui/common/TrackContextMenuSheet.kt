@@ -107,6 +107,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import com.lastwave.app.R
+import com.lastwave.app.data.local.DOWNLOAD_QUALITY_BEST_AVAILABLE
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
@@ -155,6 +156,7 @@ internal fun DownloadMenuAction(
 ) {
     var qualityMenuExpanded by remember { mutableStateOf(false) }
     val qualityOptions = listOf(
+        DOWNLOAD_QUALITY_BEST_AVAILABLE to "Best available",
         28 to stringResource(R.string.menu_quality_atmos),
         27 to "${stringResource(R.string.menu_quality_hires)} (24/192)",
         7 to "${stringResource(R.string.menu_quality_hires)} (24/96)",

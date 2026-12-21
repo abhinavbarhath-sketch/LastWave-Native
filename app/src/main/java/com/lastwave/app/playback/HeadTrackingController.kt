@@ -5,14 +5,30 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioManager
+import android.media.Spatializer
+import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
+
+/** Pure yaw-smoothing & recenter helper for head tracking. */
+internal object HeadTrackingMath {
+    fun smoothYawDeg(currentYaw: Float, targetYaw: Float, damping: Float): Float {
+        val alpha = (1f - damping.coerceIn(0f, 0.96f)).coerceIn(0.04f, 1f)
+        var delta = targetYaw - currentYaw
+        while (delta > 180f) delta -= 360f
+        while (delta < -180f) delta += 360f
+        val next = currentYaw + delta * alpha
+        return if (abs(next) < 0.05f) 0f else next
+    }
+}
 
 /** Live head orientation in degrees, relative to the recentered forward. */
 data class HeadOrientation(
@@ -48,6 +64,45 @@ class HeadTrackingController @Inject constructor(
     private val _orientation = MutableStateFlow(HeadOrientation())
     val orientation: StateFlow<HeadOrientation> = _orientation.asStateFlow()
 
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+    private val _isTrackingActive = MutableStateFlow(false)
+    val isTrackingActive: StateFlow<Boolean> = _isTrackingActive.asStateFlow()
+
+    private val _systemSpatialAudioActive = MutableStateFlow(false)
+    val systemSpatialAudioActive: StateFlow<Boolean> = _systemSpatialAudioActive.asStateFlow()
+
+    fun refreshSystemSpatialStatus(): Boolean {
+        val active = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                val sp = audioManager?.spatializer
+                sp != null &&
+                    sp.immersiveAudioLevel != Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_NONE &&
+                    sp.isEnabled &&
+                    sp.isAvailable
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        _systemSpatialAudioActive.value = active
+        return active
+    }
+
+    fun isSensorAvailable(): Boolean {
+        val sm = sensorManager ?: return false
+        return sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) != null ||
+            sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null
+    }
+
+    fun startTracking(): Boolean {
+        start()
+        return _isTrackingActive.value
+    }
+
+    fun stopTracking() {
+        stop()
+    }
+
     private var sensor: Sensor? = null
     private var running = false
 
@@ -67,11 +122,13 @@ class HeadTrackingController @Inject constructor(
         if (ok) {
             running = true
             lastEventNanos = 0L
+            _isTrackingActive.value = true
         }
     }
 
     fun stop() {
         if (!running) return
+        _isTrackingActive.value = false
         sensorManager?.unregisterListener(this)
         sensor = null
         running = false
@@ -87,6 +144,7 @@ class HeadTrackingController @Inject constructor(
         offset[0] = smoothed[0]; offset[1] = smoothed[1]
         offset[2] = smoothed[2]; offset[3] = smoothed[3]
         SpatialEngineBridge.writeActiveRecenterQuaternion(offset[0], offset[1], offset[2], offset[3])
+        engine.triggerSpatialRecenter()
         publish()
     }
 
@@ -136,6 +194,7 @@ class HeadTrackingController @Inject constructor(
         )
         _orientation.value = orientation
         engine.setSpatial8dHeadTracking(orientation.yawDeg, orientation.pitchDeg, orientation.rollDeg)
+        engine.setSpatialHeadPose(smoothed[0], smoothed[1], smoothed[2], smoothed[3])
         SpatialEngineBridge.writeActiveQuaternion(smoothed[0], smoothed[1], smoothed[2], smoothed[3])
         SpatialEngineBridge.writeActiveRecenterQuaternion(offset[0], offset[1], offset[2], offset[3])
     }

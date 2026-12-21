@@ -760,6 +760,124 @@ internal fun AudioControlsSheet(
                 modifier = Modifier.heightIn(min = 48.dp),
             )
 
+            var showSpatialStudio by remember { mutableStateOf(false) }
+            val spatialStore = remember(textContext) {
+                com.lastwave.app.playback.spatial.SpatialStudioStore(textContext.applicationContext)
+            }
+            val spatialBundle by spatialStore.bundle.collectAsStateWithLifecycle(
+                initialValue = com.lastwave.app.playback.spatial.SpatialStudioBundle(),
+            )
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                onClick = { showSpatialStudio = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Spatial Studio (9D / 12D Dome)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (spatialBundle.config.enabled) {
+                                "${spatialBundle.config.presetId.label} • ${spatialBundle.config.busMode.label}"
+                            } else {
+                                "Tap to open 3D Polar Dome, Room & Head-Tracking"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = if (spatialBundle.config.enabled) "Active" else "Off",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (spatialBundle.config.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (showSpatialStudio) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showSpatialStudio = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    com.lastwave.app.ui.spatial.SpatialStudioScreen(
+                        player = player,
+                        currentTrackKey = state.current?.videoId ?: state.current?.internalTrackId ?: state.current?.title,
+                        currentTrackTitle = state.current?.title,
+                        onBack = { showSpatialStudio = false },
+                    )
+                }
+            }
+
+            var showMasteringSheet by remember { mutableStateOf(false) }
+            var masteringConfig by remember { mutableStateOf(com.lastwave.app.playback.MasteringChainConfig()) }
+            val bitPerfectActive = player.bitPerfectEnabled || player.isUsbExclusiveActive
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                onClick = { showMasteringSheet = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "18-Stage Mastering DSP",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = when {
+                                bitPerfectActive -> "Bypassed for Bit-Perfect output"
+                                masteringConfig.enabled -> "32-bit float chain active (-1.0 dBTP)"
+                                else -> "Tap to configure Dynamics, Tube & True-Peak"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = when {
+                            bitPerfectActive -> "Bit-Perfect"
+                            masteringConfig.enabled -> "Active"
+                            else -> "Off"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (masteringConfig.enabled && !bitPerfectActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (showMasteringSheet) {
+                MasteringDspSheet(
+                    config = masteringConfig,
+                    bitPerfectActive = bitPerfectActive,
+                    onConfigChange = { next ->
+                        masteringConfig = next
+                        player.setMasteringConfig(next)
+                    },
+                    onDismiss = { showMasteringSheet = false },
+                )
+            }
+
             // Quick Smart Audio & Quality Tuner card
             val tunerStore = remember(textContext) { com.lastwave.app.data.quality.SmartTunerStore(textContext.applicationContext) }
             val qualityStore = remember(textContext) { com.lastwave.app.data.quality.QualityStore(textContext.applicationContext) }

@@ -1004,6 +1004,144 @@ class NativeAudioEngine @Inject constructor(
     private external fun nativeStreamRestartCount(handle: Long): Long
     private external fun nativeRateAdaptationCount(handle: Long): Long
 
+    fun setSpatialStudioParams(
+        enabled: Boolean,
+        trajectoryMode: Int,
+        speedHz: Float,
+        elevationRangeDeg: Float,
+        manualThetaDeg: Float,
+        manualPhiDeg: Float,
+        virtualRadius: Float,
+        intensityClamp: Float,
+        anchoredCoreEnabled: Boolean,
+        centerAnchorMix: Float,
+        transientPinStrength: Float,
+        roomPreset: Int,
+        earlyMix: Float,
+        lateDecay: Float,
+        airAbsorptionAmount: Float,
+        dopplerEnabled: Boolean,
+        headTrackingEnabled: Boolean,
+        lockMode: Int,
+        driftMode: Int,
+        deadbandDeg: Float,
+        smoothingDamping: Float,
+        busMode: Int,
+        msWidth: Float,
+        haasDecorrelationMs: Float,
+        bassMonoHz: Int,
+        autoPhaseGuard: Boolean,
+    ) {
+        if (!libraryLoaded) return
+        try {
+            nativeSetSpatialStudioParams(
+                enabled, trajectoryMode, speedHz, elevationRangeDeg,
+                manualThetaDeg, manualPhiDeg, virtualRadius, intensityClamp,
+                anchoredCoreEnabled, centerAnchorMix, transientPinStrength,
+                roomPreset, earlyMix, lateDecay, airAbsorptionAmount, dopplerEnabled,
+                headTrackingEnabled, lockMode, driftMode, deadbandDeg, smoothingDamping,
+                busMode, msWidth, haasDecorrelationMs, bassMonoHz, autoPhaseGuard,
+            )
+        } catch (_: LinkageError) { }
+    }
+
+    fun setSpatialHeadPose(w: Float, x: Float, y: Float, z: Float) {
+        if (!libraryLoaded) return
+        try { nativeSetSpatialHeadPose(w, x, y, z) } catch (_: LinkageError) { }
+    }
+
+    fun triggerSpatialRecenter() {
+        if (!libraryLoaded) return
+        try { nativeTriggerSpatialRecenter() } catch (_: LinkageError) { }
+    }
+
+    fun loadSofaDataset(bytes: ByteArray): Boolean {
+        if (!libraryLoaded || bytes.isEmpty()) return false
+        return try { nativeLoadSofaDataset(bytes) } catch (_: LinkageError) { false }
+    }
+
+    fun unloadSofaDataset() {
+        if (!libraryLoaded) return
+        try { nativeUnloadSofaDataset() } catch (_: LinkageError) { }
+    }
+
+    fun getSpatialTelemetry(out: FloatArray): Boolean {
+        if (!libraryLoaded || out.size < 15) return false
+        return try { nativeGetSpatialTelemetry(out) } catch (_: LinkageError) { false }
+    }
+
+    fun setMasteringConfig(config: MasteringChainConfig, bitPerfectActive: Boolean) {
+        if (!libraryLoaded) return
+        val effective = MasteringChainPolicy.effectiveConfig(config, bitPerfectActive)
+        try {
+            nativeSetMasteringConfig(
+                enabled = effective.enabled,
+                replayGainDb = effective.replayGainDb,
+                headroomPadEnabled = effective.headroomPadEnabled,
+                subBassExciterAmount = effective.subBassExciterAmount,
+                multibandEnabled = effective.multibandEnabled,
+                multibandAmount = effective.multibandAmount,
+                stereoWidenerEnabled = effective.stereoWidenerEnabled,
+                stereoWidth = effective.stereoWidth,
+                tubeSaturationEnabled = effective.tubeSaturationEnabled,
+                tubeDrive = effective.tubeDrive,
+                roomReverbEnabled = effective.roomReverbEnabled,
+                roomMix = effective.roomMix,
+                truePeakLimiterEnabled = effective.truePeakLimiterEnabled,
+            )
+        } catch (_: LinkageError) {
+        }
+    }
+
+    private external fun nativeSetSpatialStudioParams(
+        enabled: Boolean,
+        trajectoryMode: Int,
+        speedHz: Float,
+        elevationRangeDeg: Float,
+        manualThetaDeg: Float,
+        manualPhiDeg: Float,
+        virtualRadius: Float,
+        intensityClamp: Float,
+        anchoredCoreEnabled: Boolean,
+        centerAnchorMix: Float,
+        transientPinStrength: Float,
+        roomPreset: Int,
+        earlyMix: Float,
+        lateDecay: Float,
+        airAbsorptionAmount: Float,
+        dopplerEnabled: Boolean,
+        headTrackingEnabled: Boolean,
+        lockMode: Int,
+        driftMode: Int,
+        deadbandDeg: Float,
+        smoothingDamping: Float,
+        busMode: Int,
+        msWidth: Float,
+        haasDecorrelationMs: Float,
+        bassMonoHz: Int,
+        autoPhaseGuard: Boolean,
+    )
+    private external fun nativeSetSpatialHeadPose(w: Float, x: Float, y: Float, z: Float)
+    private external fun nativeTriggerSpatialRecenter()
+    private external fun nativeLoadSofaDataset(data: ByteArray): Boolean
+    private external fun nativeUnloadSofaDataset()
+    private external fun nativeGetSpatialTelemetry(outArray: FloatArray): Boolean
+    private external fun nativeSetMasteringConfig(
+        enabled: Boolean,
+        replayGainDb: Float,
+        headroomPadEnabled: Boolean,
+        subBassExciterAmount: Float,
+        multibandEnabled: Boolean,
+        multibandAmount: Float,
+        stereoWidenerEnabled: Boolean,
+        stereoWidth: Float,
+        tubeSaturationEnabled: Boolean,
+        tubeDrive: Float,
+        roomReverbEnabled: Boolean,
+        roomMix: Float,
+        truePeakLimiterEnabled: Boolean,
+    )
+
     companion object {
         const val TAG = "NativeAudioEngine"
         const val EQUALIZER_BAND_COUNT = 15

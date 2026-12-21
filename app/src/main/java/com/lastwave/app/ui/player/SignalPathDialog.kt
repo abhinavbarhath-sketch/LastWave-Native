@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +84,7 @@ fun SignalPathDialog(
     internalEnabled: Boolean = false,
     internalUnderruns: Long? = null,
     usbDiagnostic: (() -> String)? = null,
+    nativeAudioEngine: com.lastwave.app.playback.NativeAudioEngine? = null,
 ) {
     val musicPlayer = LocalMusicPlayer.current
     var graphTelemetry by remember { mutableStateOf<FloatArray?>(null) }
@@ -215,6 +217,20 @@ fun SignalPathDialog(
                     Text(stringResource(R.string.sig_buffers_value, (report.appRateHz * 0.05).toInt()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     Text(stringResource(R.string.sig_latency), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.SemiBold)
                     Text("${report.outputLatencyMs * 2} ms", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    if (report.masteringStages.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        val activeCount = report.masteringStages.count { it.active }
+                        Text(
+                            text = if (report.bitPerfect) {
+                                "18-Stage Mastering: Bypassed (Bit-Perfect)"
+                            } else {
+                                "18-Stage Mastering: $activeCount/18 active · Resampler: ${if (report.resamplerActive) "Active" else "Off"} · TPDF Dither: ${if (report.tpdfDitherActive) "Single-pass" else "Off"}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                     graphTelemetry?.let { gt ->
                         val graphLatMs = gt[1]
                         val cpuPct = gt[2]
@@ -368,6 +384,70 @@ fun SignalPathDialog(
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (bt.isLossyFallback) Color(0xFFFFB74D) else MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Spatial Studio Live Telemetry Card (250ms poll while visible)
+                if (nativeAudioEngine != null) {
+                    val spatialContext = androidx.compose.ui.platform.LocalContext.current
+                    val spatialStore = androidx.compose.runtime.remember(spatialContext) {
+                        com.lastwave.app.playback.spatial.SpatialStudioStore(spatialContext.applicationContext)
+                    }
+                    val spatialBundle by spatialStore.bundle.collectAsStateWithLifecycle(
+                        initialValue = com.lastwave.app.playback.spatial.SpatialStudioBundle(),
+                    )
+                    var spatialSnap by androidx.compose.runtime.remember {
+                        androidx.compose.runtime.mutableStateOf(com.lastwave.app.playback.spatial.SpatialTelemetrySnapshot())
+                    }
+                    androidx.compose.runtime.LaunchedEffect(nativeAudioEngine) {
+                        val buf = FloatArray(15)
+                        while (true) {
+                            if (nativeAudioEngine.getSpatialTelemetry(buf)) {
+                                spatialSnap = com.lastwave.app.playback.spatial.SpatialTelemetrySnapshot.fromFloatArray(buf)
+                            }
+                            kotlinx.coroutines.delay(250L)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF0D0F14),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                    ) {
+                        val cfg = spatialBundle.config
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    "Spatial Studio Chain",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF38E1FF),
+                                )
+                                Text(
+                                    if (spatialSnap.bypassedBitPerfect) "BYPASSED (BIT-PERFECT)"
+                                    else if (cfg.enabled) cfg.presetId.label
+                                    else "Off",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (spatialSnap.bypassedBitPerfect) Color(0xFF3BE899) else Color.White,
+                                )
+                            }
+                            Text(
+                                "Bass-Mono: ${if (cfg.bassMonoHz == 0) "Off" else "${cfg.bassMonoHz} Hz"} -> Bus: ${cfg.busMode.label} -> HRTF: ${cfg.activeSofaName}${if (spatialSnap.pinnaFallbackActive) " (Pinna-Notch)" else ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFB4BED0),
+                            )
+                            Text(
+                                "Pos: θ ${"%+.1f".format(spatialSnap.thetaDeg)}° φ ${"%+.1f".format(spatialSnap.phiDeg)}° r ${"%.2f".format(spatialSnap.radius)} | HT: Y ${"%+.1f".format(spatialSnap.headYawDeg)}° P ${"%+.1f".format(spatialSnap.headPitchDeg)}° R ${"%+.1f".format(spatialSnap.headRollDeg)}°",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = Color.White,
+                            )
+                            Text(
+                                "Corr: ${"%+.2f".format(spatialSnap.correlation)} | GR: -${"%.1f".format(spatialSnap.limiterGrDb)} dB | Xruns: ${spatialSnap.xrunCount} | CPU: ${"%.1f".format(spatialSnap.cpuLoadPercent)}%",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = if (spatialSnap.correlation < 0f) Color(0xFFFF5468) else Color(0xFF3BE899),
                             )
                         }
                     }

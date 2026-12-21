@@ -409,6 +409,7 @@ class MusicPlayer @Inject constructor(
     private data class AdaptiveQualityTarget(val network: Network, val profile: Int, val quality: Int)
     @Volatile private var adaptiveTargetQuality: AdaptiveQualityTarget? = null
     private val adaptiveController = AdaptiveQualityController()
+    private val adaptiveLoadControl = AdaptiveBufferLoadControl()
 
     // --- Streaming/Download expansion (Track A, opt-in; defaults = baseline) ---
     // Member-injected like TrackDownloadManager's ledger writer so the manual
@@ -2202,16 +2203,7 @@ class MusicPlayer @Inject constructor(
                 isWifi = NetworkTierClassifier.detectTier(appContext) == NetworkTier.WIFI,
             )
         } else {
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs = */ 45_000,
-                    /* maxBufferMs = */ 120_000,
-                    /* bufferForPlaybackMs = */ 250,
-                    /* bufferForPlaybackAfterRebufferMs = */ 1_500,
-                )
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .setBackBuffer(15_000, true)
-                .build()
+            adaptiveLoadControl.buildLoadControl()
         }
         var builtSink: NativeProcessingAudioSink? = null
         var builtPlayerRef: ExoPlayer? = null
@@ -5339,6 +5331,10 @@ class MusicPlayer @Inject constructor(
             persistPlaybackSession()
         }
     }
+    fun setMasteringConfig(config: MasteringChainConfig) {
+        nativeAudioEngine.get().setMasteringConfig(config, bitPerfectEnabled || exclusiveUsbOutput.isActive())
+    }
+
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = onMain {
         if (fromIndex == toIndex) return@onMain
         val snapshot = _state.value
@@ -8238,6 +8234,16 @@ class MusicPlayer @Inject constructor(
     @MainThread
     private fun considerAdaptiveNetworkQuality(route: NetworkMonitor.ActiveRoute, routeChanged: Boolean) {
         if (routeChanged) enforceProfileOnUpcoming()
+        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val batterySaver = powerManager?.isPowerSaveMode == true
+        val netProfile = AdaptiveProfileSelector.selectProfile(
+            isConnected = route.network != null,
+            isCellular = route.isCellular,
+            isUnmetered = route.isUnmetered,
+            bandwidthKbps = adaptiveBandwidthKbps(route),
+            batterySaver = batterySaver,
+        )
+        adaptiveLoadControl.updateProfile(AdaptiveProfileSelector.bufferProfileFor(netProfile))
         val network = route.network ?: return
         val settings = latestPlaybackSettings
         if (isAdaptive(settings, route)) {

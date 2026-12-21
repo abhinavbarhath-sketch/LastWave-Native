@@ -45,8 +45,15 @@ data class ThemePrefs(
     val accentLight: String = "#5ADBBC",
     val accentMode: AccentMode = AccentMode.DYNAMIC,
     val amoled: Boolean = false,
+    /** Pure-black #000000 dark mode with zero color tint on surfaces. */
+    val neutralOled: Boolean = false,
     /** Optional translucent glass chrome. Off by default for clean Material You Expressive surfaces. */
     val liquidGlass: Boolean = false,
+    val glassBlurScale: Float = 1.0f,
+    val glassAlphaScale: Float = 1.0f,
+    val glassFlatFallback: Boolean = false,
+    val visualizerStyle: String = "off",
+    val loopingVideoBackground: Boolean = false,
     /** Optional compact Material 3 floating dock instead of the standard bottom tabs. */
     val md3NavBar: Boolean = false,
     /** Whether bottom navigation tabs are completely hidden. */
@@ -70,7 +77,13 @@ class ThemePreferences @Inject constructor(
         val ACCENT_LIGHT = stringPreferencesKey("lw_accentLight")
         val ACCENT_MODE = stringPreferencesKey("lw_accentMode")
         val AMOLED = booleanPreferencesKey("lw_amoled")
+        val NEUTRAL_OLED = booleanPreferencesKey("lw_neutral_oled")
         val LIQUID_GLASS = booleanPreferencesKey("lw_liquidGlass")
+        val GLASS_BLUR_SCALE = androidx.datastore.preferences.core.floatPreferencesKey("lw_glass_blur_scale")
+        val GLASS_ALPHA_SCALE = androidx.datastore.preferences.core.floatPreferencesKey("lw_glass_alpha_scale")
+        val GLASS_FLAT_FALLBACK = booleanPreferencesKey("lw_glass_flat_fallback")
+        val VISUALIZER_STYLE = stringPreferencesKey("lw_visualizer_style")
+        val LOOPING_VIDEO_BG = booleanPreferencesKey("lw_looping_video_bg")
         val MD3_NAV_BAR = booleanPreferencesKey("lw_md3NavBar")
         val HIDE_NAV_TABS = booleanPreferencesKey("lw_hideNavTabs")
         val UI_HAPTICS = booleanPreferencesKey("lw_ui_haptics")
@@ -89,7 +102,13 @@ class ThemePreferences @Inject constructor(
                 accentLight = p.readSafely(Keys.ACCENT_LIGHT) ?: "#5ADBBC",
                 accentMode = AccentMode.fromStorage(p.readSafely(Keys.ACCENT_MODE)),
                 amoled = p.readSafely(Keys.AMOLED) ?: false,
+                neutralOled = p.readSafely(Keys.NEUTRAL_OLED) ?: false,
                 liquidGlass = p.readSafely(Keys.LIQUID_GLASS) ?: false,
+                glassBlurScale = (p.readSafely(Keys.GLASS_BLUR_SCALE) ?: 1.0f).coerceIn(0f, 1.5f),
+                glassAlphaScale = (p.readSafely(Keys.GLASS_ALPHA_SCALE) ?: 1.0f).coerceIn(0.5f, 1.5f),
+                glassFlatFallback = p.readSafely(Keys.GLASS_FLAT_FALLBACK) ?: false,
+                visualizerStyle = p.readSafely(Keys.VISUALIZER_STYLE) ?: "off",
+                loopingVideoBackground = p.readSafely(Keys.LOOPING_VIDEO_BG) ?: false,
                 md3NavBar = p.readSafely(Keys.MD3_NAV_BAR) ?: false,
                 hideNavTabs = p.readSafely(Keys.HIDE_NAV_TABS) ?: false,
                 uiHaptics = p.readSafely(Keys.UI_HAPTICS) ?: true,
@@ -156,8 +175,28 @@ class ThemePreferences @Inject constructor(
         dataStore.edit { it[Keys.AMOLED] = enabled }
     }
 
+    suspend fun setNeutralOled(enabled: Boolean) {
+        dataStore.edit { it[Keys.NEUTRAL_OLED] = enabled }
+    }
+
     suspend fun setLiquidGlass(enabled: Boolean) {
         dataStore.edit { it[Keys.LIQUID_GLASS] = enabled }
+    }
+
+    suspend fun setGlassTuning(blurScale: Float, alphaScale: Float, flatFallback: Boolean) {
+        dataStore.edit {
+            it[Keys.GLASS_BLUR_SCALE] = blurScale.coerceIn(0f, 1.5f)
+            it[Keys.GLASS_ALPHA_SCALE] = alphaScale.coerceIn(0.5f, 1.5f)
+            it[Keys.GLASS_FLAT_FALLBACK] = flatFallback
+        }
+    }
+
+    suspend fun setVisualizerStyle(styleId: String) {
+        dataStore.edit { it[Keys.VISUALIZER_STYLE] = styleId }
+    }
+
+    suspend fun setLoopingVideoBackground(enabled: Boolean) {
+        dataStore.edit { it[Keys.LOOPING_VIDEO_BG] = enabled }
     }
 
     suspend fun setMd3NavBar(enabled: Boolean) {

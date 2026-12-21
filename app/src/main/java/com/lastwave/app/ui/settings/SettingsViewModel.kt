@@ -689,6 +689,8 @@ class SettingsViewModel @Inject constructor(
     fun setLastWaveTheme(enabled: Boolean) = launchSettingsAction("update LastWave signature theme") { themeRepository.setLastWaveTheme(enabled) }
     fun setAppIcon(icon: AppIcon) = launchSettingsAction("update app icon") { themeRepository.setAppIcon(icon) }
     fun setAmoled(enabled: Boolean) = launchSettingsAction("update AMOLED mode") { themeRepository.setAmoled(enabled) }
+    fun setNeutralOled(enabled: Boolean) = launchSettingsAction("update Neutral OLED mode") { themeRepository.setNeutralOled(enabled) }
+    fun setGlassFlatFallback(enabled: Boolean) = launchSettingsAction("update Liquid Glass flat fallback") { themeRepository.setGlassFlatFallback(enabled) }
     fun setLegacyColors(enabled: Boolean) = launchSettingsAction("update legacy colors") { themeRepository.setLegacyColors(enabled) }
     fun setLiquidGlass(enabled: Boolean) = launchSettingsAction("update Liquid Glass") { themeRepository.setLiquidGlass(enabled) }
     fun setMd3NavBar(enabled: Boolean) = launchSettingsAction("update MD3 Navigation Bar") { themeRepository.setMd3NavBar(enabled) }
@@ -714,6 +716,8 @@ class SettingsViewModel @Inject constructor(
     fun setWifiStreamingQuality(quality: Int) = launchSettingsAction("update Wi-Fi streaming quality") { settingsPreferences.setWifiStreamingQuality(quality) }
     fun setCellularStreamingQuality(quality: Int) = launchSettingsAction("update cellular streaming quality") { settingsPreferences.setCellularStreamingQuality(quality) }
     fun setDownloadQuality(quality: Int) = launchSettingsAction("update download quality") { settingsPreferences.setDownloadQuality(quality) }
+    fun setAutoCheckFlacQuality(enabled: Boolean) = launchSettingsAction("update auto-check FLAC quality") { settingsPreferences.setAutoCheckFlacQuality(enabled) }
+    fun setAutoUpgradeLosslessDownloads(enabled: Boolean) = launchSettingsAction("update auto-upgrade lossless downloads") { settingsPreferences.setAutoUpgradeLosslessDownloads(enabled) }
     fun setDownloadProvider(provider: com.lastwave.app.data.local.DownloadProvider) =
         launchSettingsAction("update download provider") { settingsPreferences.setDownloadProvider(provider) }
     fun setStudioMasterClarity(enabled: Boolean) {

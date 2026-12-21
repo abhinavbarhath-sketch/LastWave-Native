@@ -33,6 +33,7 @@
 #include "DspGraph.h"
 #include "DynamicsNodes.h"
 #include "ParametricEq.h"
+#include "spatial/SpatialDspCore.h"
 #include "Spatial8DNode.h"
 #include "VdcParser.h"
 
@@ -156,6 +157,39 @@ public:
     static void broadcastClarityTrims(const float* trimsDb, std::size_t trimCount);
     static void broadcastClarityPreset(int preset);
     static void broadcastClarityAtmosBypass(bool bypass);
+
+    // 18-stage C++20 mastering chain controls (all enhancement stages OFF by default).
+    void setMasteringConfig(
+        bool enabled,
+        float replayGainDb,
+        bool headroomPadEnabled,
+        float subBassExciterAmount,
+        bool multibandEnabled,
+        float multibandAmount,
+        bool stereoWidenerEnabled,
+        float stereoWidth,
+        bool tubeSaturationEnabled,
+        float tubeDrive,
+        bool roomReverbEnabled,
+        float roomMix,
+        bool truePeakLimiterEnabled) noexcept;
+    static void broadcastMasteringConfig(
+        bool enabled,
+        float replayGainDb,
+        bool headroomPadEnabled,
+        float subBassExciterAmount,
+        bool multibandEnabled,
+        float multibandAmount,
+        bool stereoWidenerEnabled,
+        float stereoWidth,
+        bool tubeSaturationEnabled,
+        float tubeDrive,
+        bool roomReverbEnabled,
+        float roomMix,
+        bool truePeakLimiterEnabled);
+
+    spatial::SpatialDspCore& spatialCore() noexcept { return spatialCore_; }
+
     static void broadcastCrossfeed(bool enabled, float intensity);
     static void broadcastCrossfeedTopology(int topology);
     static void broadcastSpatial8d(
@@ -239,6 +273,7 @@ private:
         std::array<double, 2> z2{};
 
         static Biquad highPass(double sampleRate, double frequency, double q) noexcept;
+        static Biquad lowPass(double sampleRate, double frequency, double q) noexcept;
         static Biquad bandPass(double sampleRate, double frequency, double q) noexcept;
         static Biquad peaking(
             double sampleRate,
@@ -540,12 +575,59 @@ private:
     // the rest of the DSP, also while Bit-Perfect is on: the user asked for
     // the correction, so it is applied and the verdict reports "Direct + EQ".
     ParametricEq parametricEq_{};
+    spatial::SpatialDspCore spatialCore_{};
 
     // Rebuilds one trimmed stage from its design spec plus the smoothed
     // trim value. Peaking/shelf stages keep filter state (coefficients
     // only, like the equalizer path); high-pass stages update their linear
     // post gain. Control-rate only, called from the coefficient tick.
     void applyClarityTrim(std::size_t stage, float trimDb) noexcept;
+
+    // 18-stage mastering chain atomic parameters & pre-allocated state.
+    // Stereo width intentionally reuses the clarity widener's
+    // targetStereoWidth_/currentStereoWidth_ above (same atomics), so the
+    // mastering widener toggle only gates Truth via setMasteringConfig's
+    // atomic store; it is not applied a second time in process().
+    std::atomic<bool> masteringEnabled_{false};
+    std::atomic<float> targetReplayGainDb_{0.0F};
+    std::atomic<bool> headroomPadEnabled_{false};
+    std::atomic<float> targetSubBassExciter_{0.0F};
+    std::atomic<bool> multibandEnabled_{false};
+    std::atomic<float> targetMultibandAmount_{0.25F};
+    std::atomic<bool> stereoWidenerEnabled_{false};
+    std::atomic<bool> tubeSaturationEnabled_{false};
+    std::atomic<float> targetTubeDrive_{0.20F};
+    std::atomic<bool> roomReverbEnabled_{false};
+    std::atomic<float> targetRoomMix_{0.12F};
+    std::atomic<bool> truePeakLimiterEnabled_{false};
+
+    float currentReplayGainLinear_{1.0F};
+    float currentHeadroomLinear_{1.0F};
+    float currentSubBassExciter_{0.0F};
+    float currentTubeDrive_{0.0F};
+    float currentRoomMix_{0.0F};
+
+    // Stage 10/11/12/15 pre-allocated filters & delay lines
+    Biquad subBassLpL_{};
+    Biquad subBassLpR_{};
+    Biquad mbLowLpL_{};
+    Biquad mbLowLpR_{};
+    Biquad mbHighHpL_{};
+    Biquad mbHighHpR_{};
+    Biquad widenerHp_{};
+    std::array<float, 3> mbEnv_{};
+    std::array<float, 2> prevTpSampleL_{};
+    std::array<float, 2> prevTpSampleR_{};
+    float truePeakGain_{1.0F};
+    static constexpr std::size_t kRoomDelayLen = 4096;
+    std::array<float, kRoomDelayLen> roomDelayL_{};
+    std::array<float, kRoomDelayLen> roomDelayR_{};
+    std::size_t roomWriteIdx_{0};
 };
+
+spatial::SpatialParamBlock& sharedSpatialParams() noexcept;
+spatial::SpatialTelemetry& sharedSpatialTelemetry() noexcept;
+bool loadSharedSofaBytes(const uint8_t* data, int32_t sizeBytes) noexcept;
+void unloadSharedSofa() noexcept;
 
 }  // namespace lastwave::audio

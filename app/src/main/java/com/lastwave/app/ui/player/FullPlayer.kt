@@ -2715,6 +2715,7 @@ internal fun FullPlayer(
             internalEnabled = player.isInternalDirectPrefEnabled,
             internalUnderruns = if (signalPath.internalDirectActive) player.internalDirectUnderruns() else null,
             usbDiagnostic = if (dac != null) player::usbDiagnosticReport else null,
+            nativeAudioEngine = player.nativeAudioEngine.get(),
         )
     }
     if (showAudioControls) {

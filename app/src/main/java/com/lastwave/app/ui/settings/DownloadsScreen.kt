@@ -4,6 +4,7 @@ package com.lastwave.app.ui.settings
 
 import com.lastwave.app.R
 import com.lastwave.app.ui.common.PredictiveBackScreen
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -164,6 +166,71 @@ fun DownloadsScreen(
     val useAlbumArtistForFolders by viewModel.useAlbumArtistForFolders.collectAsStateWithLifecycle()
     val primaryArtistOnly by viewModel.primaryArtistOnly.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val flacQualityChecks by viewModel.flacQualityChecks.collectAsStateWithLifecycle()
+    var trackToRedownload by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var upgradeCandidates by remember { mutableStateOf<List<com.lastwave.app.data.download.UpgradeCandidate>?>(null) }
+    val upgradeScope = androidx.compose.runtime.rememberCoroutineScope()
+    LaunchedEffect(viewModel) {
+        viewModel.qualityNotices.collect { msg ->
+            android.widget.Toast.makeText(textContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (upgradeCandidates != null) {
+        val candidates = upgradeCandidates!!
+        AlertDialog(
+            onDismissRequest = { upgradeCandidates = null },
+            title = { Text("Upgrade ${candidates.size} track(s) to lossless?") },
+            text = {
+                Text(
+                    if (candidates.isEmpty()) {
+                        "All eligible downloads are already lossless or recently checked."
+                    } else {
+                        "Existing files will be safely backed up before upgrading up to ${candidates.size} track(s)."
+                    },
+                )
+            },
+            confirmButton = {
+                if (candidates.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            viewModel.queueLosslessUpgrades(candidates)
+                            upgradeCandidates = null
+                        },
+                    ) {
+                        Text("Upgrade")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { upgradeCandidates = null }) {
+                    Text(if (candidates.isEmpty()) "OK" else stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+    if (trackToRedownload != null) {
+        val target = trackToRedownload!!
+        AlertDialog(
+            onDismissRequest = { trackToRedownload = null },
+            title = { Text("Redownload FLAC?") },
+            text = { Text("This will replace the local file for \"${target.title}\" and re-check its lossless quality.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.redownloadFlacTrack(target)
+                        trackToRedownload = null
+                    },
+                ) {
+                    Text("Redownload")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { trackToRedownload = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
     val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
     val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
     val repairHistory by viewModel.repairHistory.collectAsStateWithLifecycle()
@@ -506,6 +573,16 @@ fun DownloadsScreen(
                                 onClick = { viewModel.setDownloadLyrics(!downloadLyrics) },
                             )
                             DropdownMenuItem(
+                                text = { Text("Check for lossless upgrades") },
+                                leadingIcon = { Icon(Icons.Rounded.CloudDownload, contentDescription = null) },
+                                onClick = {
+                                    showOptionsMenu = false
+                                    upgradeScope.launch {
+                                        upgradeCandidates = viewModel.findLosslessUpgradeCandidates()
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.dl_open_manager)) },
                                 leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
                                 onClick = {
@@ -812,6 +889,9 @@ fun DownloadsScreen(
                                     onCancelDownload = { viewModel.cancelDownload(it) },
                                     onOpenFileManager = { viewModel.openInFileManager() },
                                     onChangeFolder = { showFolderDialog = true },
+                                    flacQualityChecks = flacQualityChecks,
+                                    onCheckFlacQuality = { viewModel.checkFlacQuality(it) },
+                                    onRedownloadFlac = { trackToRedownload = it },
                                 )
                             }
                             DownloadTab.ARTISTS -> {

@@ -15,7 +15,9 @@ enum class LyricsStyle(val id: String, val displayName: String) {
     WAVE("default", "Wave"),
     OLD("old", "Old"),
     FLOW("flow", "Flow"),
-    HALO("halo", "Halo");
+    HALO("halo", "Halo"),
+    SPRING_ELASTIC("spring_elastic", "Elastic Spring"),
+    SILK_GLIDE("silk_glide", "Silk Glide");
 
     companion object {
         fun fromId(id: String?): LyricsStyle =
@@ -189,6 +191,53 @@ fun LyricsStyle.toThemeSpec(): LyricsThemeSpec = when (this) {
         loaderDrawOutline = false,
         transitionDurationMs = 420,
         transitionEasing = FastOutSlowInEasing,
+    )
+
+    LyricsStyle.SPRING_ELASTIC -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.42f,
+        futureLineAlpha = 0.45f,
+        futureAlphaFalloff = listOf(0.45f, 0.32f, 0.22f, 0.15f),
+        blurPreviousLines = false,
+        blurFutureLines = false,
+        activeLineScale = 1.06f,
+        inactiveScaleFalloff = listOf(0.93f, 0.89f, 0.86f),
+        useSpringForScale = true,
+        fontFamily = null,
+        activeFontWeight = FontWeight.ExtraBold,
+        inactiveFontWeight = FontWeight.SemiBold,
+        lineHeightMultiplier = 1.24f,
+        fontSizeMultiplier = 1.0f,
+        glowActiveWord = true,
+        activeLineGlowRadiusPx = 18f,
+        wordLiftEffect = true,
+        loaderDrawOutline = false,
+        transitionDurationMs = 480,
+        transitionEasing = FastOutSlowInEasing,
+    )
+
+    LyricsStyle.SILK_GLIDE -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.36f,
+        futureLineAlpha = 0.40f,
+        futureAlphaFalloff = listOf(0.40f, 0.28f, 0.18f, 0.12f),
+        blurPreviousLines = true,
+        blurRadiusPx = 4f,
+        blurFutureLines = false,
+        activeLineScale = 1.02f,
+        inactiveScaleFalloff = listOf(0.96f, 0.94f, 0.92f),
+        useSpringForScale = false,
+        fontFamily = null,
+        activeFontWeight = FontWeight.Bold,
+        inactiveFontWeight = FontWeight.Medium,
+        lineHeightMultiplier = 1.22f,
+        fontSizeMultiplier = 1.0f,
+        glowActiveWord = false,
+        activeLineGlowRadiusPx = 0f,
+        wordLiftEffect = false,
+        loaderDrawOutline = false,
+        transitionDurationMs = 520,
+        transitionEasing = FlowEasing,
     )
 
     LyricsStyle.OLD -> com.lastwave.app.ui.player.oldlyrics.oldLyricsTypography()

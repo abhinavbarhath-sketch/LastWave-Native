@@ -20,9 +20,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Vibration
 import com.lastwave.app.data.local.CELLULAR_QUALITY_AUTO
+import com.lastwave.app.data.local.DOWNLOAD_QUALITY_BEST_AVAILABLE
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_MATCH_PLAYING
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME
 import com.lastwave.app.data.local.DownloadProvider
@@ -1044,6 +1046,7 @@ fun SettingsScreen(
                     val wifiQualitySubtitle = streamingQualityLabel(misc.wifiStreamingQuality)
                     val cellularQualitySubtitle = streamingQualityLabel(misc.cellularStreamingQuality)
                     val downloadQualitySubtitle = when (misc.downloadQuality) {
+                        DOWNLOAD_QUALITY_BEST_AVAILABLE -> "Best available (auto-fallback)"
                         DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME -> stringResource(R.string.settings_download_quality_select)
                         28 -> textContext.getString(R.string.set_atmos_sub)
                         27 -> textContext.getString(R.string.set_hi_res_24_bit_192_khz_flac)
@@ -1373,6 +1376,32 @@ fun SettingsScreen(
                                 onCheckedChange = viewModel::setDownloadLyrics,
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "audio.download_lyrics"),
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Verified,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Auto-check downloaded FLAC quality",
+                                subtitle = "Check FLAC metadata & high-frequency cutoff offline after download",
+                                checked = misc.autoCheckFlacQuality,
+                                onCheckedChange = viewModel::setAutoCheckFlacQuality,
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "audio.auto_check_flac"),
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.CloudDownload,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Auto-upgrade lower-quality downloads",
+                                subtitle = "Opt-in: queue lossless upgrades when sources offer higher quality (retry-capped)",
+                                checked = misc.autoUpgradeLosslessDownloads,
+                                onCheckedChange = viewModel::setAutoUpgradeLosslessDownloads,
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "audio.auto_upgrade_lossless"),
                             )
                         }
                         add { position ->
@@ -1827,18 +1856,32 @@ fun SettingsScreen(
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "appearance.lastwave_theme"),
                             )
-                            3 -> SettingsToggleCard(
-                                icon = Icons.Rounded.Contrast,
-                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                title = stringResource(R.string.settings_amoled),
-                                subtitle = stringResource(R.string.settings_amoled_sub),
-                                checked = theme?.amoled ?: false,
-                                enabled = theme?.themeMode != ThemeMode.LIGHT,
-                                onCheckedChange = viewModel::setAmoled,
-                                position = position,
-                                isHighlighted = (highlightedSettingId == "appearance.amoled"),
-                            )
+                            3 -> Column {
+                                SettingsToggleCard(
+                                    icon = Icons.Rounded.Contrast,
+                                    iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                    iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    title = stringResource(R.string.settings_amoled),
+                                    subtitle = stringResource(R.string.settings_amoled_sub),
+                                    checked = theme?.amoled ?: false,
+                                    enabled = theme?.themeMode != ThemeMode.LIGHT,
+                                    onCheckedChange = viewModel::setAmoled,
+                                    position = position,
+                                    isHighlighted = (highlightedSettingId == "appearance.amoled"),
+                                )
+                                SettingsToggleCard(
+                                    icon = Icons.Rounded.Contrast,
+                                    iconContainer = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    iconTint = MaterialTheme.colorScheme.onSurface,
+                                    title = "Neutral OLED (#000000)",
+                                    subtitle = "Pure-black surfaces with zero color tint & crisp contrast",
+                                    checked = theme?.neutralOled ?: false,
+                                    enabled = theme?.themeMode != ThemeMode.LIGHT,
+                                    onCheckedChange = viewModel::setNeutralOled,
+                                    position = position,
+                                    isHighlighted = (highlightedSettingId == "appearance.neutral_oled"),
+                                )
+                            }
                             4 -> SettingsToggleCard(
                                 icon = Icons.Rounded.Palette,
                                 iconContainer = MaterialTheme.colorScheme.primaryContainer,
@@ -4014,7 +4057,7 @@ fun SettingsScreen(
 
     if (showDownloadQualityDialog || showAutoSaveQualityDialog) {
         val isAutoSavePicker = showAutoSaveQualityDialog
-        val pickerTiers = listOf(
+        val pickerTiers = listOfNotNull(
             if (isAutoSavePicker) {
                 Triple(
                     DOWNLOAD_QUALITY_MATCH_PLAYING,
@@ -4023,11 +4066,18 @@ fun SettingsScreen(
                 )
             } else {
                 Triple(
+                    DOWNLOAD_QUALITY_BEST_AVAILABLE,
+                    "Best available",
+                    "Highest quality from your sources, with clean fallback" to "BEST",
+                )
+            },
+            if (!isAutoSavePicker) {
+                Triple(
                     DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME,
                     stringResource(R.string.settings_download_quality_select),
                     textContext.getString(R.string.dl_quality_ask_sub) to "SELECT",
                 )
-            },
+            } else null,
             Triple(28, "Dolby Atmos", textContext.getString(R.string.set_spatial_audio_sub) to "ATMOS"),
             Triple(27, textContext.getString(R.string.set_hi_res_audio_max), textContext.getString(R.string.dl_studio_quality_sub) to "24-BIT / 192k"),
             Triple(7, textContext.getString(R.string.set_hi_res_audio), "24-bit / 96 kHz • Studio FLAC" to "24-BIT / 96k"),

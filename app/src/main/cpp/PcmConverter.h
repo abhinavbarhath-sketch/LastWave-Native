@@ -155,6 +155,59 @@ public:
         }
         return false;
     }
+
+    /**
+     * Stage 17 (TPDF Dithering): Float32 -> integer down-quantization ONLY.
+     * Never applied on Float32 passthrough and never double-dithered.
+     */
+    static void fromFloatWithTpdfDither(
+        const float* input,
+        std::size_t sampleCount,
+        PcmFormat targetFormat,
+        void* output,
+        std::uint32_t& rngState,
+        bool enableDither) noexcept {
+        if (input == nullptr || output == nullptr || sampleCount == 0) return;
+        auto nextTpdf = [&rngState]() noexcept -> float {
+            // Fast xorshift32 PRNG (allocation-free, deterministic, zero locks)
+            auto step = [&rngState]() noexcept -> float {
+                rngState ^= rngState << 13;
+                rngState ^= rngState >> 17;
+                rngState ^= rngState << 5;
+                return static_cast<float>(rngState) * (1.0F / 4294967296.0F);
+            };
+            return step() - step(); // [-1.0, +1.0] triangular PDF
+        };
+
+        if (targetFormat == PcmFormat::Float32) {
+            auto* outF = static_cast<float*>(output);
+            for (std::size_t i = 0; i < sampleCount; ++i) {
+                const float v = input[i];
+                outF[i] = std::isfinite(v) ? std::clamp(v, -1.0F, 1.0F) : 0.0F;
+            }
+            return;
+        }
+        if (targetFormat == PcmFormat::Int16) {
+            auto* out16 = static_cast<std::int16_t*>(output);
+            constexpr float kScale = 32767.0F;
+            for (std::size_t i = 0; i < sampleCount; ++i) {
+                float v = std::isfinite(input[i]) ? input[i] * kScale : 0.0F;
+                if (enableDither) v += nextTpdf();
+                out16[i] = static_cast<std::int16_t>(std::clamp(std::lrintf(v), -32768L, 32767L));
+            }
+            return;
+        }
+        if (targetFormat == PcmFormat::Int32) {
+            auto* out32 = static_cast<std::int32_t*>(output);
+            constexpr double kScale = 2147483647.0;
+            for (std::size_t i = 0; i < sampleCount; ++i) {
+                double v = std::isfinite(input[i]) ? static_cast<double>(input[i]) * kScale : 0.0;
+                if (enableDither) v += static_cast<double>(nextTpdf());
+                v = std::clamp(v, -2147483648.0, 2147483647.0);
+                out32[i] = static_cast<std::int32_t>(std::llrint(v));
+            }
+        }
+    }
 };
 
 }  // namespace lastwave::audio

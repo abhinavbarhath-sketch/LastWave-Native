@@ -100,6 +100,8 @@ add_library(
     SecretsBridge.cpp
     dsd/DsdDecimator.cpp
     dsd/DsdJniBridge.cpp
+    spatial/SpatialDspCore.cpp
+    spatial/SofaHrtfConvolver.cpp
     bridge/JniBridge.cpp
     core/LastWaveDspEngine.cpp
     dsp/SofaHrtfProcessor.cpp
