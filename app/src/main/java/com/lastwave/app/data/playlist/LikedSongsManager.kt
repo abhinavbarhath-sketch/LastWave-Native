@@ -95,19 +95,27 @@ class LikedSongsManager @Inject constructor(
                 refresh()
                 // One-time heal for duplicates stacked by older builds (weak
                 // key dedup + unlocked YT-liked import). No-op when clean.
-                runCatching { dedupe() }
-                    .onSuccess { removed ->
-                        if (removed > 0) android.util.Log.i("LikedSongsManager", "Healed $removed duplicate liked tracks")
-                    }
+                try {
+                    val removed = dedupe()
+                    if (removed > 0) android.util.Log.i("LikedSongsManager", "Healed $removed duplicate liked tracks")
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    android.util.Log.w("LikedSongsManager", "Liked dedupe heal failed", error)
+                }
                 // Older builds could bootstrap a second Liked Songs row when
                 // a playlist read briefly failed; each duplicate row then
                 // mirrored as its own YouTube playlist. Merge them into the
                 // one with the most tracks and delete the leftovers — the
                 // next sync pass sweeps their remote mirrors as orphans.
-                runCatching { collapseDuplicateLikedRows() }
-                    .onSuccess { removed ->
-                        if (removed > 0) android.util.Log.i("LikedSongsManager", "Collapsed $removed duplicate liked playlists")
-                    }
+                try {
+                    val removed = collapseDuplicateLikedRows()
+                    if (removed > 0) android.util.Log.i("LikedSongsManager", "Collapsed $removed duplicate liked playlists")
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    android.util.Log.w("LikedSongsManager", "Duplicate liked-row collapse failed", error)
+                }
                 playlistRepository.changes.collect { refresh() }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -185,11 +193,27 @@ class LikedSongsManager @Inject constructor(
      * playlist; they go into Liked Songs and the record is cleared.
      */
     private suspend fun migrateLocalOnlyLikes() {
-        val raw = runCatching { settingsPreferences.localOnlyLikedTracks.first() }.getOrDefault("")
+        val raw = try {
+            settingsPreferences.localOnlyLikedTracks.first()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            // Keep the side record for the next launch instead of silently
+            // treating the failed read as "no pending likes".
+            android.util.Log.w("LikedSongsManager", "Local-only likes read failed; keeping record", error)
+            return
+        }
         if (raw.isBlank()) return
-        val pending = runCatching {
+        val pending = try {
             json.decodeFromString<List<StoredTrack>>(raw).map { it.toGenerated() }
-        }.getOrDefault(emptyList())
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            // Keep the record: clearing it here silently dropped likes that
+            // had not been migrated into Liked Songs yet.
+            android.util.Log.w("LikedSongsManager", "Local-only likes decode failed; keeping record", error)
+            return
+        }
         if (pending.isNotEmpty() && !mergeTracks(pending)) return
         settingsPreferences.setLocalOnlyLikedTracks("")
         if (pending.isNotEmpty()) {
@@ -248,13 +272,35 @@ class LikedSongsManager @Inject constructor(
             return@withLock 0
         }
         if (liked.size <= 1) return@withLock 0
-        val keeper = liked.maxBy { it.tracks.size }
-        val others = liked.filter { it.id != keeper.id }
-        val merged = (keeper.tracks + others.flatMap { it.tracks }).distinctSongs()
-        playlistRepository.replaceTracksForSync(keeper.id, merged, keeper.tracks)
-        others.forEach { duplicate -> playlistRepository.delete(duplicate.id) }
-        refresh()
-        others.size
+        // Only delete the duplicate rows after the merged keeper actually
+        // landed: the old code discarded the CAS result and deleted anyway,
+        // permanently losing songs unique to the deleted rows whenever a
+        // concurrent writer (addTrack, playback pinning) won the race.
+        repeat(3) {
+            val rows = playlistRepository.getAll().filter { it.mode == LIKED_SONGS_MODE }
+            if (rows.size <= 1) return@withLock 0
+            val keeper = rows.maxBy { it.tracks.size }
+            val others = rows.filter { it.id != keeper.id }
+            val merged = (keeper.tracks + others.flatMap { it.tracks }).distinctSongs()
+            if (merged.size == keeper.tracks.size ||
+                playlistRepository.replaceTracksForSync(keeper.id, merged, keeper.tracks) != null
+            ) {
+                // Re-check the keeper still holds every merged song before
+                // deleting a duplicate row, in case it changed since the CAS.
+                val landed = playlistRepository.getById(keeper.id)?.tracks
+                if (landed != null && others.flatMap { it.tracks }.all { extra ->
+                        landed.any { it.sameSongAs(extra) }
+                    }
+                ) {
+                    others.forEach { duplicate ->
+                        playlistRepository.delete(duplicate.id, allowBuiltIn = true)
+                    }
+                    refresh()
+                    return@withLock others.size
+                }
+            }
+        }
+        0
     }
 
     /**
@@ -269,9 +315,14 @@ class LikedSongsManager @Inject constructor(
         val healed = liked.tracks.distinctSongs()
         val removed = liked.tracks.size - healed.size
         if (removed <= 0) return@withLock 0
-        val written = runCatching {
+        val written = try {
             playlistRepository.replaceTracksForSync(liked.id, healed, liked.tracks)
-        }.getOrNull()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            android.util.Log.w("LikedSongsManager", "Liked dedupe write failed", error)
+            null
+        }
         if (written != null) {
             refresh()
             removed

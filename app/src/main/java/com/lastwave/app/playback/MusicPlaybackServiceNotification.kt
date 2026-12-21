@@ -666,12 +666,13 @@ internal fun scaledBitmap(source: Bitmap?, maxEdge: Int): Bitmap? {
 internal fun MusicPlaybackService.serviceAction(action: String, requestCode: Int): PendingIntent =
     cachedServiceActions.computeIfAbsent(action) {
         val ctx = applicationContext
-        PendingIntent.getService(
-            ctx,
-            requestCode,
-            Intent(ctx, MusicPlaybackService::class.java).setAction(action),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val intent = Intent(ctx, MusicPlaybackService::class.java).setAction(action)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(ctx, requestCode, intent, flags)
+        } else {
+            PendingIntent.getService(ctx, requestCode, intent, flags)
+        }
     }
 
 @Volatile private var notificationChannelEnsured = false

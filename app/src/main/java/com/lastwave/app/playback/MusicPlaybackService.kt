@@ -892,10 +892,22 @@ class MusicPlaybackService : MediaBrowserServiceCompat() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        when (intent?.action) {
+        val action = intent?.action
+        if (musicPlayer.state.value.current == null && (
+                action == Intent.ACTION_MEDIA_BUTTON ||
+                    action == ACTION_TOGGLE ||
+                    action == ACTION_PREVIOUS ||
+                    action == ACTION_NEXT
+                )
+        ) {
+            runCatching { musicPlayer.restoreSessionIfNeeded() }
+        }
+        when (action) {
             Intent.ACTION_MEDIA_BUTTON -> {
+                runCatching { playbackWakeLock?.acquire(2_000L) }
                 if (fromWaveWidget) handleWaveWidgetMediaButton(intent)
                 else androidx.media.session.MediaButtonReceiver.handleIntent(mediaSession, intent)
+                demoteIfIdle()
             }
             MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> playAndroidAutoSearch(
                 intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty(), intent.extras,

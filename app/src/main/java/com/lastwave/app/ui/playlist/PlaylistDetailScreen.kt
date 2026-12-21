@@ -5,6 +5,8 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -43,6 +45,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +62,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material3.Switch
+import com.lastwave.app.ui.common.ExpressiveModalSheet
+import com.lastwave.app.ui.common.ExpressiveSegmentedGroup
+import com.lastwave.app.ui.common.ExpressiveSegmentedOptionRow
+import com.lastwave.app.ui.common.groupPositionFor
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
@@ -67,6 +76,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
@@ -96,6 +106,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,6 +127,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -133,6 +148,7 @@ import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.GroupPosition
 import com.lastwave.app.ui.common.groupPositionFor
 import com.lastwave.app.ui.common.ExpressiveGroupTrackRow
+import com.lastwave.app.ui.common.ExpressiveMotion
 import com.lastwave.app.ui.common.OverflowMenuButton
 import com.lastwave.app.ui.common.PlaylistCover
 import com.lastwave.app.ui.common.TrackContextMenuSheet
@@ -149,6 +165,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
+
+private data class PlaylistDisplayEntry(
+    val key: String,
+    val track: GeneratedTrack,
+)
 
 enum class PlaylistTrackSort(val labelRes: Int) {
     CUSTOM(R.string.pd_sort_custom),
@@ -273,6 +294,14 @@ fun PlaylistDetailScreen(
         playbackState.sourceLabel == playlist.title
 
     var coverEditorOpen by remember { mutableStateOf(false) }
+    var qualityPolicyOpen by remember { mutableStateOf(false) }
+    val qualityStore = remember(context) {
+        com.lastwave.app.data.quality.QualityStore(context.applicationContext)
+    }
+    val qualityPrefs by qualityStore.prefs.collectAsStateWithLifecycle(
+        initialValue = com.lastwave.app.data.quality.QualityPrefs(),
+    )
+    val qualityScope = rememberCoroutineScope()
     var coverPickerPending by remember { mutableStateOf(false) }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -315,19 +344,9 @@ fun PlaylistDetailScreen(
     }
 
     val listState = rememberLazyListState()
-
     val dragScope = rememberCoroutineScope()
-    var draggingIndex by remember(playlistId) { mutableIntStateOf(-1) }
-    var dragOffsetY by remember(playlistId) { mutableFloatStateOf(0f) }
-    // Single throttled edge auto-scroll job. The old code launched a fresh
-    // `dragScope.launch { scrollBy() }` on EVERY drag callback inside the edge
-    // zone — dozens of concurrent scrollBy() mutators racing layoutInfo reads
-    // and moveTrack() recompositions, which kills the app at the viewport edge.
-    var edgeScrollJob by remember(playlistId) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    fun cancelEdgeScroll() {
-        edgeScrollJob?.cancel()
-        edgeScrollJob = null
-    }
+
+    var isDraggingPlaylist by remember(playlistId) { mutableStateOf(false) }
     // Permanent reorder only makes sense on the stored order: Custom (ascending)
     // on a local playlist with the lock opened.
     val reorderEnabled = !isReorderLocked &&
@@ -338,22 +357,43 @@ fun PlaylistDetailScreen(
         searchQuery.isBlank()
     // Stable content keys aligned to the DISPLAYED order (not playlist.tracks
     // order) so animateItem() never sees duplicate or shifting keys at the
-    // scroll edge. The old code built keys from playlist.tracks but consumed
-    // them by displayTracks index — reversed/sorted lists then reused the
-    // wrong key per row, which crashes Lazy layout ("key was already used" /
-    // anchor out of bounds) on fast edge flings. Duplicates get occurrence
-    // suffixes; album disambiguates same name+artist across releases.
-    val displayKeys = remember(displayTracks) {
-        val counts = mutableMapOf<String, Int>()
-        displayTracks.map { track ->
-            val base = if (track.url.isNotBlank()) {
-                "url:${track.url}"
+    // scroll edge.
+    val displayKeys = remember(displayTracks) { playlistTrackDisplayKeys(displayTracks) }
+    val displayEntries = remember(displayTracks, displayKeys) {
+        displayTracks.zip(displayKeys) { track, key -> PlaylistDisplayEntry(key, track) }
+    }
+    var localEntries by remember(playlistId) { mutableStateOf<List<PlaylistDisplayEntry>>(emptyList()) }
+    var pendingDropTracks by remember(playlistId) { mutableStateOf<List<GeneratedTrack>?>(null) }
+    LaunchedEffect(displayEntries, isDraggingPlaylist, pendingDropTracks) {
+        if (isDraggingPlaylist) return@LaunchedEffect
+        val pending = pendingDropTracks
+        if (pending != null) {
+            if (displayTracks == pending) {
+                pendingDropTracks = null
+                localEntries = displayEntries
             } else {
-                "t:${track.name.lowercase()}|${track.artist.lowercase()}|${track.album?.lowercase().orEmpty()}"
+                delay(1_200L)
+                pendingDropTracks = null
+                localEntries = displayEntries
             }
-            val n = counts.getOrDefault(base, 0)
-            counts[base] = n + 1
-            "$base#$n"
+        } else {
+            localEntries = displayEntries
+        }
+    }
+    val renderedEntries = if (localEntries.isEmpty() && !isDraggingPlaylist && pendingDropTracks == null) displayEntries else localEntries
+    val renderedTracks = remember(renderedEntries) { renderedEntries.map { it.track } }
+    val renderedKeys = remember(renderedEntries) { renderedEntries.map { it.key } }
+    val currentRenderedEntries by rememberUpdatedState(renderedEntries)
+    val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
+        val entries = currentRenderedEntries
+        // Match by key so header items above itemsIndexed never shift indices.
+        val fromIdx = entries.indexOfFirst { it.key == from.key }
+        val toIdx = entries.indexOfFirst { it.key == to.key }
+        if (fromIdx in entries.indices && toIdx in entries.indices && fromIdx != toIdx) {
+            localEntries = entries.toMutableList().apply {
+                add(toIdx, removeAt(fromIdx))
+            }
+            runCatching { haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
         }
     }
     // "Play" starts the first displayed row (sort/filter applied): warm the
@@ -361,13 +401,6 @@ fun PlaylistDetailScreen(
     val openingKeys = displayKeys.take(6)
     LaunchedEffect(openingKeys) {
         musicPlayer.warmLikelyPlays(displayTracks.take(6).map(GeneratedTrack::toPlayableTrack))
-    }
-    LaunchedEffect(playlist.tracks.size, displayTracks.size, reorderEnabled) {
-        if (!reorderEnabled || draggingIndex < 0 || draggingIndex >= displayTracks.size) {
-            cancelEdgeScroll()
-            draggingIndex = -1
-            dragOffsetY = 0f
-        }
     }
     val scrollOffset by remember {
         derivedStateOf {
@@ -405,17 +438,17 @@ fun PlaylistDetailScreen(
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = 0.dp,
             )
-            // Multi-stop cinematic dark gradient overlay
+            // Multi-stop cinematic dark gradient (never muddying the cover)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color.Black.copy(alpha = 0.55f),
-                                0.30f to Color.Black.copy(alpha = 0.20f),
-                                0.60f to Color.Black.copy(alpha = 0.55f),
-                                0.85f to MaterialTheme.colorScheme.background.copy(alpha = 0.90f),
+                                0.0f to Color.Black.copy(alpha = 0.46f),
+                                0.35f to Color.Transparent,
+                                0.65f to Color.Transparent,
+                                0.86f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
                                 1.0f to MaterialTheme.colorScheme.background,
                             ),
                         ),
@@ -458,16 +491,23 @@ fun PlaylistDetailScreen(
                     Spacer(Modifier.height(8.dp))
 
                     // Metadata line (tracks count & date)
-                    Text(
-                        text = if (playlist.isYouTubeOnly) {
-                            playlist.remoteTrackCount?.let { stringResource(R.string.pd_yt_subtitle, "$it") } ?: stringResource(R.string.pd_yt_only)
-                        } else {
-                            stringResource(R.string.pd_subtitle_local, playlist.tracks.size, formatDate(playlist.createdAtMillis))
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (playlist.isYouTubeOnly) {
+                                playlist.remoteTrackCount?.let { stringResource(R.string.pd_yt_subtitle, "$it") } ?: stringResource(R.string.pd_yt_only)
+                            } else {
+                                stringResource(R.string.pd_subtitle_local, playlist.tracks.size, formatDate(playlist.createdAtMillis))
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
 
                     Spacer(Modifier.height(18.dp))
 
@@ -482,7 +522,7 @@ fun PlaylistDetailScreen(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 if (displayTracks.isNotEmpty()) {
-                                    val playableTracks = displayTracks.map(GeneratedTrack::toPlayableTrack)
+                                    val playableTracks = displayTracks.map { it.toPlayableTrack(playlistId.toString()) }
                                     val current = playbackState.current
                                     val currentIndex = if (current != null) {
                                         playableTracks.indexOfFirst {
@@ -527,7 +567,7 @@ fun PlaylistDetailScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 if (displayTracks.isNotEmpty()) {
                                     musicPlayer.playQueue(
-                                        displayTracks.map(GeneratedTrack::toPlayableTrack),
+                                        displayTracks.map { it.toPlayableTrack(playlistId.toString()) },
                                         startIndex = 0,
                                         sourceLabel = currentSourceLabel,
                                     )
@@ -774,34 +814,39 @@ fun PlaylistDetailScreen(
                     }
                 }
                 itemsIndexed(
-                    items = displayTracks,
-                    key = { index, track ->
-                        val origIdx = displayTrackIndices.getOrElse(index) { index }
-                        "track_${origIdx}_${track.url.ifBlank { "${track.name}_${track.artist}" }}"
-                    },
+                    items = renderedTracks,
+                    // Content keys (renderedKeys), never index-based: an index in
+                    // the key changes the moment the row swaps, which disposes
+                    // the row and restarts its pointerInput() — the drag died
+                    // after one step and the song "resisted" moving. The same
+                    // keys drive selection, so picked rows also match what the
+                    // move-to-playlist dialog (and Select all) compares against.
+                    key = { index, _ -> renderedKeys.getOrElse(index) { "track_$index" } },
                     contentType = { _, _ -> "playlist_track" },
                 ) { index, track ->
                     val isPlayingThisSong = playbackState.isPlaying &&
                         playbackState.current?.title.equals(track.name, ignoreCase = true) &&
                         playbackState.current?.artist.equals(track.artist, ignoreCase = true)
-                    val isDragging = reorderEnabled && index == draggingIndex
                     val origIdx = displayTrackIndices.getOrElse(index) { index }
-                    val stableKey = "track_${origIdx}_${track.url.ifBlank { "${track.name}_${track.artist}" }}"
-                    val rowPosition = groupPositionFor(index, displayTracks.size)
+                    val stableKey = renderedKeys.getOrElse(index) { "track_$index" }
+                    val rowPosition = groupPositionFor(index, renderedTracks.size)
 
-                    Box(
-                        modifier = Modifier
-                            .animateItem()
-                            .zIndex(if (isDragging) 1f else 0f)
-                            .graphicsLayer {
-                                translationY = if (isDragging) dragOffsetY else 0f
-                                shadowElevation = if (isDragging) 18f else 0f
-                                val s = if (isDragging) 1.025f else 1f
-                                scaleX = s
-                                scaleY = s
-                                alpha = if (isDragging) 0.96f else 1f
-                            },
-                    ) {
+                    ReorderableItem(
+                        reorderableState,
+                        key = stableKey,
+                        enabled = reorderEnabled,
+                    ) { isDragging ->
+                        Box(
+                            modifier = Modifier
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .graphicsLayer {
+                                    shadowElevation = if (isDragging) 18f else 0f
+                                    val s = if (isDragging) 1.025f else 1f
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = if (isDragging) 0.96f else 1f
+                                },
+                        ) {
                         NativeTrackRow(
                             track = track,
                             position = rowPosition,
@@ -820,7 +865,7 @@ fun PlaylistDetailScreen(
                                 val safeIndex = index.coerceIn(displayTracks.indices)
                                 runCatching {
                                     musicPlayer.playQueue(
-                                        displayTracks.map(GeneratedTrack::toPlayableTrack),
+                                        displayTracks.map { it.toPlayableTrack(playlistId.toString()) },
                                         startIndex = safeIndex,
                                         sourceLabel = playlist.title,
                                         startShuffled = playbackState.shuffleEnabled,
@@ -843,7 +888,7 @@ fun PlaylistDetailScreen(
                                     sourceLabel = playlist.title,
                                     onPlay = {
                                         musicPlayer.playQueue(
-                                            displayTracks.map(GeneratedTrack::toPlayableTrack),
+                                            displayTracks.map { it.toPlayableTrack(playlistId.toString()) },
                                             startIndex = safeIndex,
                                             sourceLabel = playlist.title,
                                             startShuffled = playbackState.shuffleEnabled,
@@ -868,88 +913,30 @@ fun PlaylistDetailScreen(
                                                 else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
                                             )
                                             .padding(8.dp)
-                                            .pointerInput(stableKey) {
-                                                detectDragGestures(
-                                                    onDragStart = {
-                                                        draggingIndex = index
-                                                        dragOffsetY = 0f
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    },
-                                                    onDragEnd = {
-                                                        cancelEdgeScroll()
-                                                        draggingIndex = -1
-                                                        dragOffsetY = 0f
-                                                    },
-                                                    onDragCancel = {
-                                                        cancelEdgeScroll()
-                                                        draggingIndex = -1
-                                                        dragOffsetY = 0f
-                                                    },
-                                                    onDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        val source = draggingIndex
-                                                        if (source < 0 || source !in displayTracks.indices) {
-                                                            cancelEdgeScroll()
-                                                            return@detectDragGestures
-                                                        }
-                                                        dragOffsetY += dragAmount.y
-                                                        // layoutInfo can throw while the list is
-                                                        // recomposing under moveTrack(); never let a
-                                                        // scroll-edge read crash the app.
-                                                        val layoutInfo = runCatching { listState.layoutInfo }.getOrNull()
-                                                            ?: return@detectDragGestures
-                                                        val visible = runCatching { layoutInfo.visibleItemsInfo }.getOrNull()
-                                                            ?: return@detectDragGestures
-                                                        if (visible.isEmpty()) return@detectDragGestures
-                                                        val draggedInfo = visible
-                                                            .firstOrNull { it.index == source + 1 }
-                                                            ?: return@detectDragGestures
-                                                        val draggedCenter = draggedInfo.offset + draggedInfo.size / 2 + dragOffsetY.toInt()
-                                                        // +1 offsets the hero header item at position 0.
-                                                        val target = visible.firstOrNull { info ->
-                                                            val trackIndex = info.index - 1
-                                                            info.index != source + 1 &&
-                                                                trackIndex in displayTracks.indices &&
-                                                                draggedCenter in info.offset..(info.offset + info.size)
-                                                        }?.index?.minus(1)
-                                                        if (target != null && target != source && target in displayTracks.indices) {
-                                                            runCatching { viewModel.moveTrack(playlistId, source, target) }
-                                                            val targetInfo = runCatching {
-                                                                listState.layoutInfo.visibleItemsInfo
-                                                                    .firstOrNull { it.index == target + 1 }
-                                                            }.getOrNull()
-                                                            if (targetInfo != null) {
-                                                                dragOffsetY += (draggedInfo.offset - targetInfo.offset).toFloat()
-                                                            }
-                                                            draggingIndex = target
-                                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
-                                                        }
-                                                        val viewportStart = runCatching { layoutInfo.viewportStartOffset }.getOrDefault(0)
-                                                        val viewportEnd = runCatching { layoutInfo.viewportEndOffset }.getOrDefault(0)
-                                                        if (viewportEnd <= viewportStart) {
-                                                            cancelEdgeScroll()
-                                                            return@detectDragGestures
-                                                        }
-                                                        val edgeZone = 180
-                                                        val direction = when {
-                                                            draggedCenter < viewportStart + edgeZone -> -1f
-                                                            draggedCenter > viewportEnd - edgeZone -> 1f
-                                                            else -> 0f
-                                                        }
-                                                        if (direction == 0f) {
-                                                            cancelEdgeScroll()
-                                                        } else if (edgeScrollJob?.isActive != true) {
-                                                            edgeScrollJob = dragScope.launch {
-                                                                runCatching { listState.scrollBy(direction * 28f) }
-                                                            }
-                                                        }
-                                                    },
-                                                )
-                                            },
+                                            .draggableHandle(
+                                                enabled = reorderEnabled,
+                                                onDragStarted = {
+                                                    localEntries = currentRenderedEntries
+                                                    isDraggingPlaylist = true
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                },
+                                                onDragStopped = {
+                                                    val previewTracks = localEntries.map { it.track }
+                                                    val committedTracks = if (isLikedPlaylist) previewTracks.asReversed() else previewTracks
+                                                    if (committedTracks != playlist.tracks) {
+                                                        pendingDropTracks = previewTracks
+                                                        viewModel.persistOrder(playlistId, committedTracks)
+                                                    } else {
+                                                        pendingDropTracks = null
+                                                    }
+                                                    isDraggingPlaylist = false
+                                                },
+                                            ),
                                     )
                                 }
                             },
                         )
+                        }
                     }
                 }
             }
@@ -1141,6 +1128,15 @@ fun PlaylistDetailScreen(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text("Quality for this playlist") },
+                                leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    qualityPolicyOpen = true
+                                    overflowMenuOpen = false
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.pd_cancel_downloads)) },
                                 leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
                                 onClick = {
@@ -1186,6 +1182,14 @@ fun PlaylistDetailScreen(
                                     overflowMenuOpen = false
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.pl_add_to_netherflow)) },
+                                leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
+                                onClick = {
+                                    viewModel.exportToNetherFlow(playlistId)
+                                    overflowMenuOpen = false
+                                },
+                            )
                             if (!playlist.isYouTubeOnly) {
                                 val isSyncedToYt = syncedPlaylistIds == null || playlistId in (syncedPlaylistIds ?: emptySet())
                                 DropdownMenuItem(
@@ -1204,14 +1208,19 @@ fun PlaylistDetailScreen(
                                     },
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.pd_delete_item), color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                onClick = {
-                                    viewModel.requestDelete(playlistId)
-                                    overflowMenuOpen = false
-                                },
-                            )
+                            // The built-in liked/local lists cannot be deleted:
+                            // Liked Songs is recreated on the next heart and,
+                            // with YT sync on, deletion reads as unlike-all.
+                            if (playlist.mode != LIKED_SONGS_MODE && playlist.mode != LOCAL_SONGS_MODE) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.pd_delete_item), color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        viewModel.requestDelete(playlistId)
+                                        overflowMenuOpen = false
+                                    },
+                                )
+                            }
                         }
                     }
                     }
@@ -1275,6 +1284,79 @@ fun PlaylistDetailScreen(
                     color = MaterialTheme.colorScheme.inverseOnSurface,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                )
+            }
+        }
+    }
+
+    // Per-playlist quality policy (feature 18): one rule for playing and
+    // downloading this playlist — e.g. a gym playlist capped at 320 kbps.
+    if (qualityPolicyOpen) {
+        val policy = qualityPrefs.policyFor(playlistId.toString())
+        var hiResOnly by remember(playlistId, policy?.hiResOnly) {
+            mutableStateOf(policy?.hiResOnly == true)
+        }
+        fun writePolicy(ceiling: Int?, hiRes: Boolean) {
+            qualityScope.launch {
+                qualityStore.update { p ->
+                    val map = p.playlistPolicies().toMutableMap()
+                    val id = playlistId.toString()
+                    if (ceiling == null && !hiRes) {
+                        map.remove(id)
+                    } else {
+                        map[id] = com.lastwave.app.data.quality.PlaylistQualityPolicy(ceiling, hiRes)
+                    }
+                    p.copy(
+                        playlistPoliciesJson =
+                            com.lastwave.app.data.quality.DownloadTruth.encodePlaylistPolicies(map),
+                    )
+                }
+            }
+        }
+        ExpressiveModalSheet(
+            title = "Quality for this playlist",
+            subtitle = "One ceiling for playing and downloading this playlist. “No cap” uses your normal quality everywhere.",
+            icon = Icons.Rounded.GraphicEq,
+            onDismiss = { qualityPolicyOpen = false },
+            scrollable = true,
+        ) {
+            val options = listOf<Pair<Int?, String>>(
+                null to "No cap",
+                com.lastwave.app.data.quality.QualityTiers.DATA_SAVER to "Data saver · about 96 kbps",
+                com.lastwave.app.data.quality.QualityTiers.MP3_320 to "High · 320 kbps",
+                com.lastwave.app.data.quality.QualityTiers.CD_LOSSLESS to "CD quality · 16-bit / 44.1 kHz",
+                com.lastwave.app.data.quality.QualityTiers.HI_RES_96 to "Hi-res · up to 24-bit / 96 kHz",
+                com.lastwave.app.data.quality.QualityTiers.MAX_HI_RES to "Hi-res max · up to 24-bit / 192 kHz",
+            )
+            ExpressiveSegmentedGroup {
+                options.forEachIndexed { index, (tier, label) ->
+                    ExpressiveSegmentedOptionRow(
+                        selected = policy?.ceilingTier == tier,
+                        position = groupPositionFor(index, options.size),
+                        title = label,
+                        onClick = { writePolicy(tier, hiResOnly) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Hi-res only", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Never settle below hi-res in this playlist — lower sources are passed over.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = hiResOnly,
+                    onCheckedChange = { value ->
+                        hiResOnly = value
+                        writePolicy(policy?.ceilingTier, value)
+                    },
                 )
             }
         }
@@ -1414,6 +1496,8 @@ fun PlaylistDetailScreen(
             onSaveM3u = { viewModel.exportSave(id, ExportFormat.M3U) },
             onShareCsv = { viewModel.exportShare(id, ExportFormat.CSV) },
             onShareM3u = { viewModel.exportShare(id, ExportFormat.M3U) },
+            onCopyNetherFlowLink = { viewModel.copyNetherFlowLink(id) },
+            onSendNetherFlow = { viewModel.exportToNetherFlow(id) },
             onSaveM3u8 = {
                 viewModel.prepareM3u8Export(id)?.let { filename ->
                     if (!com.lastwave.app.ui.common.launchSafely(m3u8ExportLauncher, filename, context)) {
@@ -1450,6 +1534,7 @@ fun PlaylistDetailScreen(
             onDismiss = { miniTrayTarget = null },
         )
     }
+
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -1477,6 +1562,7 @@ private fun NativeTrackRow(
         modifier = modifier,
         // Off while selecting songs.
         queueTrack = if (selected != null) null else ({ track.toPlayableTrack() }),
+        badgeArtist = track.artist.takeIf { selected == null },
         leading = {
             Box(modifier = Modifier.size(52.dp)) {
                 ArtworkImage(

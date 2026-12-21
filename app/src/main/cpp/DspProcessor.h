@@ -27,8 +27,14 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "AdvancedNodes.h"
+#include "ColorationNodes.h"
+#include "ConvolverNode.h"
+#include "DspGraph.h"
+#include "DynamicsNodes.h"
 #include "ParametricEq.h"
-#include "spatial/SpatialDspCore.h"
+#include "Spatial8DNode.h"
+#include "VdcParser.h"
 
 namespace lastwave::audio {
 
@@ -70,6 +76,78 @@ public:
     // independent of the on/off toggle. The toggle state itself is kept,
     // so clearing the flag restores the previous mix without clicks.
     void setClarityAtmosBypass(bool bypass) noexcept;
+    static constexpr std::size_t kSpectrumBandCount = 16;
+    static constexpr std::size_t kTelemetryCount = 6 + kSpectrumBandCount; // rmsL, rmsR, peakL, peakR, reductionDb, crestFactorDb, 16 bands
+
+    void setCrossfeed(bool enabled, float intensity) noexcept;
+    void setCrossfeedTopology(int topology) noexcept;
+    // Binaural 8D spatializer: mode 0 = off, 1 = orbit, 2 = static azimuth.
+    // Runs even under the bit-perfect compat flag (the ParametricEq
+    // precedent: the user asked for it), never on raw direct routes where
+    // this processor is not invoked at all.
+    void setSpatial8d(
+        int mode, float azimuthDeg, float speedHz, float intensity,
+        float roomMix, int backend) noexcept;
+    // Full 8D parameter push (Phase 1-4). `backend` 1 enables the FIR/HRTF
+    // path when a grid is loaded; mode 3 = figure-8, 4 = pendulum.
+    void setSpatial8dEx(
+        int mode, float azimuthDeg, float speedHz, float intensity,
+        float roomMix, int backend,
+        float elevationDeg, float distanceM, float vocalLock,
+        bool bassAnchor, float bassCutoffHz, int roomPreset,
+        float crossfeed, float bpm, bool bpmSync, float beatsPerOrbit,
+        float arcDeg) noexcept;
+    void setSpatial8dHeadYaw(float yawDeg) noexcept;
+    void setSpatial8dHeadTracking(float yawDeg, float pitchDeg, float rollDeg) noexcept;
+    bool loadSpatialHrtfGrid(
+        const float* azimuthsDeg, const float* elevationsDeg,
+        const float* firL, const float* firR,
+        std::size_t directionCount, std::size_t tapCount) noexcept;
+    void clearSpatialHrtf() noexcept;
+    // Internal veto: true while the current source is multichannel spatial
+    // content (Atmos/JOC) that the platform/OS spatializer owns.
+    void setSpatial8dSourceSpatial(bool spatial) noexcept;
+    // [azimuthDeg, backend, active, lastBlockCpuUs, currentWet]
+    bool readSpatial8dState(float* out, std::size_t count) noexcept;
+    void setStereoWidth(float width) noexcept;
+    void setChannelBalance(float balanceDb) noexcept;
+    void setNightMode(bool enabled) noexcept;
+    void setPreampTrimDb(float trimDb) noexcept;
+    void setToneControls(float tiltDb, float subBassDb) noexcept;
+    void setEqualLoudness(bool enabled, float amount) noexcept;
+    void setTubeWarmth(float amount) noexcept;
+    void setChannelMode(int mode) noexcept;
+    void setPolarityInvert(bool invert) noexcept;
+    void setAbCompareBypass(bool bypass, float compensationDb) noexcept;
+    void setTestToneMode(int mode) noexcept;
+    void setSmoothVolume(float targetGain, float rampMs) noexcept;
+    void setGraphSnapshot(const DspNodeSlot* slots, std::uint32_t count) noexcept;
+    bool loadConvolverIr(const float* irData, std::size_t frameCount, std::int32_t channels, bool autoGain) noexcept;
+    void setConvolverParams(bool enabled, float wetMix, float preGainDb) noexcept;
+    bool loadVdcText(const std::string& text) noexcept;
+    void setVdcParams(bool enabled, float wetMix) noexcept;
+    void setLinearPhaseGeq(bool enabled, const float* gainsDb, std::size_t count) noexcept;
+    void setIso226Loudness(bool enabled, float refPhon, float currentPhon, float amount) noexcept;
+    void setTruePeakLimiter(bool enabled, float ceilingDbfs, float releaseMs, bool softClip) noexcept;
+    void setDynamicAgc(bool enabled, float targetDbfs, float maxGainDb, float gateDbfs) noexcept;
+    void setMultibandGlobal(bool enabled, const float* splitFreqsHz) noexcept;
+    void setMultibandBand(std::size_t bandIdx, const MultibandCompNode::BandParams& params) noexcept;
+    void setFetComp(bool enabled, float driveDb, float ratio, float attackMs, float releaseMs, float wetMix) noexcept;
+    void setTransientShaper(bool enabled, float attackAmount, float sustainAmount) noexcept;
+    void setTubeTape(bool enabled, int mode, float driveDb, float warmth, float wetMix, int oversample) noexcept;
+    void setSpectrumExciter(bool enabled, float intensity, float cutoffHz, bool lossyOnly, bool isLossless) noexcept;
+    void setSubHarmonicBass(bool enabled, float subAmount, float dynBassDb, float crossoverHz) noexcept;
+    void setRoomReverb(bool enabled, float roomSize, float damping, float width, float preDelayMs, float wetMix) noexcept;
+    void setStereoEcho(bool enabled, float delayMs, float feedback, float damp, float wetMix) noexcept;
+    void setVoiceAndPan(float pan, bool voiceEnabled, float voiceAmount, int voiceMode) noexcept;
+    void setDynamicEqGlobal(bool enabled, bool deltaListen) noexcept;
+    void setDynamicEqBand(std::size_t idx, const DynamicEqNode::BandConfig& cfg) noexcept;
+    bool compileLiveprog(const std::string& script, std::vector<LiveprogNode::SliderDecl>& outSliders, std::string& outError) noexcept;
+    void setLiveprogEnabled(bool enabled) noexcept;
+    void setLiveprogSlider(std::size_t idx, float value) noexcept;
+    bool readTelemetry(float* out, std::size_t count) noexcept;
+    bool readGraphTelemetry(float* out, std::size_t count) noexcept;
+
     // Process-wide broadcast helpers for the JNI layer, which owns the
     // engine handle but not the individual DSP instances. Each call
     // forwards to every live instance (playback and media paths). Control
@@ -78,39 +156,65 @@ public:
     static void broadcastClarityTrims(const float* trimsDb, std::size_t trimCount);
     static void broadcastClarityPreset(int preset);
     static void broadcastClarityAtmosBypass(bool bypass);
-
-    // 18-stage C++20 mastering chain controls (all enhancement stages OFF by default).
-    void setMasteringConfig(
-        bool enabled,
-        float replayGainDb,
-        bool headroomPadEnabled,
-        float subBassExciterAmount,
-        bool multibandEnabled,
-        float multibandAmount,
-        bool stereoWidenerEnabled,
-        float stereoWidth,
-        bool tubeSaturationEnabled,
-        float tubeDrive,
-        bool roomReverbEnabled,
-        float roomMix,
-        bool truePeakLimiterEnabled) noexcept;
-    static void broadcastMasteringConfig(
-        bool enabled,
-        float replayGainDb,
-        bool headroomPadEnabled,
-        float subBassExciterAmount,
-        bool multibandEnabled,
-        float multibandAmount,
-        bool stereoWidenerEnabled,
-        float stereoWidth,
-        bool tubeSaturationEnabled,
-        float tubeDrive,
-        bool roomReverbEnabled,
-        float roomMix,
-        bool truePeakLimiterEnabled);
-
-    spatial::SpatialDspCore& spatialCore() noexcept { return spatialCore_; }
-
+    static void broadcastCrossfeed(bool enabled, float intensity);
+    static void broadcastCrossfeedTopology(int topology);
+    static void broadcastSpatial8d(
+        int mode, float azimuthDeg, float speedHz, float intensity,
+        float roomMix, int backend);
+    static void broadcastSpatial8dHeadYaw(float yawDeg);
+    static void broadcastSpatial8dEx(
+        int mode, float azimuthDeg, float speedHz, float intensity,
+        float roomMix, int backend,
+        float elevationDeg, float distanceM, float vocalLock,
+        bool bassAnchor, float bassCutoffHz, int roomPreset,
+        float crossfeed, float bpm, bool bpmSync, float beatsPerOrbit,
+        float arcDeg);
+    static void broadcastSpatial8dHeadTracking(float yawDeg, float pitchDeg, float rollDeg);
+    static bool broadcastLoadSpatialHrtfGrid(
+        const float* azimuthsDeg, const float* elevationsDeg,
+        const float* firL, const float* firR,
+        std::size_t directionCount, std::size_t tapCount);
+    static void broadcastClearSpatialHrtf();
+    static void broadcastSpatial8dSourceSpatial(bool spatial);
+    static bool broadcastReadSpatial8dState(float* out, std::size_t count);
+    static void broadcastStereoWidth(float width);
+    static void broadcastChannelBalance(float balanceDb);
+    static void broadcastNightMode(bool enabled);
+    static void broadcastPreampTrimDb(float trimDb);
+    static void broadcastToneControls(float tiltDb, float subBassDb);
+    static void broadcastEqualLoudness(bool enabled, float amount);
+    static void broadcastTubeWarmth(float amount);
+    static void broadcastChannelMode(int mode);
+    static void broadcastPolarityInvert(bool invert);
+    static void broadcastAbCompare(bool bypass, float compensationDb);
+    static void broadcastTestToneMode(int mode);
+    static void broadcastSmoothVolume(float targetGain, float rampMs);
+    static void broadcastGraphSnapshot(const DspNodeSlot* slots, std::uint32_t count);
+    static bool broadcastLoadConvolverIr(const float* irData, std::size_t frameCount, std::int32_t channels, bool autoGain);
+    static void broadcastConvolverParams(bool enabled, float wetMix, float preGainDb);
+    static bool broadcastLoadVdcText(const std::string& text);
+    static void broadcastVdcParams(bool enabled, float wetMix);
+    static void broadcastLinearPhaseGeq(bool enabled, const float* gainsDb, std::size_t count);
+    static void broadcastIso226Loudness(bool enabled, float refPhon, float currentPhon, float amount);
+    static void broadcastTruePeakLimiter(bool enabled, float ceilingDbfs, float releaseMs, bool softClip);
+    static void broadcastDynamicAgc(bool enabled, float targetDbfs, float maxGainDb, float gateDbfs);
+    static void broadcastMultibandGlobal(bool enabled, const float* splitFreqsHz);
+    static void broadcastMultibandBand(std::size_t bandIdx, const MultibandCompNode::BandParams& params);
+    static void broadcastFetComp(bool enabled, float driveDb, float ratio, float attackMs, float releaseMs, float wetMix);
+    static void broadcastTransientShaper(bool enabled, float attackAmount, float sustainAmount);
+    static void broadcastTubeTape(bool enabled, int mode, float driveDb, float warmth, float wetMix, int oversample);
+    static void broadcastSpectrumExciter(bool enabled, float intensity, float cutoffHz, bool lossyOnly, bool isLossless);
+    static void broadcastSubHarmonicBass(bool enabled, float subAmount, float dynBassDb, float crossoverHz);
+    static void broadcastRoomReverb(bool enabled, float roomSize, float damping, float width, float preDelayMs, float wetMix);
+    static void broadcastStereoEcho(bool enabled, float delayMs, float feedback, float damp, float wetMix);
+    static void broadcastVoiceAndPan(float pan, bool voiceEnabled, float voiceAmount, int voiceMode);
+    static void broadcastDynamicEqGlobal(bool enabled, bool deltaListen);
+    static void broadcastDynamicEqBand(std::size_t idx, const DynamicEqNode::BandConfig& cfg);
+    static bool broadcastCompileLiveprog(const std::string& script, std::vector<LiveprogNode::SliderDecl>& outSliders, std::string& outError);
+    static void broadcastLiveprogEnabled(bool enabled);
+    static void broadcastLiveprogSlider(std::size_t idx, float value);
+    static bool broadcastReadTelemetry(float* out, std::size_t count);
+    static bool broadcastReadGraphTelemetry(float* out, std::size_t count);
     void process(
         float* interleaved,
         std::int32_t frameCount,
@@ -135,11 +239,16 @@ private:
         std::array<double, 2> z2{};
 
         static Biquad highPass(double sampleRate, double frequency, double q) noexcept;
-        static Biquad lowPass(double sampleRate, double frequency, double q) noexcept;
+        static Biquad bandPass(double sampleRate, double frequency, double q) noexcept;
         static Biquad peaking(
             double sampleRate,
             double frequency,
             double q,
+            double gainDb) noexcept;
+        static Biquad lowShelf(
+            double sampleRate,
+            double frequency,
+            double slope,
             double gainDb) noexcept;
         static Biquad highShelf(
             double sampleRate,
@@ -150,6 +259,11 @@ private:
             double sampleRate,
             double frequency,
             double q,
+            double gainDb) noexcept;
+        void setLowShelf(
+            double sampleRate,
+            double frequency,
+            double slope,
             double gainDb) noexcept;
         void setHighShelf(
             double sampleRate,
@@ -212,6 +326,16 @@ private:
             right = static_cast<float>((high[1] + low[0]) * gain);
         }
 
+        inline void settle() noexcept {
+            for (std::size_t ch = 0; ch < low.size(); ++ch) {
+                if (!std::isfinite(low[ch])) low[ch] = 0.0;
+                if (!std::isfinite(high[ch])) high[ch] = 0.0;
+                if (!std::isfinite(previousInput[ch])) previousInput[ch] = 0.0;
+                if (std::abs(low[ch]) < 1.0e-20) low[ch] = 0.0;
+                if (std::abs(high[ch]) < 1.0e-20) high[ch] = 0.0;
+            }
+        }
+
         inline void clear() noexcept {
             low.fill(0.0);
             high.fill(0.0);
@@ -245,6 +369,25 @@ private:
     float dcBlockerR_{0.999F};
     std::array<double, 2> dcXPrev_{};
     std::array<double, 2> dcYPrev_{};
+    DspGraph graph_{};
+    SmoothVolumeController smoothVolume_{};
+    ConvolverNode convolver_{};
+    VdcNode vdc_{};
+    LinearPhaseGeqNode linearPhaseGeq_{};
+    Iso226LoudnessNode iso226_{};
+    TruePeakLimiterNode truePeakLimiter_{};
+    DynamicAgcNode dynamicAgc_{};
+    MultibandCompNode multibandComp_{};
+    FetCompNode fetComp_{};
+    TransientShaperNode transientShaper_{};
+    TubeTapeNode tubeTape_{};
+    SpectrumExciterNode spectrumExciter_{};
+    SubHarmonicBassNode subBass_{};
+    RoomReverbNode roomReverb_{};
+    StereoEchoNode stereoEcho_{};
+    VoiceAndPanNode voiceAndPan_{};
+    DynamicEqNode dynamicEq_{};
+    LiveprogNode liveprog_{};
     std::int32_t microFadeFrameCount_{96};
     std::int32_t microFadePosition_{0};
     bool clarityChainActive_{false};
@@ -274,61 +417,135 @@ private:
     Biquad monoBassFilter_{};
     Biquad airExciterFilter_{};
     Crossfeed crossfeed_{};
+    std::atomic<bool> targetCrossfeedEnabled_{false};
+    std::atomic<float> targetCrossfeedIntensity_{0.5F};
+    std::atomic<int> targetCrossfeedTopology_{0};
+    float currentCrossfeedWet_{0.0F};
+    float appliedCrossfeedIntensity_{0.5F};
+    int appliedCrossfeedTopology_{0};
+    bool crossfeedChainActive_{false};
+    std::array<float, 256> cfDelayL_{};
+    std::array<float, 256> cfDelayR_{};
+    std::size_t cfDelayWrite_{0};
+
+    Spatial8DNode spatial8d_{};
+    std::atomic<int> targetSpatialMode_{0};
+    std::atomic<float> targetSpatialAzimuthDeg_{0.0F};
+    std::atomic<float> targetSpatialSpeedHz_{0.15F};
+    std::atomic<float> targetSpatialIntensity_{0.80F};
+    std::atomic<float> targetSpatialRoomMix_{0.35F};
+    std::atomic<int> targetSpatialBackend_{0};
+    std::atomic<float> targetSpatialHeadYawDeg_{0.0F};
+    std::atomic<bool> targetSpatialSourceSpatial_{false};
+    // Phase 1-4 extended targets (product defaults; the legacy setter
+    // delegates with neutral values so old callers keep the old sound).
+    std::atomic<float> targetSpatialElevationDeg_{0.0F};
+    std::atomic<float> targetSpatialDistanceM_{1.5F};
+    std::atomic<float> targetSpatialVocalLock_{0.30F};
+    std::atomic<bool> targetSpatialBassAnchor_{true};
+    std::atomic<float> targetSpatialBassCutoffHz_{120.0F};
+    std::atomic<int> targetSpatialRoomPreset_{0};
+    std::atomic<float> targetSpatialCrossfeed_{0.0F};
+    std::atomic<float> targetSpatialBpm_{0.0F};
+    std::atomic<bool> targetSpatialBpmSync_{false};
+    std::atomic<float> targetSpatialBeatsPerOrbit_{4.0F};
+    std::atomic<float> targetSpatialArcDeg_{90.0F};
+    std::atomic<float> targetSpatialHeadPitchDeg_{0.0F};
+    std::atomic<float> targetSpatialHeadRollDeg_{0.0F};
+    bool spatialChainActive_{false};
+    std::atomic<float> spatialLastCpuUs_{0.0F};
+    std::atomic<std::int32_t> spatialLastFrames_{0};
+
+    std::atomic<float> targetStereoWidth_{1.0F};
+    float currentStereoWidth_{1.0F};
+
+    std::atomic<float> targetBalanceDb_{0.0F};
+    float currentBalanceDb_{0.0F};
+    float balanceGainL_{1.0F};
+    float balanceGainR_{1.0F};
+
+    std::atomic<bool> targetNightMode_{false};
+    float currentNightWet_{0.0F};
+    float nightEnvelope_{0.0F};
+    float nightAttack_{0.01F};
+    float nightRelease_{0.0005F};
+    bool nightChainActive_{false};
+
+    std::atomic<float> targetPreampTrimDb_{0.0F};
+    float currentPreampTrimDb_{0.0F};
+    float preampTrimGain_{1.0F};
+
+    std::atomic<float> targetTiltDb_{0.0F};
+    std::atomic<float> targetSubBassDb_{0.0F};
+    float currentTiltDb_{0.0F};
+    float currentSubBassDb_{0.0F};
+    float appliedTiltDb_{0.0F};
+    float appliedSubBassDb_{0.0F};
+    Biquad toneSubShelf_{};
+    Biquad toneTiltLow_{};
+    Biquad toneTiltHigh_{};
+
+    std::atomic<bool> targetEqualLoudnessEnabled_{false};
+    std::atomic<float> targetEqualLoudnessAmount_{0.5F};
+    float currentIsoWet_{0.0F};
+    float appliedIsoAmount_{0.5F};
+    Biquad isoLowShelf_{};
+    Biquad isoHighShelf_{};
+
+    std::atomic<float> targetTubeWarmth_{0.0F};
+    float currentTubeWarmth_{0.0F};
+    std::array<float, 2> tubeDc_{};
+
+    std::atomic<int> targetChannelMode_{0};
+    std::atomic<bool> targetPolarityInvert_{false};
+    std::atomic<int> testToneMode_{0};
+    double testTonePhase_{0.0};
+    double testSweepPosSec_{0.0};
+
+    void renderTestTone(
+        float* samples,
+        std::int32_t frameCount,
+        std::int32_t channelCount,
+        int mode) noexcept;
+
+    std::atomic<bool> abCompareBypass_{false};
+    std::atomic<float> abCompareCompDb_{0.0F};
+    float currentAbDryWet_{0.0F};
+    float currentAbCompGain_{1.0F};
+
+    std::array<float, 3> prevOutL_{};
+    std::array<float, 3> prevOutR_{};
+
+    std::atomic<std::int32_t> telemetryActiveCounter_{0};
+    std::atomic<std::uint64_t> telemetryEpoch_{0};
+    std::atomic<float> telemetryRmsL_{0.0F};
+    std::atomic<float> telemetryRmsR_{0.0F};
+    std::atomic<float> telemetryPeakL_{0.0F};
+    std::atomic<float> telemetryPeakR_{0.0F};
+    std::atomic<float> telemetryReductionDb_{0.0F};
+    std::atomic<float> telemetryCrestDb_{0.0F};
+    std::array<std::atomic<float>, kSpectrumBandCount> telemetryBands_{};
+    std::array<Biquad, kSpectrumBandCount> analyzerFilters_{};
+    std::array<float, kSpectrumBandCount> analyzerEnv_{};
+
+    void reconfigureCrossfeed(int topology, float intensity) noexcept;
+
+    // Loads the per-block spatial parameter block. `wetTarget` is gated by
+    // the caller (mode, spatial-source veto, A/B bypass already applied).
+    [[nodiscard]] Spatial8DParams loadSpatialParams(float wetTarget) const noexcept;
+
+    void updateTelemetry(const float* samples, std::int32_t frameCount, std::int32_t channelCount, float reductionDb) noexcept;
+
     // AutoEQ / manual parametric EQ. Runs first in the chain and, unlike
     // the rest of the DSP, also while Bit-Perfect is on: the user asked for
     // the correction, so it is applied and the verdict reports "Direct + EQ".
     ParametricEq parametricEq_{};
-    spatial::SpatialDspCore spatialCore_{};
 
     // Rebuilds one trimmed stage from its design spec plus the smoothed
     // trim value. Peaking/shelf stages keep filter state (coefficients
     // only, like the equalizer path); high-pass stages update their linear
     // post gain. Control-rate only, called from the coefficient tick.
     void applyClarityTrim(std::size_t stage, float trimDb) noexcept;
-
-    // 18-stage mastering chain atomic parameters & pre-allocated state
-    std::atomic<bool> masteringEnabled_{false};
-    std::atomic<float> targetReplayGainDb_{0.0F};
-    std::atomic<bool> headroomPadEnabled_{false};
-    std::atomic<float> targetSubBassExciter_{0.0F};
-    std::atomic<bool> multibandEnabled_{false};
-    std::atomic<float> targetMultibandAmount_{0.25F};
-    std::atomic<bool> stereoWidenerEnabled_{false};
-    std::atomic<float> targetStereoWidth_{1.15F};
-    std::atomic<bool> tubeSaturationEnabled_{false};
-    std::atomic<float> targetTubeDrive_{0.20F};
-    std::atomic<bool> roomReverbEnabled_{false};
-    std::atomic<float> targetRoomMix_{0.12F};
-    std::atomic<bool> truePeakLimiterEnabled_{false};
-
-    float currentReplayGainLinear_{1.0F};
-    float currentHeadroomLinear_{1.0F};
-    float currentSubBassExciter_{0.0F};
-    float currentStereoWidth_{1.0F};
-    float currentTubeDrive_{0.0F};
-    float currentRoomMix_{0.0F};
-
-    // Stage 10/11/12/15 pre-allocated filters & delay lines
-    Biquad subBassLpL_{};
-    Biquad subBassLpR_{};
-    Biquad mbLowLpL_{};
-    Biquad mbLowLpR_{};
-    Biquad mbHighHpL_{};
-    Biquad mbHighHpR_{};
-    Biquad widenerHp_{};
-    std::array<float, 3> mbEnv_{};
-    std::array<float, 2> prevTpSampleL_{};
-    std::array<float, 2> prevTpSampleR_{};
-    float truePeakGain_{1.0F};
-    static constexpr std::size_t kRoomDelayLen = 4096;
-    std::array<float, kRoomDelayLen> roomDelayL_{};
-    std::array<float, kRoomDelayLen> roomDelayR_{};
-    std::size_t roomWriteIdx_{0};
 };
-
-spatial::SpatialParamBlock& sharedSpatialParams() noexcept;
-spatial::SpatialTelemetry& sharedSpatialTelemetry() noexcept;
-bool loadSharedSofaBytes(const uint8_t* data, int32_t sizeBytes) noexcept;
-void unloadSharedSofa() noexcept;
 
 }  // namespace lastwave::audio

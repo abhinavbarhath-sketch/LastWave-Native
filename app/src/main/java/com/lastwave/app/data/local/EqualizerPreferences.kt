@@ -77,10 +77,28 @@ object EqualizerPresets {
     val HARDSTYLE = referenceCurve("Hardstyle", listOf(6.6f, 12f, 0.6f, -12f, 0.3f, 6.5f, -1.1f, -4.5f, -7.7f, -10f))
     val BASS_PRESETS: List<EqPreset> = listOf(SUB_BASS, BASS_HEAVY, HARDSTYLE)
 
+    // These are listening starting points for the reported bass-heavy default,
+    // not measurement-derived correction curves.
+    val NORD_BUDS_3_PRO_BALANCED = referenceCurve(
+        "Nord Buds 3 Pro Balanced",
+        listOf(-3f, -2.5f, -1.5f, -0.5f, 0f, 0f, 0f, 0.5f, 1f, 1f),
+    )
+    val NORD_BUDS_3_PRO_VOCAL = referenceCurve(
+        "Nord Buds 3 Pro Vocal",
+        listOf(-4f, -3f, -2f, -1f, -0.5f, -1f, 0f, 1f, 2f, 1.5f),
+    )
+    val NORD_BUDS_3_PRO_BASS = referenceCurve(
+        "Nord Buds 3 Pro Bass",
+        listOf(-1.5f, -1f, -0.5f, 0f, 0f, 0f, 0f, 0f, 0.5f, 0.5f),
+    )
+
     val ALL: List<EqPreset> = listOf(
         FLAT,
         STUDIO_MASTER,
         *BASS_PRESETS.toTypedArray(),
+        NORD_BUDS_3_PRO_BALANCED,
+        NORD_BUDS_3_PRO_VOCAL,
+        NORD_BUDS_3_PRO_BASS,
         EqPreset("Acoustic", listOf(3.0f, 2.5f, 2.0f, 1.5f, 0.5f, 1.0f, 1.5f, 2.0f, 2.0f, 1.5f, 1.0f, 1.0f, 1.0f, 1.5f, 1.5f)),
         EqPreset("Vocal Clarity", listOf(-1.5f, -1.0f, -0.5f, 0f, 0.5f, 1.0f, 2.0f, 3.0f, 3.5f, 3.0f, 2.5f, 2.0f, 1.5f, 1.5f, 1.0f)),
         EqPreset("Classical", listOf(3.0f, 2.5f, 2.0f, 1.5f, 0.5f, 0f, 0f, 0f, 0.5f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.0f)),
@@ -257,6 +275,19 @@ class EqualizerPreferences @Inject constructor(
 
     suspend fun reset() {
         applyPreset(EqualizerPresets.FLAT)
+    }
+
+    suspend fun applySnapshot(enabled: Boolean, presetName: String, gainsDb: List<Float>) {
+        val safeGains = List(EQ_BAND_FREQS_HZ.size) { index ->
+            val g = gainsDb.getOrNull(index) ?: 0f
+            if (g.isFinite()) g.coerceIn(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB) else 0f
+        }
+        val cleanName = cleanEqPresetName(presetName).ifBlank { EqualizerPresets.CUSTOM_NAME }
+        dataStore.edit {
+            it[Keys.ENABLED] = enabled
+            it[Keys.PRESET_NAME] = cleanName
+            it[Keys.GAINS_DB] = encodeGains(safeGains)
+        }
     }
 
     private fun encodeGains(gains: List<Float>): String =

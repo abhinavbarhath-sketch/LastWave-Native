@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Shuffle
@@ -150,6 +151,7 @@ internal fun PlaylistCard(
     onDelete: () -> Unit,
     onMakeLocal: () -> Unit,
     onPlay: () -> Unit,
+    onAddToNetherFlow: () -> Unit = {},
     isSelected: Boolean = false,
     onLongClick: () -> Unit = {},
 ) {
@@ -339,7 +341,14 @@ internal fun PlaylistCard(
                             onClick = { onExport(); menuExpanded = false },
                         )
                     }
-                    if (!isLocalSongs) DropdownMenuItem(
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.pl_add_to_netherflow)) },
+                        leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
+                        onClick = { onAddToNetherFlow(); menuExpanded = false },
+                    )
+                    // Built-in lists are recreated on the next heart/import;
+                    // deleting Liked Songs even reads as "unlike all" to YT sync.
+                    if (!isLocalSongs && playlist.mode != LIKED_SONGS_MODE) DropdownMenuItem(
                         text = { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                         onClick = { onDelete(); menuExpanded = false },

@@ -40,6 +40,7 @@ data class SearchResultItem(
     val durationMs: Long? = null,
     val showId: String? = null,
     val trackNumber: Int? = null,
+    val sourceBadge: String = "",
 )
 
 /**
@@ -106,6 +107,7 @@ class SearchRepository @Inject constructor(
                     videoId = track.videoId,
                     entityId = track.videoId,
                     durationMs = track.durationSeconds?.takeIf { it > 0 }?.times(1_000L),
+                    sourceBadge = "YouTube",
                 )
             }
             SearchTab.LOCAL -> searchLocal(trimmed)
@@ -115,6 +117,7 @@ class SearchRepository @Inject constructor(
                     artworkUrl = artist.artworkUrl,
                     subtitle = artist.subtitle,
                     entityId = artist.browseId,
+                    sourceBadge = "YouTube",
                 )
             }
             SearchTab.ALBUMS -> {
@@ -129,6 +132,7 @@ class SearchRepository @Inject constructor(
                         artworkUrl = album.artworkUrl,
                         subtitle = album.subtitle,
                         entityId = album.browseId,
+                        sourceBadge = "YouTube",
                     )
                 }
             }
@@ -139,6 +143,7 @@ class SearchRepository @Inject constructor(
                     artworkUrl = playlist.artworkUrl,
                     subtitle = playlist.author?.takeIf(String::isNotBlank) ?: "YouTube Music playlist",
                     entityId = playlist.id,
+                    sourceBadge = "YouTube",
                 )
             }
             SearchTab.PODCASTS -> innerTube.searchPodcasts(trimmed).map { episode ->
@@ -154,6 +159,7 @@ class SearchRepository @Inject constructor(
                     entityId = episode.videoId,
                     durationMs = episode.durationMs,
                     showId = episode.showId,
+                    sourceBadge = "Podcast",
                 )
             }
         }.filter { it.name.isNotBlank() }
@@ -198,6 +204,7 @@ class SearchRepository @Inject constructor(
                     entityId = track.url,
                     durationMs = track.durationMs,
                     trackNumber = track.trackNumber,
+                    sourceBadge = "Local",
                 )
             }
 
@@ -212,6 +219,7 @@ class SearchRepository @Inject constructor(
                     artworkUrl = art,
                     subtitle = "${pl.trackUrls.size} tracks",
                     entityId = "offline_playlist:${pl.id}",
+                    sourceBadge = "Offline",
                 )
             }
 

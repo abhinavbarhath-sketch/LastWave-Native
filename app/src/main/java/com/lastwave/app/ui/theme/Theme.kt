@@ -145,7 +145,9 @@ fun LastWaveTheme(
                 LocalUseBoldFont provides themeState.useBoldFont,
                 LocalIsDarkTheme provides isDark,
             ) {
-                content()
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                    content()
+                }
             }
         }
     }

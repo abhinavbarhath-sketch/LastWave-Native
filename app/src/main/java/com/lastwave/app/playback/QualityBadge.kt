@@ -21,6 +21,13 @@ fun qualityBadgeLabel(state: MusicPlayerState): String {
     if (spatial != null) return spatial
     val dsd = dsdIndicatorLabel(state.audioCodec)
     if (dsd != null) return dsd
+    // Measured truth beats the claimed tier: a "24/192" stream whose sound
+    // stops at ~16 kHz is badged as what it measurably is.
+    if (com.lastwave.app.data.quality.QualityRuntime.current.codecTruthBadges &&
+        state.spectralBadgeKey != null && state.spectralBadgeKey == state.current?.mediaIdKey()
+    ) {
+        state.spectralBadge?.takeIf { it.isNotBlank() }?.let { return it }
+    }
 
     val codec = state.audioCodec
     val isLossy = !state.isLossless && (codec?.contains("kbps", ignoreCase = true) == true ||

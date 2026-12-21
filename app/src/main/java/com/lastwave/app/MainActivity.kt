@@ -30,6 +30,7 @@ import com.lastwave.app.util.AppLocaleManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.lastwave.app.data.local.AppIconManager
@@ -65,7 +66,12 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
     lateinit var trackDownloadManager: dagger.Lazy<com.lastwave.app.data.download.TrackDownloadManager>
 
     @Inject
+    lateinit var playlistRepository: dagger.Lazy<com.lastwave.app.data.playlist.PlaylistRepository>
+
+    @Inject
     lateinit var musicPlayer: dagger.Lazy<com.lastwave.app.playback.MusicPlayer>
+
+    private var lastForegroundSyncElapsedMs = 0L
 
     private var launchSplash by mutableStateOf<SplashScreenViewProvider?>(null)
     private val launchIcon by lazy { AppIconManager.currentIcon(this) }
@@ -74,6 +80,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         if (isGranted) {
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { trackDownloadManager.get().restoreDownloadsAfterReinstall() }
+                runCatching { trackDownloadManager.get().syncDownloadsFromStorage() }
             }
         }
         com.lastwave.app.util.BatteryOptimizationHelper.requestUnrestrictedOnce(this)
@@ -278,6 +285,24 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         runAfterNextFrameCommit {
             if (!isFinishing && !isDestroyed) requestHighestSupportedRefreshRate()
         }
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (nowMs - lastForegroundSyncElapsedMs >= 15_000L) {
+            lastForegroundSyncElapsedMs = nowMs
+            lifecycleScope.launch(Dispatchers.IO) {
+                val manager = runCatching { trackDownloadManager.get() }.getOrNull() ?: return@launch
+                val treeUri = runCatching { settingsPreferences.settings.first().downloadTreeUri }.getOrDefault("")
+                val hasAudioPerm = checkSelfPermission(
+                    com.lastwave.app.data.download.TrackDownloadManager.getRequiredAudioPermission(),
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasAudioPerm ||
+                    com.lastwave.app.data.download.SafTreeFiles.hasPersistedAccess(this@MainShellActivity, treeUri)
+                ) {
+                    runCatching { manager.restoreDownloadsAfterReinstall() }
+                    runCatching { manager.syncDownloadsFromStorage() }
+                }
+                runCatching { playlistRepository.get().syncExternalPublicMirrorIfNewer() }
+            }
+        }
     }
 
     /**
@@ -442,6 +467,7 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
         if (checkSelfPermission(requiredPermission) == PackageManager.PERMISSION_GRANTED) {
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { trackDownloadManager.get().restoreDownloadsAfterReinstall() }
+                runCatching { trackDownloadManager.get().syncDownloadsFromStorage() }
             }
             com.lastwave.app.util.BatteryOptimizationHelper.requestUnrestrictedOnce(this)
             return

@@ -247,6 +247,11 @@ fun ExpressiveGroupTrackRow(
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     /** The song this row plays; enables [swipeToQueue]. Leave null for albums, folders and episodes. */
     queueTrack: (() -> com.lastwave.app.playback.PlayableTrack)? = null,
+    /** Artist used only to look up this song's popularity chip (your play
+     *  count). Leave null on non-song rows; pass [badgePlays] instead when
+     *  the caller already knows the count and no lookup is wanted. */
+    badgeArtist: String? = null,
+    badgePlays: Long? = null,
     leading: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -288,15 +293,26 @@ fun ExpressiveGroupTrackRow(
             leading()
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isPlaying) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isPlaying) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    // One popularity chip at most, only for songs the user has
+                    // actually played — never-played rows stay clean.
+                    if (badgeArtist != null || badgePlays != null) {
+                        SongBadgeChip(title = title, artist = badgeArtist, knownPlays = badgePlays)
+                    }
+                }
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,

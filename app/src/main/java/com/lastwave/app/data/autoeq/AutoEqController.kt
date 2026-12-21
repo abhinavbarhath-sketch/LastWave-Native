@@ -110,8 +110,9 @@ class AutoEqController @Inject constructor(
 
     init {
         scope.launch {
-            combine(enabled, state) { on, current -> on to current.settings }
-                .distinctUntilChanged()
+            combine(enabled, state) { on, current ->
+                on to current.settings
+            }.distinctUntilChanged()
                 .collect { (on, settings) -> publish(on, settings) }
         }
         scope.launch {
@@ -134,10 +135,12 @@ class AutoEqController @Inject constructor(
     }
 
     private fun publish(on: Boolean, settings: PeqSettings) {
+        val merged = (if (on) settings.filters else emptyList()).take(PeqSettings.MAX_FILTERS)
+        val mergedSettings = settings.copy(filters = merged)
         ParametricEqNative.publish(
-            enabled = on && !settings.isFlat,
-            preampDb = settings.preampDb.toFloat(),
-            filters = settings.filters.take(PeqSettings.MAX_FILTERS).map {
+            enabled = !mergedSettings.isFlat,
+            preampDb = if (on) settings.preampDb.toFloat() else 0f,
+            filters = merged.map {
                 ParametricEqNative.NativeFilter(
                     type = it.type.nativeId,
                     frequencyHz = it.frequencyHz.toFloat(),

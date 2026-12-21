@@ -937,7 +937,17 @@ internal suspend fun InnerTubeMusicApi.resolveDirectClientStream(
                 compareBy<YouTubeAudioStream> { it.isDrc }
                     .thenByDescending { it.isAdaptive }
                     .thenBy { audioCodecPreferenceRank(it) }
-                    .thenByDescending { it.bitrate },
+                    // Feature 4: within the same codec, a rendition already at
+                    // the common 48 kHz device rate beats a marginally higher
+                    // bitrate at 44.1 kHz — it avoids one resample generation
+                    // in the processed path for a difference nobody hears.
+                    .thenByDescending {
+                        it.bitrate * if (com.lastwave.app.data.quality.QualityRuntime.current.sampleRateMatch) {
+                            sampleRateMatchFactor(it.sampleRateHz)
+                        } else {
+                            1.0f
+                        }
+                    },
             )
         val hlsUrl = (streaming?.string("hlsManifestUrl") ?: streaming?.string("hlsUrl"))
             ?.takeIf { it.startsWith("https://", ignoreCase = true) && maxBitrateBps == null }
@@ -1143,6 +1153,12 @@ internal fun InnerTubeMusicApi.isCompatibleAudioCandidate(stream: YouTubeAudioSt
             else -> false
         }
     }
+
+private fun sampleRateMatchFactor(sampleRateHz: Int?): Float = when (sampleRateHz) {
+    48_000 -> 1.08f
+    44_100, null -> 1.0f
+    else -> 0.98f
+}
 
 private fun audioCodecPreferenceRank(stream: YouTubeAudioStream): Int {
         val mime = stream.mimeType.orEmpty().lowercase()

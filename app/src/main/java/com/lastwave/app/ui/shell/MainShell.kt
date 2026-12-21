@@ -559,7 +559,9 @@ fun MainShell(
                     ) {
                         val collapse = LocalChromeCollapse.current
                         val collapseProgress = collapse?.progress ?: { 0f }
-                        val barModifier = Modifier.align(Alignment.BottomCenter).collapsingNavBar(collapseProgress)
+                        val barModifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .collapsingNavBar(collapseProgress)
                         val pillModifier = Modifier.align(Alignment.BottomStart).collapsedNavPill(collapseProgress)
                         val expand = { collapse?.expand(); Unit }
                         if (navigationLiquidState != null) {

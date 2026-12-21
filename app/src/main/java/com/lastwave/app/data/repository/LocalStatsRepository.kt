@@ -158,6 +158,68 @@ class LocalStatsRepository @Inject constructor(
         plays to lastPlayed
     }
 
+    /** Per-track personal stats for the popularity badges: plays, last
+     *  played, total listened time and distinct days played. */
+    data class TrackPlayStat(
+        val plays: Long,
+        val lastPlayedMs: Long? = null,
+        val totalPlayTimeMs: Long = 0L,
+        val distinctDays: Long = 0L,
+    )
+
+    /** Every known track's stats keyed by listeningTrackKey, for the
+     *  song-row popularity chips. One bulk read of the summary tables (the
+     *  same GROUP BYs [loadFast] uses) instead of a query per row while
+     *  scrolling; legacy rows and dated events for a track are merged with
+     *  the same max() rule as [buildTracksFromMaps] so the chip can never
+     *  disagree with the home lists. Keys are re-derived from title/artist
+     *  rather than trusting stored trackKeys, which predate cleaning; day
+     *  counts are keyed by stored trackKey so they attach through the
+     *  dated-events row they were counted from. */
+    suspend fun loadAllTrackStats(): Map<String, TrackPlayStat> = withContext(Dispatchers.Default) {
+        val (legacy, listens, dayCounts) = coroutineScope {
+            val legacyDef = async { songPlayStatsDao.getSummaries() }
+            val listensDef = async { historyDao.getTrackSummaries() }
+            val daysDef = async { historyDao.getTrackDayCounts() }
+            Triple(legacyDef.await(), listensDef.await(), daysDef.await())
+        }
+        val daysByStoredKey = dayCounts.associate { it.trackKey to it.dayCount }
+        val byKey = HashMap<String, TrackPlayStat>(legacy.size + listens.size)
+        fun merge(key: String, plays: Long, lastPlayedMs: Long, totalPlayTimeMs: Long, distinctDays: Long) {
+            if (plays <= 0L) return
+            val previous = byKey[key]
+            byKey[key] = if (previous == null) {
+                TrackPlayStat(
+                    plays = plays,
+                    lastPlayedMs = lastPlayedMs.takeIf { it > 0L },
+                    totalPlayTimeMs = totalPlayTimeMs.coerceAtLeast(0L),
+                    distinctDays = distinctDays.coerceAtLeast(0L),
+                )
+            } else {
+                previous.copy(
+                    plays = maxOf(previous.plays, plays),
+                    lastPlayedMs = maxOf(previous.lastPlayedMs ?: 0L, lastPlayedMs).takeIf { it > 0L },
+                    totalPlayTimeMs = maxOf(previous.totalPlayTimeMs, totalPlayTimeMs),
+                    distinctDays = maxOf(previous.distinctDays, distinctDays),
+                )
+            }
+        }
+        legacy.forEach { row ->
+            merge(
+                listeningTrackKey(row.title, row.artist), row.playCount,
+                row.lastPlayedAtMillis, row.totalPlayTimeMs, 0L,
+            )
+        }
+        listens.forEach { row ->
+            merge(
+                listeningTrackKey(row.title, row.artist), row.playCount,
+                row.lastPlayedAtMillis, row.totalPlayTimeMs,
+                daysByStoredKey[row.trackKey] ?: 0L,
+            )
+        }
+        byKey
+    }
+
     /** Period-window track rankings for Local mode without scanning full history. */
     suspend fun loadPeriodTracks(sinceMillis: Long, limit: Int = 20): List<HomeTrack> = withContext(Dispatchers.Default) {
         val (legacy, listens) = coroutineScope {

@@ -1,6 +1,10 @@
 package com.lastwave.app.ui.player
 
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
@@ -27,11 +31,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -50,13 +57,10 @@ import com.lastwave.app.R
 import com.lastwave.app.playback.InternalDirectAvailability
 import com.lastwave.app.playback.InternalDirectStream
 import com.lastwave.app.playback.InternalRoute
+import com.lastwave.app.playback.NativeAudioEngine
 import com.lastwave.app.playback.SignalPathReport
 import com.lastwave.app.playback.internalFailureDetail
 import com.lastwave.app.playback.signalMode
-import com.lastwave.app.ui.theme.LiquidGlassPreset
-import com.lastwave.app.ui.theme.LocalLiquidGlass
-import com.lastwave.app.ui.theme.LocalLiquidGlassOverlayBackdrop
-import com.lastwave.app.ui.theme.liquidGlassChrome
 import java.util.Locale
 
 /**
@@ -79,26 +83,30 @@ fun SignalPathDialog(
     internalEnabled: Boolean = false,
     internalUnderruns: Long? = null,
     usbDiagnostic: (() -> String)? = null,
-    nativeAudioEngine: com.lastwave.app.playback.NativeAudioEngine? = null,
 ) {
+    val musicPlayer = LocalMusicPlayer.current
+    var graphTelemetry by remember { mutableStateOf<FloatArray?>(null) }
+    var spatialTelemetry by remember { mutableStateOf<com.lastwave.app.playback.SpatialEngineTelemetry?>(null) }
+    LaunchedEffect(musicPlayer) {
+        val buf = FloatArray(NativeAudioEngine.GRAPH_TELEMETRY_FLOAT_COUNT)
+        val spatialBuf = FloatArray(13)
+        while (true) {
+            if (musicPlayer.nativeAudioEngine.get().getGraphTelemetry(buf)) {
+                graphTelemetry = buf.copyOf()
+            }
+            com.lastwave.app.playback.SpatialEngineBridge.activeBridge?.pollTelemetry(spatialBuf)?.let {
+                spatialTelemetry = it
+            }
+            delay(250)
+        }
+    }
     Dialog(onDismissRequest = onDismiss) {
-        val glass = LocalLiquidGlass.current
         Surface(
             shape = RoundedCornerShape(24.dp),
-            // Dense diagnostic text: keep this dialog opaque even when liquid
-            // glass is on. liquidGlassContainerColor goes fully transparent
-            // under glass (ModalSheet chrome is a no-op), which lets the
-            // player artwork/title bleed through the rows and makes them
-            // unreadable.
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = if (glass) 0.dp else 6.dp,
-            modifier = Modifier.liquidGlassChrome(
-                RoundedCornerShape(24.dp),
-                glass,
-                LiquidGlassPreset.ModalSheet,
-                LocalLiquidGlassOverlayBackdrop.current,
-            ),
+            tonalElevation = 6.dp,
+            modifier = Modifier,
         ) {
             Column(
                 modifier = Modifier
@@ -130,6 +138,24 @@ fun SignalPathDialog(
                     },
                     modifier = Modifier.padding(top = 4.dp),
                 )
+                if (report.resamplingMismatch && report.sourceRateHz != null) {
+                    val srcLbl = (report.sourceRateHz / 1000.0).let { if (it % 1.0 == 0.0) "${it.toInt()} kHz" else "$it kHz" }
+                    val dstLbl = (report.outputRateHz / 1000.0).let { if (it % 1.0 == 0.0) "${it.toInt()} kHz" else "$it kHz" }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFFFB74D).copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    ) {
+                        Text(
+                            text = "Resampling Alert: $srcLbl -> $dstLbl (Android Mixer Resampling)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFFFFB74D),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
                 // Poweramp-style Pipeline Stages
                 val dspRateKHz = (report.appRateHz / 1000.0).let { if (it % 1.0 == 0.0) "${it.toInt()} kHz" else "$it kHz" }
                 val outRateKHz = (report.outputRateHz / 1000.0).let { if (it % 1.0 == 0.0) "${it.toInt()} kHz" else "$it kHz" }
@@ -146,6 +172,13 @@ fun SignalPathDialog(
                     isLast = false,
                 ) {
                     Text(report.sourceLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    if (report.streamSource?.contains("Local", ignoreCase = true) == true) {
+                        Text(
+                            "Playing saved local copy",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF4CAF50),
+                        )
+                    }
                     report.streamSource?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -182,18 +215,48 @@ fun SignalPathDialog(
                     Text(stringResource(R.string.sig_buffers_value, (report.appRateHz * 0.05).toInt()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                     Text(stringResource(R.string.sig_latency), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, fontWeight = FontWeight.SemiBold)
                     Text("${report.outputLatencyMs * 2} ms", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                    if (report.masteringStages.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        val activeCount = report.masteringStages.count { it.active }
+                    graphTelemetry?.let { gt ->
+                        val graphLatMs = gt[1]
+                        val cpuPct = gt[2]
+                        val inPeak = gt[3]
+                        val outPeak = gt[4]
+                        val grDb = gt[5]
+                        val nanCount = gt[6].toInt()
+                        val bypassed = gt[7] >= 0.5f
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (report.bitPerfect) {
-                                "18-Stage Mastering: Bypassed (Bit-Perfect)"
+                            text = if (bypassed) {
+                                "DSP GRAPH: BIT-PERFECT BYPASSED"
                             } else {
-                                "18-Stage Mastering: $activeCount/18 active · Resampler: ${if (report.resamplerActive) "Active" else "Off"} · TPDF Dither: ${if (report.tpdfDitherActive) "Single-pass" else "Off"}"
+                                String.format(
+                                    Locale.US,
+                                    "DSP GRAPH: %.2f ms • %.1f%% CPU • In %.1f / Out %.1f dBFS • GR %.1f dB • NaN %d",
+                                    graphLatMs, cpuPct, inPeak, outPeak, grDb, nanCount,
+                                )
                             },
                             style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    spatialTelemetry?.let { st ->
+                        val modeLabel = if (st.activeLayerMode == 1) "Cached AI Stems" else "Zero-Latency Multiband"
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "8D ENGINE: 32-bit Float / 64-bit EQ • %s • SOFA: %s • Az %.0f° El %.0f° • Limiter GR %.1f dB (-0.5 dBTP) • Clips %d • %s",
+                                modeLabel,
+                                st.activeSofaName,
+                                st.currentAzimuthDeg,
+                                st.currentElevationDeg,
+                                st.limiterGainReductionDb,
+                                st.clipCount,
+                                st.outputRouteLabel,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -277,67 +340,34 @@ fun SignalPathDialog(
                     )
                     Text(outRateKHz, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     Text("${report.outputBits} bit", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                }
-
-                // Spatial Studio Live Telemetry Card (250ms poll while visible)
-                if (nativeAudioEngine != null) {
-                    val spatialContext = androidx.compose.ui.platform.LocalContext.current
-                    val spatialStore = androidx.compose.runtime.remember(spatialContext) {
-                        com.lastwave.app.playback.spatial.SpatialStudioStore(spatialContext.applicationContext)
-                    }
-                    val spatialBundle by spatialStore.bundle.collectAsStateWithLifecycle(
-                        initialValue = com.lastwave.app.playback.spatial.SpatialStudioBundle(),
-                    )
-                    var spatialSnap by androidx.compose.runtime.remember {
-                        androidx.compose.runtime.mutableStateOf(com.lastwave.app.playback.spatial.SpatialTelemetrySnapshot())
-                    }
-                    androidx.compose.runtime.LaunchedEffect(nativeAudioEngine) {
-                        val buf = FloatArray(15)
-                        while (true) {
-                            if (nativeAudioEngine.getSpatialTelemetry(buf)) {
-                                spatialSnap = com.lastwave.app.playback.spatial.SpatialTelemetrySnapshot.fromFloatArray(buf)
-                            }
-                            kotlinx.coroutines.delay(250L)
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF0D0F14),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp),
-                    ) {
-                        val cfg = spatialBundle.config
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(
-                                    "Spatial Studio Chain",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF38E1FF),
-                                )
-                                Text(
-                                    if (spatialSnap.bypassedBitPerfect) "BYPASSED (BIT-PERFECT)"
-                                    else if (cfg.enabled) cfg.presetId.label
-                                    else "Off",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (spatialSnap.bypassedBitPerfect) Color(0xFF3BE899) else Color.White,
-                                )
-                            }
+                    report.bluetoothCodec?.let { bt ->
+                        Spacer(Modifier.height(6.dp))
+                        val ctx = LocalContext.current
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (bt.isLossyFallback) {
+                                Color(0xFFFFB74D).copy(alpha = 0.22f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            },
+                            modifier = Modifier.clickable {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            },
+                        ) {
                             Text(
-                                "Bass-Mono: ${if (cfg.bassMonoHz == 0) "Off" else "${cfg.bassMonoHz} Hz"} -> Bus: ${cfg.busMode.label} -> HRTF: ${cfg.activeSofaName}${if (spatialSnap.pinnaFallbackActive) " (Pinna-Notch)" else ""}",
+                                text = buildString {
+                                    append("BT: ${bt.formattedSummary()}")
+                                    if (bt.isLossyFallback) append(" (Low Bitrate • Tap BT Settings)")
+                                    if (report.lossyBtGuardActive) append(" • Clip Guard")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFB4BED0),
-                            )
-                            Text(
-                                "Pos: θ ${"%+.1f".format(spatialSnap.thetaDeg)}° φ ${"%+.1f".format(spatialSnap.phiDeg)}° r ${"%.2f".format(spatialSnap.radius)} | HT: Y ${"%+.1f".format(spatialSnap.headYawDeg)}° P ${"%+.1f".format(spatialSnap.headPitchDeg)}° R ${"%+.1f".format(spatialSnap.headRollDeg)}°",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = Color.White,
-                            )
-                            Text(
-                                "Corr: ${"%+.2f".format(spatialSnap.correlation)} | GR: -${"%.1f".format(spatialSnap.limiterGrDb)} dB | Xruns: ${spatialSnap.xrunCount} | CPU: ${"%.1f".format(spatialSnap.cpuLoadPercent)}%",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (spatialSnap.correlation < 0f) Color(0xFFFF5468) else Color(0xFF3BE899),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (bt.isLossyFallback) Color(0xFFFFB74D) else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
                     }
@@ -389,6 +419,12 @@ fun SignalPathDialog(
                                 fontWeight = FontWeight.Black,
                                 color = if (report.bitPerfect) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             )
+                            Text(
+                                "Integrity ${report.integrityGrade} \u00b7 ${report.integrityScore}" +
+                                    report.integrityPenalties.joinToString("") { "\n\u2212 $it" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -422,6 +458,21 @@ fun SignalPathDialog(
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
+                            if (report.crestFactorDb > 0.5f || report.underrunCount > 0L) {
+                                Text(
+                                    text = buildString {
+                                        if (report.crestFactorDb > 0.5f) {
+                                            append(String.format(Locale.US, "DR %.1f dB", report.crestFactorDb))
+                                        }
+                                        if (report.underrunCount > 0L) {
+                                            if (isNotEmpty()) append(" • ")
+                                            append("${report.underrunCount} XRun")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -465,6 +516,12 @@ fun SignalPathDialog(
                     },
                 )
                 HealthRow(stringResource(R.string.signal_glitches), report.glitchCount.toString())
+                report.truePeakHeadroomDb?.let { headroom ->
+                    HealthRow(
+                        stringResource(R.string.signal_truepeak_headroom),
+                        String.format(Locale.ROOT, "%+.1f dBTP", headroom),
+                    )
+                }
 
                 // Route/pipeline details: what the output allows and what is in use.
                 Spacer(Modifier.height(8.dp))

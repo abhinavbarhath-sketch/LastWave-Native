@@ -13,6 +13,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.tan
+import com.lastwave.app.data.quality.TruePeak
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -31,15 +32,27 @@ import kotlinx.coroutines.flow.StateFlow
 class LoudnessStage(
     private val settings: StateFlow<LoudnessSettings>,
     private val albumKey: StateFlow<String?>,
+    private val truePeakGuardEnabled: () -> Boolean = {
+        com.lastwave.app.data.quality.QualityRuntime.current.truePeakLimiter
+    },
 ) {
     private val meter = LoudnessMeter()
     private var tags = ReplayGainTags()
     private var meterAlbumKey: String? = null
     private var gainDb = 0f
+    /** Loudest oversampled true peak this track so far (feature 5). */
+    private var trackTruePeakLinear = 0f
+
+    /** Headroom left under the -1 dBTP ceiling at the current gain; Signal Path reads this. */
+    @Volatile
+    var lastTruePeakHeadroomDb: Float? = null
+        private set
 
     /** Called from AudioSink.configure: Media3 passes the container metadata there. */
     fun beginTrack(format: Format) {
         tags = LoudnessNormalizer.parseFromFormat(format)
+        trackTruePeakLinear = 0f
+        lastTruePeakHeadroomDb = null
         val key = albumKey.value
         val sameAlbum = settings.value.mode == LoudnessMode.ALBUM && key != null && key == meterAlbumKey
         if (!sameAlbum) {
@@ -69,6 +82,14 @@ class LoudnessStage(
         val frames = samples.remaining() / channelCount
         if (frames == 0) return
 
+        // Feature 5: oversampled true peak of this buffer guards the gain
+        // (sample peaks under-read inter-sample peaks by up to ~3 dB, and
+        // loudness runs after the native limiter in the chain).
+        val guardTp = truePeakGuardEnabled()
+        val bufferTruePeak = if (guardTp) estimateBufferTruePeak(samples, channelCount, frames) else 0f
+        if (bufferTruePeak > trackTruePeakLinear) trackTruePeakLinear = bufferTruePeak
+        val trackTpForGain = if (guardTp && trackTruePeakLinear > 0f) trackTruePeakLinear else null
+
         val targetDb: Float
         val timeConstantSec: Float
         if (current.mode == LoudnessMode.OFF) {
@@ -76,7 +97,9 @@ class LoudnessStage(
             timeConstantSec = TAG_TIME_CONSTANT_SEC
         } else if (tags.hasGain) {
             meter.trackPeak(samples, channelCount)
-            targetDb = LoudnessNormalizer.gainForTags(tags, current.mode, current.preampDb)
+            targetDb = LoudnessNormalizer.gainForTags(
+                tags, current.mode, current.preampDb, truePeakLinear = trackTpForGain,
+            )
             timeConstantSec = TAG_TIME_CONSTANT_SEC
         } else {
             meter.measure(samples, channelCount, sampleRate)
@@ -88,39 +111,68 @@ class LoudnessStage(
                     measuredLufs = measured,
                     preampDb = current.preampDb,
                     peakLinear = meter.peak,
+                    truePeakLinear = trackTpForGain,
                 ).coerceAtMost(MAX_MEASURED_BOOST_DB)
             }
             timeConstantSec = if (targetDb < gainDb) ATTACK_TIME_CONSTANT_SEC else RELEASE_TIME_CONSTANT_SEC
         }
 
+        if (!gainDb.isFinite()) gainDb = 0f
         // A new peak that the current boost would clip is cut at once; the
         // smoothed glide would let the first loud transient distort.
-        val startDb = if (gainDb > 0f && meter.peak > 0f) {
-            min(gainDb, max(0f, -20f * log10(meter.peak)))
+        val peakNow = meter.peak
+        val startDb = if (gainDb > 0f && guardTp && bufferTruePeak > 0f && bufferTruePeak.isFinite()) {
+            // True-peak instant cut: this very buffer must stay under -1 dBTP.
+            min(gainDb, TruePeak.safeGainDb(gainDb, bufferTruePeak))
+        } else if (gainDb > 0f && peakNow.isFinite() && peakNow > 0f) {
+            min(gainDb, max(0f, -20f * log10(peakNow)))
         } else {
             gainDb
-        }
-        val blend = 1f - exp(-(frames.toFloat() / sampleRate) / timeConstantSec)
-        val endDb = startDb + (targetDb - startDb) * blend
+        }.let { if (it.isFinite()) it else 0f }
+        val safeTargetDb = if (targetDb.isFinite()) targetDb else 0f
+        val blend = (1f - exp(-(frames.toFloat() / sampleRate) / timeConstantSec)).let { if (it.isFinite()) it else 1f }
+        val endDb = (startDb + (safeTargetDb - startDb) * blend).let { if (it.isFinite()) it else 0f }
         gainDb = endDb
+        lastTruePeakHeadroomDb = if (trackTruePeakLinear > 0f) {
+            TruePeak.headroomDb(trackTruePeakLinear, gainDb)
+        } else {
+            null
+        }
         applyRamp(samples, channelCount, frames, dbToLinear(startDb), dbToLinear(endDb))
     }
 
-    private fun applyRamp(samples: FloatBuffer, channelCount: Int, frames: Int, from: Float, to: Float) {
-        if (from == 1f && to == 1f) return
+    private fun estimateBufferTruePeak(samples: FloatBuffer, channelCount: Int, frames: Int): Float {
         val base = samples.position()
-        val step = (to - from) / frames
+        var peak = 0f
+        for (channel in 0 until channelCount) {
+            val mono = FloatArray(frames) { frame ->
+                val v = samples.get(base + frame * channelCount + channel)
+                if (v.isFinite()) v else 0f
+            }
+            peak = max(peak, TruePeak.estimateTruePeakLinear(mono))
+        }
+        return peak
+    }
+
+    private fun applyRamp(samples: FloatBuffer, channelCount: Int, frames: Int, from: Float, to: Float) {
+        val safeFrom = if (from.isFinite() && from >= 0f) from else 1f
+        val safeTo = if (to.isFinite() && to >= 0f) to else 1f
+        if (safeFrom == 1f && safeTo == 1f) return
+        val base = samples.position()
+        val step = (safeTo - safeFrom) / frames
         for (frame in 0 until frames) {
-            val gain = from + step * frame
+            val gain = safeFrom + step * frame
             val index = base + frame * channelCount
             for (channel in 0 until channelCount) {
-                val scaled = samples.get(index + channel) * gain
+                val raw = samples.get(index + channel)
+                val clean = if (raw.isFinite()) raw else 0f
+                val scaled = clean * gain
                 samples.put(index + channel, if (gain > 1f) scaled.coerceIn(-1f, 1f) else scaled)
             }
         }
     }
 
-    private fun dbToLinear(db: Float): Float = if (db == 0f) 1f else 10f.pow(db / 20f)
+    private fun dbToLinear(db: Float): Float = if (!db.isFinite() || db == 0f) 1f else 10f.pow(db / 20f)
 
     private companion object {
         /** Tags are known up front, so only a click-free step is needed. */
@@ -133,7 +185,7 @@ class LoudnessStage(
 }
 
 /** BS.1770-4 integrated loudness with EBU R128 absolute and relative gates. */
-private class LoudnessMeter {
+internal class LoudnessMeter {
     private val filters = arrayOf(KWeightingFilter(), KWeightingFilter())
     private var sampleRate = 0
     private var subBlockFrames = 0
@@ -167,7 +219,10 @@ private class LoudnessMeter {
     fun trackPeak(samples: FloatBuffer, channelCount: Int) {
         val base = samples.position()
         val count = (samples.remaining() / channelCount) * channelCount
-        for (i in 0 until count) peak = max(peak, abs(samples.get(base + i)))
+        for (i in 0 until count) {
+            val sample = samples.get(base + i)
+            if (sample.isFinite()) peak = max(peak, abs(sample))
+        }
     }
 
     fun measure(samples: FloatBuffer, channelCount: Int, rate: Int) {
@@ -185,7 +240,8 @@ private class LoudnessMeter {
         for (frame in 0 until frames) {
             var energy = 0.0
             for (channel in 0 until channelCount) {
-                val sample = samples.get(base + frame * channelCount + channel)
+                val raw = samples.get(base + frame * channelCount + channel)
+                val sample = if (raw.isFinite()) raw else 0f
                 peak = max(peak, abs(sample))
                 val weighted = filters[channel].process(sample.toDouble())
                 energy += weighted * weighted
@@ -283,12 +339,17 @@ private class KWeightingFilter {
     }
 
     fun process(x: Double): Double {
-        val s = shelf[0] * x + shelfZ1
-        shelfZ1 = shelf[1] * x - shelf[3] * s + shelfZ2
-        shelfZ2 = shelf[2] * x - shelf[4] * s
+        val cleanX = if (x.isFinite()) x else 0.0
+        val s = shelf[0] * cleanX + shelfZ1
+        shelfZ1 = shelf[1] * cleanX - shelf[3] * s + shelfZ2
+        shelfZ2 = shelf[2] * cleanX - shelf[4] * s
         val y = highPass[0] * s + highPassZ1
         highPassZ1 = highPass[1] * s - highPass[3] * y + highPassZ2
         highPassZ2 = highPass[2] * s - highPass[4] * y
+        if (!y.isFinite() || !shelfZ1.isFinite() || !highPassZ1.isFinite()) {
+            reset()
+            return 0.0
+        }
         return y
     }
 }

@@ -275,6 +275,7 @@ fun NewReleasesScreen(
                                         onClick = { viewModel.playTrack(index) },
                                         onLongClick = { menuTrack = track },
                                         modifier = Modifier.padding(horizontal = 16.dp),
+                                        badgeArtist = track.artist,
                                         queueTrack = { track.toPlayableTrack() },
                                         leading = {
                                             Box(

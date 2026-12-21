@@ -169,7 +169,20 @@ internal fun buildLyricsStage(lines: List<LyricLine>): LyricsStage {
     val drafts = ArrayList<Draft>()
     var pendingMarkerMs: Long? = null
 
-    lines.forEachIndexed { index, line ->
+    var inOrder = true
+    for (i in 1 until lines.size) {
+        if (lines[i].timeMs < lines[i - 1].timeMs) {
+            inOrder = false
+            break
+        }
+    }
+    val ordered = if (inOrder) {
+        lines.mapIndexed { index, line -> index to line }
+    } else {
+        lines.mapIndexed { index, line -> index to line }.sortedBy { it.second.timeMs }
+    }
+
+    ordered.forEach { (index, line) ->
         if (line.isMarker()) {
             // Blank / ♪ rows mark where the previous part stops singing.
             if (pendingMarkerMs == null) pendingMarkerMs = line.timeMs
@@ -177,7 +190,7 @@ internal fun buildLyricsStage(lines: List<LyricLine>): LyricsStage {
                 val end = prev.endMs
                 if (end == null || end > line.timeMs) prev.endMs = maxOf(prev.startMs, line.timeMs)
             }
-            return@forEachIndexed
+            return@forEach
         }
         val leadUnits = line.syllables.filter { !it.isBackground }
         val backUnits = line.syllables.filter { it.isBackground }
@@ -213,9 +226,9 @@ internal fun buildLyricsStage(lines: List<LyricLine>): LyricsStage {
             prev.backgrounds += backing
             val bgEnd = backing.endMs
             if (bgEnd != null) prev.endMs = maxOf(prev.endMs ?: bgEnd, bgEnd)
-            return@forEachIndexed
+            return@forEach
         }
-        if (lead == null && backing == null) return@forEachIndexed
+        if (lead == null && backing == null) return@forEach
         drafts += Draft(
             lead = lead,
             backgrounds = listOfNotNull(backing).toMutableList(),

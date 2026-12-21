@@ -44,6 +44,54 @@ internal fun playlistTrackDisplayIndices(
     return sorted.filter { tracks[it].name.lowercase().contains(clean) || tracks[it].artist.lowercase().contains(clean) }
 }
 
+/**
+ * Stable item keys aligned to display order rather than mutable source indices,
+ * so Compose keeps each row alive while dragging across neighbors.
+ */
+internal fun playlistTrackDisplayKeys(tracks: List<GeneratedTrack>): List<String> {
+    val counts = HashMap<String, Int>(tracks.size)
+    return tracks.map { track ->
+        val base = if (track.url.isNotBlank()) {
+            "url:${track.url}"
+        } else {
+            "t:${track.name.lowercase()}|${track.artist.lowercase()}|${track.album?.lowercase().orEmpty()}"
+        }
+        val n = counts.getOrDefault(base, 0)
+        counts[base] = n + 1
+        "$base#$n"
+    }
+}
+
+internal data class PlaylistLayoutItemSlot(
+    val key: Any,
+    val offset: Int,
+    val size: Int,
+)
+
+/**
+ * Resolves the target index inside `displayKeys` when [draggedCenterPx] crosses
+ * the midpoint of another visible track row. Key-based matching ignores any
+ * headers, search bars, or hint banners in the LazyColumn.
+ */
+internal fun findPlaylistDragSwapTarget(
+    visibleSlots: List<PlaylistLayoutItemSlot>,
+    keyToTrackIndex: Map<String, Int>,
+    sourceTrackIndex: Int,
+    draggedCenterPx: Float,
+): Int? {
+    for (slot in visibleSlots) {
+        val trackIndex = (slot.key as? String)?.let(keyToTrackIndex::get) ?: continue
+        if (trackIndex == sourceTrackIndex) continue
+        val slotStart = slot.offset.toFloat()
+        val slotEnd = (slot.offset + slot.size).toFloat()
+        if (draggedCenterPx < slotStart || draggedCenterPx > slotEnd) continue
+        val midpoint = slotStart + slot.size / 2f
+        val crossed = if (trackIndex > sourceTrackIndex) draggedCenterPx > midpoint else draggedCenterPx < midpoint
+        if (crossed) return trackIndex
+    }
+    return null
+}
+
 internal fun selectedPlaylistTrackIndex(tracks: List<GeneratedTrack>, sourceIndex: Int, selected: GeneratedTrack): Int? {
     fun GeneratedTrack.matchesSelected() = this == selected || (selected.url.isNotBlank() && url == selected.url)
     if (tracks.getOrNull(sourceIndex)?.matchesSelected() == true) return sourceIndex

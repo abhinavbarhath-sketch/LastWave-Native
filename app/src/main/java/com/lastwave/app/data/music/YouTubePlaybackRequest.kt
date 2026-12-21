@@ -7,8 +7,9 @@ import kotlinx.serialization.json.put
 /**
  * Always prefer the token-free, no-cipher fast client (VISIONOS) first, then
  * VISIONOS 1.02, then other healthy non-cipher clients (or last non-cipher
- * winner), then cipher/web clients (WEB_REMIX, WEB_CREATOR, TVHTML5_SIMPLY, etc.),
- * and keep progressive muxed fallback (IOS_PRODUCER) strictly last.
+ * winner), then TVHTML5, then the other cipher/web clients (WEB_REMIX,
+ * WEB_CREATOR, TVHTML5_SIMPLY, etc.), and keep progressive muxed fallback
+ * (IOS_PRODUCER) strictly last.
  */
 internal fun playbackClientPriority(name: String, @Suppress("UNUSED_PARAMETER") connected: Boolean, lastSuccessful: String?): Int {
     val requiresCipher = name == "WEB_REMIX" || name == "WEB_CREATOR" || name == "TVHTML5_SIMPLY" ||
@@ -16,10 +17,11 @@ internal fun playbackClientPriority(name: String, @Suppress("UNUSED_PARAMETER") 
     return when {
         name == FAST_PREFERRED_CLIENT -> 0
         name == "VISIONOS_1_02" -> 1
-        name == "IOS_PRODUCER" -> 4
+        name == "TVHTML5" -> 3
+        name == "IOS_PRODUCER" -> 5
         !requiresCipher && name == lastSuccessful -> 1
         !requiresCipher -> 2
-        else -> 3
+        else -> 4
     }
 }
 

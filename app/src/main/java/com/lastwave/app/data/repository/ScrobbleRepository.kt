@@ -149,12 +149,34 @@ class ScrobbleRepository @Inject constructor(
         )
 
         if (result is Result.Success) {
+            com.lastwave.app.data.scrobbler.ScrobbleLogStore.record(
+                service = "Last.fm",
+                artist = artist,
+                track = track,
+                outcome = com.lastwave.app.data.scrobbler.ScrobbleLogStore.Outcome.SENT,
+                detail = "Scrobbled",
+            )
             _scrobbleEvents.tryEmit(Unit)
         } else if (result is Result.Failed && result.retryable) {
             // Queue for automatic retry on the next write; bound the queue so a
             // long offline period can't grow it without limit.
             offlineQueue.add(PendingScrobble(artist, track, album, timestampSec))
             while (offlineQueue.size > MAX_OFFLINE_QUEUE) offlineQueue.poll()
+            com.lastwave.app.data.scrobbler.ScrobbleLogStore.record(
+                service = "Last.fm",
+                artist = artist,
+                track = track,
+                outcome = com.lastwave.app.data.scrobbler.ScrobbleLogStore.Outcome.QUEUED_RETRY,
+                detail = result.message,
+            )
+        } else if (result is Result.Failed) {
+            com.lastwave.app.data.scrobbler.ScrobbleLogStore.record(
+                service = "Last.fm",
+                artist = artist,
+                track = track,
+                outcome = com.lastwave.app.data.scrobbler.ScrobbleLogStore.Outcome.FAILED,
+                detail = result.message,
+            )
         }
         return result
     }
@@ -177,6 +199,13 @@ class ScrobbleRepository @Inject constructor(
             )
             if (res is Result.Success) {
                 offlineQueue.poll()
+                com.lastwave.app.data.scrobbler.ScrobbleLogStore.record(
+                    service = "Last.fm",
+                    artist = pending.artist,
+                    track = pending.track,
+                    outcome = com.lastwave.app.data.scrobbler.ScrobbleLogStore.Outcome.SENT,
+                    detail = "Flushed from retry queue",
+                )
                 _scrobbleEvents.tryEmit(Unit)
             } else {
                 break

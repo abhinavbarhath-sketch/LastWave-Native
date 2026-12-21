@@ -185,4 +185,25 @@ class LyricsStagingTest {
         assertThat(duet.isStaged).isTrue()
         assertThat((duet.items[1] as LyricLineGroup).role).isEqualTo(VocalRole.DUET_RIGHT)
     }
+
+    @Test
+    fun stage_sortsOutOfOrderLinesWhilePreservingSubLineMapping() {
+        val stage = buildLyricsStage(
+            listOf(
+                LyricLine(timeMs = 4000L, durationMs = 2000L, text = "Second chronologically"),
+                LyricLine(timeMs = 1000L, durationMs = 2000L, text = "First chronologically"),
+                LyricLine(timeMs = 7000L, durationMs = 2000L, text = "Third chronologically"),
+            ),
+        )
+        assertThat(stage.starts.toList()).containsExactly(1000L, 4000L, 7000L).inOrder()
+        val first = stage.items[0] as LyricLineGroup
+        val second = stage.items[1] as LyricLineGroup
+        assertThat(first.lead?.text).isEqualTo("First chronologically")
+        assertThat(first.subLineIndex).isEqualTo(1)
+        assertThat(second.lead?.text).isEqualTo("Second chronologically")
+        assertThat(second.subLineIndex).isEqualTo(0)
+        assertThat(stage.activeIndex(1500L)).isEqualTo(0)
+        assertThat(stage.activeIndex(4500L)).isEqualTo(1)
+        assertThat(stage.activeIndex(7500L)).isEqualTo(2)
+    }
 }

@@ -3,6 +3,8 @@ package com.lastwave.app.ui.common
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,6 +47,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import com.lastwave.app.playback.formatDetailedQualityBadge
@@ -64,6 +71,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -107,9 +119,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import com.lastwave.app.data.repository.FameTier
+import com.lastwave.app.data.repository.SongAchievement
+import com.lastwave.app.data.repository.SongMilestone
+import com.lastwave.app.data.repository.SongPopularity
+import com.lastwave.app.data.repository.SongQualityTier
+import com.lastwave.app.data.repository.SongStatsSnapshot
 import com.lastwave.app.data.network.ITunesSearchClient
 import com.lastwave.app.data.network.ITunesSong
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -134,6 +151,12 @@ data class TrackSpecs(
     val globalPlayCount: Long = 0L,
     val listenersCount: Long = 0L,
     val lastPlayedText: String? = null,
+    val lastPlayedMs: Long? = null,
+    // Library-rank / streak inputs for the achievements engine, from the
+    // same personal-stats cache the song rows read.
+    val libraryRank: Int? = null,
+    val distinctDays: Long = 0L,
+    val totalPlayTimeMs: Long = 0L,
     val isLoved: Boolean = false,
     val isScrobbleStatsLoaded: Boolean = false,
     // Rich metadata
@@ -223,6 +246,7 @@ class TrackDetailsViewModel @Inject constructor(
     private val iTunesSearchClient: ITunesSearchClient,
     private val canvasRepository: CanvasRepository,
     private val listeningStats: com.lastwave.app.data.scrobbler.TrackListeningStatsRepository,
+    private val personalStatsCache: com.lastwave.app.data.repository.SongPersonalStatsCache,
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -254,6 +278,7 @@ class TrackDetailsViewModel @Inject constructor(
             val initialCanvasSource = cachedCanvas?.source?.displayName()
                 ?: if (canvasRepository.hasResolved(title, artist, videoId)) appContext.getString(R.string.details_canvas_none) else null
 
+            val personalStat = personalStatsCache.statFor(title, artist)
             _specs.value = TrackSpecs(
                 title = title,
                 artist = artist,
@@ -262,6 +287,10 @@ class TrackDetailsViewModel @Inject constructor(
                 downloadedEntity = downloaded,
                 isDownloading = isDownloading,
                 canvasSource = initialCanvasSource,
+                lastPlayedMs = personalStat?.lastPlayedMs,
+                libraryRank = personalStat?.libraryRank,
+                distinctDays = personalStat?.distinctDays ?: 0L,
+                totalPlayTimeMs = personalStat?.totalPlayTimeMs ?: 0L,
             )
 
             // Live player state wins for the currently playing track. The
@@ -334,6 +363,7 @@ class TrackDetailsViewModel @Inject constructor(
                             lastPlayedText = fastStats.second?.let(::formatRelativeTime)
                                 ?: current.lastPlayedText.takeIf { it != appContext.getString(R.string.details_never) }
                                 ?: appContext.getString(R.string.details_never),
+                            lastPlayedMs = fastStats.second ?: current.lastPlayedMs,
                             isScrobbleStatsLoaded = true,
                         )
                     }
@@ -474,6 +504,7 @@ class TrackDetailsViewModel @Inject constructor(
                             listenersCount = listeners.takeIf { it > 0L } ?: current.listenersCount,
                             isLoved = loved,
                             lastPlayedText = lastPlayedDisplay,
+                            lastPlayedMs = combinedLastMs ?: current.lastPlayedMs,
                             isScrobbleStatsLoaded = true,
                             wikiSummary = wikiSummary,
                         )
@@ -488,6 +519,7 @@ class TrackDetailsViewModel @Inject constructor(
                             lastPlayedText = combinedLastMs?.let(::formatRelativeTime)
                                 ?: current.lastPlayedText.orEmpty().takeIf { it.isNotBlank() }
                                 ?: appContext.getString(R.string.details_never),
+                            lastPlayedMs = combinedLastMs ?: current.lastPlayedMs,
                             isScrobbleStatsLoaded = true,
                         )
                     }
@@ -701,6 +733,240 @@ class TrackDetailsViewModel @Inject constructor(
     }
 }
 
+/** Quality badge tier for the achievements engine, parsed from the same
+ *  specs already shown in the sheet — never a second resolution. Hi-res
+ *  requires an explicit >16-bit depth in the resolved specs, matching the
+ *  shared rule that a rate alone never implies 24-bit. */
+private fun qualityTierForSpecs(specs: TrackSpecs): SongQualityTier {
+    val badge = specs.qualityBadge
+    val resolution = specs.bitDepthSampleRate.lowercase()
+    return when {
+        badge.contains("ATMOS", ignoreCase = true) ||
+            specs.audioCodec.contains("Atmos", ignoreCase = true) -> SongQualityTier.ATMOS
+        specs.isLossless && (badge.contains("24-BIT") || badge.contains("32-BIT") ||
+            resolution.contains("24-bit") || resolution.contains("32-bit")) -> SongQualityTier.HIRES
+        specs.isLossless -> SongQualityTier.LOSSLESS
+        else -> SongQualityTier.STANDARD
+    }
+}
+
+private fun snapshotForSpecs(specs: TrackSpecs): SongStatsSnapshot = SongStatsSnapshot(
+    userPlays = specs.userPlayCount,
+    globalPlays = specs.globalPlayCount,
+    listeners = specs.listenersCount,
+    isLoved = specs.isLoved,
+    isDownloaded = specs.downloadedEntity != null,
+    quality = qualityTierForSpecs(specs),
+    lastPlayedMs = specs.lastPlayedMs,
+    libraryRank = specs.libraryRank,
+    distinctDays = specs.distinctDays,
+    totalPlayTimeMs = specs.totalPlayTimeMs,
+)
+
+@Composable
+private fun fameTierColors(tier: FameTier): Pair<Color, Color> {
+    val badge = SongPopularity.fameBadge(tier)
+    if (badge != null) return songAchievementColors(badge)
+    val scheme = MaterialTheme.colorScheme
+    return if (tier == FameTier.EMERGING) {
+        scheme.secondaryContainer to scheme.onSecondaryContainer
+    } else {
+        scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+    }
+}
+
+/** Animated 0–100 popularity ring. [score] is null while no global data has
+ *  been found, so the ring shows an honest "—" instead of a fake zero. */
+@Composable
+private fun PopularityScoreRing(score: Int?, tier: FameTier, modifier: Modifier = Modifier) {
+    val (_, arcColor) = fameTierColors(tier)
+    val animatedFraction by animateFloatAsState(
+        targetValue = (score ?: 0) / 100f,
+        animationSpec = ExpressiveMotion.spatialDefault(),
+        label = "PopularityScoreRing",
+    )
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    Box(modifier = modifier.size(88.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 7.dp.toPx()
+            val inset = stroke / 2f
+            val arcSize = Size(size.width - stroke, size.height - stroke)
+            drawArc(
+                color = trackColor,
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+            if (animatedFraction > 0f) {
+                drawArc(
+                    color = arcColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * animatedFraction.coerceIn(0f, 1f),
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = score?.toString() ?: "\u2014",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+            if (score != null) {
+                Text(
+                    text = stringResource(R.string.song_stats_score_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PopularityMiniStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Progress toward the next personal milestone, on a between-thresholds
+ *  scale so the bar always moves perceptibly (0→500 plays would sit at
+ *  zero until the last few). */
+@Composable
+private fun MilestoneProgress(milestone: SongMilestone, userPlays: Long) {
+    val span = (milestone.targetPlays - milestone.previousPlays).coerceAtLeast(1L)
+    val fraction = ((userPlays - milestone.previousPlays).toFloat() / span).coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = ExpressiveMotion.spatialDefault(),
+        label = "MilestoneProgress",
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.song_stats_next_milestone,
+                    songAchievementLabel(milestone.achievement),
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(
+                    R.string.song_stats_plays_to_go,
+                    SongPopularity.formatCompact((milestone.targetPlays - userPlays).coerceAtLeast(0L)),
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        LinearProgressIndicator(
+            progress = { animatedFraction },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+    }
+}
+
+/** One earned (or locked-preview) achievement in the sheet grid: medal icon
+ *  in a tinted disc, name, and the plain condition that earns it. Locked
+ *  badges recede to a muted surface with a lock so earned ones stay focal. */
+@Composable
+private fun AchievementBadgeCard(
+    achievement: SongAchievement,
+    locked: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val (container, content) = songAchievementColors(achievement)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (locked) MaterialTheme.colorScheme.surfaceContainerHighest else container,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (locked) Icons.Rounded.Lock else songAchievementIcon(achievement),
+                    contentDescription = null,
+                    tint = if (locked) {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    } else {
+                        content
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = songAchievementLabel(achievement),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (locked) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = songAchievementDescription(achievement),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackDetailsSheet(
@@ -741,7 +1007,6 @@ fun TrackDetailsSheet(
     ) {
         EdgeToEdgeDialogWindow()
         val currentSpecs = specs ?: TrackSpecs(title = title, artist = artist, album = album, artworkUrl = artworkUrl)
-        val numberFormatter = NumberFormat.getNumberInstance(Locale.getDefault())
 
         Column(
             modifier = Modifier
@@ -872,48 +1137,257 @@ fun TrackDetailsSheet(
                 }
             }
 
-            // 3. Listening Stats 2x2 Grid
-            Text(
-                text = stringResource(R.string.details_listening_stats),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // 3. Popularity hero + achievements. Everything here derives
+            // from the one engine the song-row chips use, so the sheet can
+            // never disagree with the badge a row showed. Global figures
+            // stay "—" until a source actually returns them.
+            val snapshot = remember(
+                currentSpecs.userPlayCount,
+                currentSpecs.globalPlayCount,
+                currentSpecs.listenersCount,
+                currentSpecs.isLoved,
+                currentSpecs.downloadedEntity,
+                currentSpecs.qualityBadge,
+                currentSpecs.audioCodec,
+                currentSpecs.bitDepthSampleRate,
+                currentSpecs.isLossless,
+                currentSpecs.lastPlayedMs,
+                currentSpecs.libraryRank,
+                currentSpecs.distinctDays,
+                currentSpecs.totalPlayTimeMs,
+            ) { snapshotForSpecs(currentSpecs) }
+            val globalKnown = snapshot.globalPlays > 0L || snapshot.listeners > 0L
+            val popularityScore = if (globalKnown) {
+                SongPopularity.popularityScore(snapshot.globalPlays, snapshot.listeners)
+            } else {
+                null
+            }
+            val fameTier = SongPopularity.fameTierForScore(popularityScore ?: 0)
+            val fameBadge = SongPopularity.fameBadge(fameTier)
+            val tierLabel = when (fameTier) {
+                FameTier.LEGEND, FameTier.BLOCKBUSTER, FameTier.HIT, FameTier.RISING ->
+                    songAchievementLabel(fameBadge ?: SongAchievement.RISING)
+                FameTier.EMERGING -> stringResource(R.string.song_stats_emerging)
+                FameTier.UNKNOWN -> stringResource(R.string.song_stats_unknown_tier)
+            }
+            val tierSubtitle = when {
+                fameBadge != null -> songAchievementDescription(fameBadge)
+                fameTier == FameTier.EMERGING -> stringResource(R.string.song_stats_emerging_desc)
+                currentSpecs.isScrobbleStatsLoaded -> stringResource(R.string.song_stats_global_unknown)
+                else -> stringResource(R.string.song_stats_global_loading)
+            }
+            val nextMilestone = remember(snapshot.userPlays) {
+                SongPopularity.nextMilestone(snapshot.userPlays)
+            }
 
-            Row(
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                StatCard(
-                    title = stringResource(R.string.details_your_scrobbles),
-                    value = if (currentSpecs.userPlayCount > 0) stringResource(
-                        R.string.details_plays_count,
-                        numberFormatter.format(currentSpecs.userPlayCount),
-                    ) else if (currentSpecs.isScrobbleStatsLoaded) stringResource(R.string.details_zero_plays) else "...",
-                    modifier = Modifier.weight(1f),
-                )
-                StatCard(
-                    title = stringResource(R.string.details_last_played),
-                    value = currentSpecs.lastPlayedText ?: stringResource(R.string.details_checking),
-                    modifier = Modifier.weight(1f),
-                )
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.TrendingUp,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            stringResource(R.string.song_stats_popularity),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        PopularityScoreRing(score = popularityScore, tier = fameTier)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = tierLabel,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = tierSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                PopularityMiniStat(
+                                    label = stringResource(R.string.song_stats_you),
+                                    value = when {
+                                        snapshot.userPlays > 0L ->
+                                            SongPopularity.formatCompact(snapshot.userPlays)
+                                        currentSpecs.isScrobbleStatsLoaded -> "0"
+                                        else -> "..."
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                PopularityMiniStat(
+                                    label = stringResource(R.string.song_stats_global),
+                                    value = if (globalKnown) {
+                                        SongPopularity.formatCompact(snapshot.globalPlays)
+                                    } else {
+                                        "\u2014"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                PopularityMiniStat(
+                                    label = stringResource(R.string.details_listeners),
+                                    value = if (globalKnown) {
+                                        SongPopularity.formatCompact(snapshot.listeners)
+                                    } else {
+                                        "\u2014"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.details_last_played,
+                                    ) + " \u00b7 " + (currentSpecs.lastPlayedText
+                                        ?: stringResource(R.string.details_checking)),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    if (nextMilestone != null) {
+                        MilestoneProgress(milestone = nextMilestone, userPlays = snapshot.userPlays)
+                    } else if (snapshot.userPlays > 0L) {
+                        Text(
+                            text = stringResource(R.string.song_stats_top_milestone),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            // Achievements: earned badges in colour, the next personal
+            // milestone, library-rank step and fame tier as locked previews
+            // so the grid always shows what there is to aim for.
+            val earnedAchievements = remember(snapshot) { SongPopularity.achievements(snapshot) }
+            val lockedAchievements = remember(snapshot, fameTier, popularityScore, earnedAchievements, nextMilestone) {
+                buildList {
+                    nextMilestone?.let { add(it.achievement) }
+                    when {
+                        SongAchievement.YOUR_NUMBER_ONE in earnedAchievements ||
+                            SongAchievement.TOP_TEN in earnedAchievements -> Unit
+                        snapshot.libraryRank != null && snapshot.libraryRank in 11..100 ->
+                            add(SongAchievement.TOP_TEN)
+                        SongAchievement.TOP_HUNDRED !in earnedAchievements ->
+                            add(SongAchievement.TOP_HUNDRED)
+                    }
+                    if (fameTier != FameTier.UNKNOWN) {
+                        FameTier.entries
+                            .firstOrNull { it.minScore > fameTier.minScore }
+                            ?.let { SongPopularity.fameBadge(it) }
+                            ?.takeIf { it !in earnedAchievements }
+                            ?.let { add(it) }
+                    }
+                    if (fameTier == FameTier.LEGEND &&
+                        (popularityScore ?: 0) < SongPopularity.HALL_OF_FAME_SCORE &&
+                        SongAchievement.HALL_OF_FAME !in earnedAchievements
+                    ) {
+                        add(SongAchievement.HALL_OF_FAME)
+                    }
+                }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatCard(
-                    title = stringResource(R.string.details_global_plays),
-                    value = if (currentSpecs.globalPlayCount > 0) numberFormatter.format(currentSpecs.globalPlayCount) else "\u2014",
-                    modifier = Modifier.weight(1f),
-                )
-                StatCard(
-                    title = stringResource(R.string.details_listeners),
-                    value = if (currentSpecs.listenersCount > 0) numberFormatter.format(currentSpecs.listenersCount) else "\u2014",
-                    modifier = Modifier.weight(1f),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Rounded.EmojiEvents,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        stringResource(R.string.song_stats_achievements),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (earnedAchievements.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.song_stats_earned_count, earnedAchievements.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
+
+            if (earnedAchievements.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.song_stats_no_achievements),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+
+            val achievementCards = earnedAchievements.map { it to false } +
+                lockedAchievements.map { it to true }
+            achievementCards.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pair.forEach { (achievement, locked) ->
+                        AchievementBadgeCard(
+                            achievement = achievement,
+                            locked = locked,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+
 
             // 4. Track Information Card (Genre, Release, Label, etc.)
             if (currentSpecs.isMetadataLoaded && listOfNotNull(
@@ -1084,38 +1558,6 @@ fun TrackDetailsSheet(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun StatCard(
-    title: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier,
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

@@ -9,64 +9,18 @@
 <br/>
 
 <p align="center">
-  <a href="https://t.me/clashprojects" target="_blank"><img src="docs/badges/btn_telegram_support.svg" alt="Telegram Support" height="42" /></a>
-  <a href="https://t.me/MaterialYouApp" target="_blank"><img src="docs/badges/btn_telegram_channel.svg" alt="Telegram Channel" height="42" /></a>
-  <a href="https://discord.gg/DmyM2p2fMe" target="_blank"><img src="docs/badges/btn_discord.svg" alt="Discord Community" height="42" /></a>
+  <a href="https://github.com/abhinavbarhath-sketch/LastWave-Native/releases/latest" target="_blank"><img src="https://img.shields.io/github/v/release/abhinavbarhath-sketch/LastWave-Native?style=for-the-badge&amp;label=Latest%20release" alt="Latest fork release" height="42" /></a>
+  <a href="https://github.com/abhinavbarhath-sketch/LastWave-Native/releases" target="_blank"><img src="https://img.shields.io/github/downloads/abhinavbarhath-sketch/LastWave-Native/total?style=for-the-badge&amp;label=Downloads" alt="Fork release downloads" height="42" /></a>
+  <a href="https://github.com/abhinavbarhath-sketch/LastWave-Native/blob/main/LICENSE" target="_blank"><img src="https://img.shields.io/github/license/abhinavbarhath-sketch/LastWave-Native?style=for-the-badge" alt="License" height="42" /></a>
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/197973?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-197973" target="_blank" rel="noopener noreferrer">
-    <img src="https://trendshift.io/api/badge/trendshift/repositories/197973/daily?language=Kotlin" alt="Clash-Projects%2FLastWave-Native | Trendshift" width="250" height="55" />
-  </a>
-  &nbsp;
-  <a href="https://trendshift.io/repositories/197973?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-197973" target="_blank" rel="noopener noreferrer">
-    <img src="https://trendshift.io/api/badge/trendshift/repositories/197973/weekly?language=Kotlin" alt="Clash-Projects%2FLastWave-Native | Trendshift" width="250" height="55" />
-  </a>
-  &nbsp;
-  <a href="https://fmhy.net/mobile#youtube-music" target="_blank" rel="noopener noreferrer">
-    <img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/available/fmhy/cozy.svg" alt="Clash-Projects%2FLastWave-Native | FMHY" height="55" />
-  </a>
+  <strong>This is the fork by <a href="https://github.com/abhinavbarhath-sketch">@abhinavbarhath-sketch</a></strong> of
+  <a href="https://github.com/Clash-Projects/LastWave-Native">Clash-Projects/LastWave-Native</a> — regularly synced with upstream
+  and extended with a native 8D spatial DSP engine, a resilient streaming/downloads expansion, and lossless-verification tools.
+  The releases linked here are this fork's builds; the in-app updater checks this repository.
 </p>
 </div>
-
----
-
-## Sponsors
-
-<table align="center">
-  <tr>
-    <td align="center" width="300">
-      <a href="https://app.greptile.com/signup?ref=MTY0NjAxOjkxMmI2MWJhLTU4NTEtNDJjNS04NTcxLTRjNDQ2ZTk1ZGYwYQ==">
-        <img src="docs/badges/btn_greptile.svg" height="32" alt="Code Reviews By Greptile" />
-      </a>
-      <br />
-      <sub>Code Review</sub>
-    </td>
-    <td align="center" width="300">
-      <a href="https://crowdin.com/project/lastwave-native">
-        <img src="https://img.shields.io/badge/Crowdin-Localization-2E3340?style=for-the-badge&logo=crowdin&logoColor=white" height="32" alt="Crowdin" />
-      </a>
-      <br />
-      <sub>Community Localization</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="300">
-      <a href="https://www.blacksmith.sh/">
-        <img src="docs/badges/btn_blacksmith.svg" height="32" alt="CI Powered By Blacksmith" />
-      </a>
-      <br />
-      <sub>CI Runners &amp; Caching</sub>
-    </td>
-    <td align="center" width="300">
-      <a href="https://sentry.io/">
-        <img src="docs/badges/btn_sentry.svg" height="32" alt="Error Monitoring By Sentry" />
-      </a>
-      <br />
-      <sub>Error Monitoring</sub>
-    </td>
-  </tr>
-</table>
 
 ---
 
@@ -78,6 +32,19 @@ For audio lovers, LastWave packs Bit-Perfect USB DAC output, Lossless FLAC addon
 
 ---
 
+## What's different in this fork
+
+This fork starts from upstream [Clash-Projects/LastWave-Native](https://github.com/Clash-Projects/LastWave-Native) (currently the 5.5.0 line, regularly synced with upstream `main`) and adds:
+
+- **Native 8D spatial audio** — a C++17 DSP engine (`LastWaveDspEngine` / `Spatial8DNode`) with `libmysofa` HRTF (.sofa) import, 64-bit parametric EQ, true-peak limiting, a Media3 audio processor, spatial presets, a 3D radar UI, and an offline 8D renderer.
+- **Resilient streaming & downloads expansion** (opt-in) — a streaming quality policy with safe-mode, DoH, transfer ledger, and fixes for no-op transfers, wired through dedicated settings.
+- **Lossless verification tools** — sharpness / spectral-truth scoring for downloads and streams, plus a built-in ABX test engine to compare quality claims yourself.
+- **Fork releases & updater** — signed universal APKs are published from this repository's [Releases](https://github.com/abhinavbarhath-sketch/LastWave-Native/releases), and the in-app updater checks this fork (builds before 5.4.0.4.3 pointed at upstream and had to be updated manually once).
+- **Upstream fixes, ported promptly** — playback, USB bit-perfect, lyrics, Android Auto, and UI fixes from upstream are merged in continuously, on top of the fork's own stability fixes.
+
+> Current `main` is **5.5.0.2**; the newest published build is shown by the release badge at the top of this page.
+
+---
 
 ## Features
 
@@ -162,9 +129,9 @@ For audio lovers, LastWave packs Bit-Perfect USB DAC output, Lossless FLAC addon
 
 | Channel | Source | Compatibility |
 |:---|:---|:---|
-| **Stable Release** | [GitHub Releases](https://github.com/Clash-Projects/LastWave-native/releases) | Recommended for all users • Android 7.0+ (API 24+) |
-| **Nightly Builds** | [GitHub Actions](https://github.com/Clash-Projects/LastWave-native/actions) | Latest automated builds with bleeding-edge features |
-| **Desktop App** | [LastWave-Desktop](https://github.com/Clash-Projects/LastWave-Desktop) | Official desktop client for Windows, macOS & Linux |
+| **Stable Release (this fork)** | [GitHub Releases](https://github.com/abhinavbarhath-sketch/LastWave-Native/releases) | Recommended for all users of this fork • Android 7.0+ (API 24+) |
+| **Nightly Builds (this fork)** | [GitHub Actions](https://github.com/abhinavbarhath-sketch/LastWave-Native/actions) | Latest automated builds with bleeding-edge features |
+| **Desktop App (upstream)** | [LastWave-Desktop](https://github.com/Clash-Projects/LastWave-Desktop) | Official upstream desktop client for Windows, macOS & Linux |
 
 ### Quick Setup
 
@@ -186,9 +153,9 @@ For audio lovers, LastWave packs Bit-Perfect USB DAC output, Lossless FLAC addon
 ### Build Instructions
 
 ```bash
-# Clone the repository
-git clone https://github.com/Clash-Projects/LastWave-native.git
-cd LastWave-native
+# Clone this fork
+git clone https://github.com/abhinavbarhath-sketch/LastWave-Native.git
+cd LastWave-Native
 
 # Build the release APK (requires a signing key, see below)
 ./gradlew assembleRelease
@@ -211,25 +178,11 @@ Published APKs are built with `-PminSdk=24`, so they run on Android 7.0+. A plai
 
 ---
 
-## Support the Project
+## Support
 
-If LastWave has been useful to you, consider supporting its development.
+If this fork has been useful to you, the best support is to ⭐ star the repository, watch its [releases](https://github.com/abhinavbarhath-sketch/LastWave-Native/releases), and report bugs with a diagnostics export from the app.
 
-<div align="left">
-  <table style="margin: 0 auto; border-collapse: collapse; border: none;">
-    <tr>
-      <td align="center" style="padding: 15px; border: none;">
-        <a href="https://buymeacoffee.com/ajisth" target="_blank" style="text-decoration:none;"><img src="docs/badges/bmac.png" alt="Buy Me A Coffee" width="140" style="border-radius: 12px; box-shadow: 0 8px 16px rgba(0,0,0,0.2);"/></a>
-      </td>
-      <td align="center" style="padding: 15px; border: none;">
-        <a href="https://buymeachai.ezee.li/ajisth69" target="_blank" style="text-decoration:none;"><img src="docs/badges/upi.png" alt="UPI (Buy Me A Chai)" width="140" style="border-radius: 12px; box-shadow: 0 8px 16px rgba(0,0,0,0.2);"/></a>
-      </td>
-      <td align="center" style="padding: 15px; border: none;">
-        <a href="https://github.com/sponsors/ajisth69" target="_blank" style="text-decoration:none;"><img src="docs/badges/github_sponsors.svg" alt="GitHub Sponsors" width="140" style="border-radius: 12px; box-shadow: 0 8px 16px rgba(0,0,0,0.2);"/></a>
-      </td>
-    </tr>
-  </table>
-</div>
+Worth knowing: the original LastWave project is developed upstream by [Clash-Projects](https://github.com/Clash-Projects/LastWave-Native). If you'd like to support *its* development, please do so through the upstream repository — donation links intentionally aren't repeated here, since this page describes the fork.
 
 
 
@@ -240,6 +193,7 @@ If LastWave has been useful to you, consider supporting its development.
 
 LastWave is made possible thanks to these open-source projects:
 
+- **[LastWave by Clash-Projects](https://github.com/Clash-Projects/LastWave-Native)** — the upstream project this fork is built on. Thank you for the app, and for the steady stream of fixes and features merged back here.
 - **[Metrolist](https://github.com/MetrolistGroup/Metrolist)** — InnerTubeX & stream resolving
 - **[SimpMusic](https://github.com/maxrave-dev/SimpMusic)** — Canvas extraction & Liquid Glass inspiration
 - **[InnerTune](https://github.com/z-huang/InnerTune)** — InnerTube extraction architecture
@@ -255,33 +209,19 @@ LastWave is made possible thanks to these open-source projects:
 
 ## Contributors
 
-LastWave wouldn't be possible without our incredible community of contributors. Thank you for making it better every day!
+LastWave wouldn't be possible without our incredible community of contributors — upstream's included, since this fork carries their history. Thank you for making it better every day!
 
 <p align="center">
-  <a href="https://github.com/Clash-Projects/LastWave-Native/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=Clash-Projects/LastWave-Native" alt="Contributors" />
+  <a href="https://github.com/abhinavbarhath-sketch/LastWave-Native/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=abhinavbarhath-sketch/LastWave-Native" alt="Contributors" />
   </a>
 </p>
 
 ---
 
-<h2 align="center">Translations</h2>
+## Translations
 
-<p align="center">
-  <a href="https://crowdin.com/project/lastwave-native">
-    <img src="https://lastwave-crowdin-badges.clashgram.workers.dev/badge.svg" alt="Translated" />
-  </a>
-</p>
-
-<p align="center">
-  We use <a href="https://crowdin.com/project/lastwave-native">Crowdin</a> to translate LastWave. <a href="https://crowdin.com/project/lastwave-native">Contribute a translation</a>.
-</p>
-
-<p align="center">
-  <a href="https://crowdin.com/project/lastwave-native">
-    <img src="https://lastwave-crowdin-badges.clashgram.workers.dev/chart.svg" alt="Translation Progress" />
-  </a>
-</p>
+Translations come from upstream's community localization and arrive here with each upstream sync. To help translate LastWave, please contribute through the [upstream Crowdin project](https://crowdin.com/project/lastwave-native).
 
 ---
 
@@ -294,5 +234,3 @@ LastWave is an open-source, non-commercial application developed strictly for ed
 - **Content Delivery:** LastWave does not host, store on private servers, or distribute copyrighted media. All playback streams and metadata are resolved directly from public endpoints.
 - **Trademarks:** All product names, logos, trademarks, and registered trademarks belong to their respective owners.
 
-<!-- [![GitGem](https://gitgem.org/api/badge/github/Clash-Projects/LastWave-Native.svg)](https://gitgem.org/github/Clash-Projects/LastWave-Native) -->
-<a href="https://gitgem.org/github/Clash-Projects/LastWave-Native"><img src="https://gitgem.org/api/badge/github/Clash-Projects/LastWave-Native.svg" width="0" height="0" alt="" /></a>

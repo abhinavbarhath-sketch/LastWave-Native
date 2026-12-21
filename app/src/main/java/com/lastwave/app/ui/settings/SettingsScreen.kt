@@ -27,14 +27,17 @@ import com.lastwave.app.data.local.CELLULAR_QUALITY_AUTO
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_BEST_AVAILABLE
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_MATCH_PLAYING
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME
+import com.lastwave.app.data.local.DownloadProvider
 import com.lastwave.app.data.local.musicHapticsConfig
 import com.lastwave.app.playback.haptics.MusicHapticsConfig
 import com.lastwave.app.playback.haptics.MusicHapticsEngineMode
 import com.lastwave.app.playback.haptics.MusicHapticsIntensity
 import com.lastwave.app.playback.haptics.MusicHapticsMode
 import com.lastwave.app.ui.player.QualityGlyphs
+import com.lastwave.app.ui.support.SupportLinks
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Search
@@ -45,6 +48,7 @@ import com.lastwave.app.ui.jam.LastWaveJamViewModel
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -224,7 +228,9 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -497,6 +503,12 @@ fun SettingsScreen(
     onOpenSpotifyTokenImport: () -> Unit = {},
     onOpenJam: () -> Unit = {},
     onOpenCompanion: () -> Unit = {},
+    onOpenSoundQuality: () -> Unit = {},
+    onOpenSmartTuner: () -> Unit = {},
+    onOpenBinauralCircle: () -> Unit = {},
+    onOpenDspChain: () -> Unit = {},
+    onOpenStreamingExpansion: () -> Unit = {},
+    onOpenExtraUiExpansion: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
 ) {
@@ -532,6 +544,10 @@ fun SettingsScreen(
     val internalDirectEnabled by viewModel.internalDirectEnabled.collectAsStateWithLifecycle()
     val qualcommDirectEnabled by viewModel.qualcommDirectEnabled.collectAsStateWithLifecycle()
     val usbVolumeMode by viewModel.usbVolumeMode.collectAsStateWithLifecycle()
+    val usbKeepAliveSilence by viewModel.usbKeepAliveSilence.collectAsStateWithLifecycle()
+    val usbDopEnabled by viewModel.usbDopEnabled.collectAsStateWithLifecycle()
+    val savedAudioProfiles by viewModel.savedAudioProfiles.collectAsStateWithLifecycle()
+    val currentAudioDevice by viewModel.currentAudioDevice.collectAsStateWithLifecycle()
     val internalDirectAvailability by viewModel.internalDirectAvailability.collectAsStateWithLifecycle()
     val loudness by viewModel.loudness.collectAsStateWithLifecycle()
     val updateInfo by viewModel.updateInfo.collectAsStateWithLifecycle()
@@ -545,6 +561,7 @@ fun SettingsScreen(
     val lastFmKeyRejected by viewModel.lastFmKeyRejected.collectAsStateWithLifecycle()
     val lastFmAuthUrl by viewModel.lastFmAuthUrl.collectAsStateWithLifecycle()
     val lastFmConnecting by viewModel.lastFmConnecting.collectAsStateWithLifecycle()
+    val scrobbleLogEntries by viewModel.scrobbleLogEntries.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // Last.fm web auth (Settings → Integrations): open the auth URL in Custom
@@ -572,6 +589,7 @@ fun SettingsScreen(
     var showQualityDialog by remember { mutableStateOf(false) }
     var editingCellularQuality by remember { mutableStateOf(false) }
     var showDownloadQualityDialog by remember { mutableStateOf(false) }
+    var showDownloadProviderDialog by remember { mutableStateOf(false) }
     var showAutoSaveQualityDialog by remember { mutableStateOf(false) }
     var showHiResStartDialog by remember { mutableStateOf(false) }
     var showSeekbarStyleDialog by remember { mutableStateOf(false) }
@@ -585,6 +603,9 @@ fun SettingsScreen(
     var showLyricsAutoHideDialog by remember { mutableStateOf(false) }
     var showTranslationLanguageDialog by remember { mutableStateOf(false) }
     var showLoudnessDialog by remember { mutableStateOf(false) }
+    var showAudioProfilesDialog by remember { mutableStateOf(false) }
+    var showResamplerDialog by remember { mutableStateOf(false) }
+    var showDitherDialog by remember { mutableStateOf(false) }
     var showUsbBufferDialog by rememberSaveable(showUsbBuffer) { mutableStateOf(false) }
     var showBitPerfectDriverDialog by remember { mutableStateOf(false) }
     var pendingEnableBitPerfect by remember { mutableStateOf(false) }
@@ -601,6 +622,8 @@ fun SettingsScreen(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showJamSheet by remember { mutableStateOf(false) }
     var activeSettingDetail by remember { mutableStateOf<SettingDetailInfo?>(null) }
+    var showConnectionHealthDialog by remember { mutableStateOf(false) }
+    var showScrobbleLogDialog by remember { mutableStateOf(false) }
     val currentLanguage = remember(misc.appLanguageTag) { AppLanguage.fromTag(misc.appLanguageTag) }
 
     // Sends the user to Android's own Notification Listener access screen
@@ -813,8 +836,21 @@ fun SettingsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SectionLabel(textContext.getString(R.string.set_collaboration_and_social))
                                 SettingsGroup(rowCount = 2) { index, position ->
-                                    if (index == 1) {
-                                        SettingsActionCard(
+                                    when (index) {
+                                        0 -> SettingsActionCard(
+                                            icon = Icons.Rounded.Group,
+                                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            title = stringResource(R.string.settings_jam_title),
+                                            subtitle = if (jamUiState.isConnected) {
+                                                textContext.getString(R.string.set_jam_session_info, (jamUiState.roomCode).toString(), (jamUiState.participants.size).toString())
+                                            } else {
+                                                stringResource(R.string.settings_jam_sub)
+                                            },
+                                            onClick = onOpenJam,
+                                            position = position,
+                                        )
+                                        1 -> SettingsActionCard(
                                             icon = Icons.Rounded.Computer,
                                             iconContainer = MaterialTheme.colorScheme.primaryContainer,
                                             iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -823,19 +859,7 @@ fun SettingsScreen(
                                             onClick = onOpenCompanion,
                                             position = position,
                                         )
-                                    } else SettingsActionCard(
-                                        icon = Icons.Rounded.Group,
-                                        iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        title = stringResource(R.string.settings_jam_title),
-                                        subtitle = if (jamUiState.isConnected) {
-                                            textContext.getString(R.string.set_jam_session_info, (jamUiState.roomCode).toString(), (jamUiState.participants.size).toString())
-                                        } else {
-                                            stringResource(R.string.settings_jam_sub)
-                                        },
-                                        onClick = onOpenJam,
-                                        position = position,
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -1076,6 +1100,86 @@ fun SettingsScreen(
                                 onClick = { showDownloadQualityDialog = true },
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "audio.download_quality"),
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.SwapHoriz,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "Download provider",
+                                subtitle = misc.downloadProvider.title,
+                                onClick = { showDownloadProviderDialog = true },
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "audio.download_provider"),
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = stringResource(R.string.settings_sound_quality_title),
+                                subtitle = stringResource(R.string.settings_sound_quality_sub),
+                                onClick = onOpenSoundQuality,
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "audio.sound_quality"),
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Smart Audio & Quality Tuner",
+                                subtitle = "Analyze your device & preferences, get suggestions, and tune all settings",
+                                onClick = onOpenSmartTuner,
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "audio.smart_tuner"),
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.CloudDownload,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Streaming & Downloads Engine",
+                                subtitle = "Opt-in network tiers, waterfall, cache pools & data ledger",
+                                onClick = onOpenStreamingExpansion,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.Colorize,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "Extra UI & Appearance",
+                                subtitle = "Opt-in widget, list, badge, row & chrome options",
+                                onClick = onOpenExtraUiExpansion,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.Headphones,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = stringResource(R.string.binaural_circle_title),
+                                subtitle = stringResource(R.string.binaural_circle_sub),
+                                onClick = onOpenBinauralCircle,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.Tune,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "DSP Signal Graph",
+                                subtitle = "Reorderable C++20 effects, Convolver, VDC, Limiter & Liveprog",
+                                onClick = onOpenDspChain,
+                                position = position,
                             )
                         }
                         add { position ->
@@ -1330,17 +1434,187 @@ fun SettingsScreen(
                                     -1 -> "YouTube Music (AAC / Opus)"
                                     else -> stringResource(R.string.settings_auto_save_liked_quality_match)
                                 }
-                                SettingsActionCard(
-                                    icon = Icons.Rounded.CloudDownload,
-                                    iconContainer = MaterialTheme.colorScheme.secondaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    title = stringResource(R.string.settings_auto_save_liked_quality),
-                                    subtitle = autoSaveQualitySubtitle,
-                                    onClick = { showAutoSaveQualityDialog = true },
-                                    position = position,
-                                    isHighlighted = (highlightedSettingId == "audio.auto_save_liked_quality"),
-                                )
+                                    SettingsActionCard(
+                                        icon = Icons.Rounded.CloudDownload,
+                                        iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        title = stringResource(R.string.settings_auto_save_liked_quality),
+                                        subtitle = autoSaveQualitySubtitle,
+                                        onClick = { showAutoSaveQualityDialog = true },
+                                        position = position,
+                                        isHighlighted = (highlightedSettingId == "audio.auto_save_liked_quality"),
+                                    )
                             }
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Devices,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "Auto Per-Device Audio Profiles",
+                                subtitle = "Remember EQ, crossfeed, width & night mode per headphones, DAC, or speaker",
+                                checked = misc.autoPerDeviceAudioProfiles,
+                                onCheckedChange = viewModel::setAutoPerDeviceAudioProfiles,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.Devices,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Manage Device Audio Profiles",
+                                subtitle = "${savedAudioProfiles.size} saved profile(s) • Tap to inspect, rename or duplicate",
+                                onClick = { showAudioProfilesDialog = true },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            val qLbl = if (misc.resamplerQuality == 1) "VHQ" else "HQ"
+                            val pLbl = when (misc.resamplerPhase) {
+                                1 -> "Intermediate Phase"
+                                2 -> "Minimum Phase"
+                                else -> "Linear Phase"
+                            }
+                            SettingsActionCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "libsoxr Resampler Quality & Phase",
+                                subtitle = "$qLbl • $pLbl",
+                                onClick = { showResamplerDialog = true },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            val dLbl = when (misc.ditherMode) {
+                                0 -> "Off (Truncated)"
+                                2 -> "Noise-Shaped"
+                                else -> "TPDF (Triangular)"
+                            }
+                            SettingsActionCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "16-Bit Direct PCM Dither",
+                                subtitle = dLbl,
+                                onClick = { showDitherDialog = true },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Devices,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Lossy Bluetooth Clip Guard",
+                                subtitle = "Protect SBC / AAC / aptX codecs against inter-sample encoding clipping",
+                                checked = misc.lossyBluetoothProtection,
+                                onCheckedChange = viewModel::setLossyBluetoothProtection,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.CloudDownload,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "Offline Mode",
+                                subtitle = "Play only saved local & downloaded tracks; block all remote streaming",
+                                checked = misc.offlineModeEnabled,
+                                onCheckedChange = viewModel::setOfflineModeEnabled,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Headphones,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "Pause on Headphone Unplug",
+                                subtitle = "Pause immediately if wired headphones unplug or Bluetooth drops",
+                                checked = misc.pauseOnHeadphoneDisconnect,
+                                onCheckedChange = viewModel::setPauseOnHeadphoneDisconnect,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.VolumeUp,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Audio Focus Policy",
+                                subtitle = if (misc.audioFocusPolicy == 0) {
+                                    "Standard — pause cleanly for other apps' audio"
+                                } else {
+                                    "Allow Mix — keep playing alongside transient sounds"
+                                },
+                                onClick = {
+                                    viewModel.setAudioFocusPolicy(if (misc.audioFocusPolicy == 0) 1 else 0)
+                                },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Devices,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "USB Silence Keep-Alive & DoP",
+                                subtitle = "Prevent DAC relay click pops on pause & enable DSD-over-PCM (${if (usbKeepAliveSilence) "Keep-Alive ON" else "Off"})",
+                                checked = usbKeepAliveSilence || usbDopEnabled,
+                                onCheckedChange = { on ->
+                                    viewModel.setUsbKeepAliveSilence(on)
+                                    viewModel.setUsbDopEnabled(on)
+                                },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Binaural Crossfeed",
+                                subtitle = if (misc.crossfeedEnabled) {
+                                    "Natural speaker-like headphone imaging (${(misc.crossfeedIntensity * 100f).toInt()}%)"
+                                } else {
+                                    "Reduce extreme stereo headphone fatigue"
+                                },
+                                checked = misc.crossfeedEnabled,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setCrossfeed(enabled, misc.crossfeedIntensity)
+                                },
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.Contrast,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = "Night Mode DRC",
+                                subtitle = if (misc.nightModeEnabled) {
+                                    "Gentle 2.5:1 compression & low-level lift active"
+                                } else {
+                                    "Tame dynamic peaks for comfortable late-night listening"
+                                },
+                                checked = misc.nightModeEnabled,
+                                onCheckedChange = viewModel::setNightModeEnabled,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsToggleCard(
+                                icon = Icons.Rounded.CloudSync,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Auto-Repair Broken Downloads",
+                                subtitle = "Automatically replace blank, corrupt, or fake-lossless offline files",
+                                checked = misc.autoRepairCorruptDownloads,
+                                onCheckedChange = viewModel::setAutoRepairCorruptDownloads,
+                                position = position,
+                            )
                         }
                         if (!isIgnored) {
                             add { position ->
@@ -1711,7 +1985,7 @@ fun SettingsScreen(
                                 onClick = { activeTab = SettingsTab.LYRICS },
                                 position = position,
                             )
-                            else -> SettingsActionCard(
+                            1 -> SettingsActionCard(
                                 icon = Icons.Rounded.PlayCircle,
                                 iconContainer = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -2720,6 +2994,34 @@ fun SettingsScreen(
                         }
 
                         item {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SectionLabel("Trust & Connections")
+                                SettingsGroup(rowCount = 2) { index, position ->
+                                    when (index) {
+                                        0 -> SettingsActionCard(
+                                            icon = Icons.Rounded.VerifiedUser,
+                                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            title = "Account Connection Health",
+                                            subtitle = "Inspect YouTube, Last.fm, ListenBrainz, Libre.fm & Spotify status",
+                                            onClick = { showConnectionHealthDialog = true },
+                                            position = position,
+                                        )
+                                        1 -> SettingsActionCard(
+                                            icon = Icons.Rounded.History,
+                                            iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            title = "Scrobble Delivery Log",
+                                            subtitle = "${scrobbleLogEntries.size} recent event(s) in session log",
+                                            onClick = { showScrobbleLogDialog = true },
+                                            position = position,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SectionLabel(stringResource(R.string.settings_section_backup))
                     SettingsGroup(rowCount = 2) { index, position ->
@@ -2972,9 +3274,9 @@ fun SettingsScreen(
                                 iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 title = stringResource(R.string.settings_source_code),
-                                subtitle = "github.com/Clash-Projects/LastWave-native",
+                                subtitle = SupportLinks.GITHUB_REPO_URL.removePrefix("https://"),
                                 onClick = {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Clash-Projects/LastWave-native"))
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(SupportLinks.GITHUB_REPO_URL))
                                     if (!startActivitySafely(context, intent)) {
                                         viewModel.showToast(context.getString(R.string.toast_no_browser_plain))
                                     }
@@ -3214,12 +3516,84 @@ fun SettingsScreen(
                     if (isPlaylistMirror) {
                         textContext.getString(R.string.pl_merge_confirm, (state.pendingRestorePlaylistCount ?: 0).toString())
                     } else {
-                        textContext.getString(R.string.set_backup_replace_confirmation, (state.pendingRestorePlaylistCount ?: 0).toString())
+                        buildString {
+                            append(textContext.getString(R.string.set_backup_replace_confirmation, (state.pendingRestorePlaylistCount ?: 0).toString()))
+                            state.pendingRestoreDryRunSummary?.takeIf { it.isNotBlank() }?.let {
+                                append("\n\nDry-Run Preview:\n")
+                                append(it)
+                            }
+                        }
                     },
                 )
             },
             confirmButton = { TextButton(onClick = { viewModel.confirmRestore(onBack) }) { Text(if (isPlaylistMirror) stringResource(R.string.common_sync) else stringResource(R.string.common_restore)) } },
             dismissButton = { TextButton(onClick = viewModel::dismissRestoreConfirm) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
+
+    if (showConnectionHealthDialog) {
+        val healthEntries = remember(
+            ytConnection,
+            session.username,
+            listenBrainzAccount.connected,
+            libreFmAccount,
+            spotifyConnected,
+            misc.offlineModeEnabled,
+            scrobbleLogEntries.size,
+        ) {
+            viewModel.evaluateConnectionHealth(
+                youtubeSignedIn = ytConnection.isConnected,
+                youtubeLabel = ytConnection.accountName ?: ytConnection.channelHandle,
+                lastFmUsername = session.username.takeIf { !it.equals("Guest User", ignoreCase = true) },
+                listenBrainzConnected = listenBrainzAccount.connected,
+                libreFmUsername = libreFmAccount.user.takeIf { libreFmAccount.connected },
+                spotifyLinked = spotifyConnected,
+                offlineModeEnabled = misc.offlineModeEnabled,
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showConnectionHealthDialog = false },
+            title = { Text("Account Connection Health") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    healthEntries.forEach { entry ->
+                        Column {
+                            Text(entry.service, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(entry.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showConnectionHealthDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showScrobbleLogDialog) {
+        AlertDialog(
+            onDismissRequest = { showScrobbleLogDialog = false },
+            title = { Text("Scrobble Delivery Log") },
+            text = {
+                if (scrobbleLogEntries.isEmpty()) {
+                    Text("No scrobbles recorded in this session yet.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Column(
+                        modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        scrobbleLogEntries.take(25).forEach { entry ->
+                            Column {
+                                Text("${entry.track} — ${entry.artist}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text("${entry.service} • ${entry.outcome.name}: ${entry.detail}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showScrobbleLogDialog = false }) { Text("Close") }
+            },
         )
     }
 
@@ -3518,6 +3892,32 @@ fun SettingsScreen(
             onDismiss = { showLoudnessDialog = false },
         )
     }
+    if (showAudioProfilesDialog) {
+        AudioDeviceProfilesDialog(
+            profiles = savedAudioProfiles,
+            activeDeviceKey = currentAudioDevice?.key,
+            onApply = viewModel::applyAudioProfileNow,
+            onRename = viewModel::renameAudioProfile,
+            onDuplicate = viewModel::duplicateAudioProfile,
+            onDelete = viewModel::deleteAudioProfile,
+            onDismiss = { showAudioProfilesDialog = false },
+        )
+    }
+    if (showResamplerDialog) {
+        ResamplerConfigDialog(
+            currentQuality = misc.resamplerQuality,
+            currentPhase = misc.resamplerPhase,
+            onApply = viewModel::setResamplerConfig,
+            onDismiss = { showResamplerDialog = false },
+        )
+    }
+    if (showDitherDialog) {
+        DitherModeDialog(
+            currentMode = misc.ditherMode,
+            onSelect = viewModel::setDitherMode,
+            onDismiss = { showDitherDialog = false },
+        )
+    }
 
     if (showDsdOutputModeDialog) {
         DsdOutputModeDialog(
@@ -3714,6 +4114,45 @@ fun SettingsScreen(
             onDismiss = {
                 showDownloadQualityDialog = false
                 showAutoSaveQualityDialog = false
+            },
+        )
+    }
+
+    if (showDownloadProviderDialog) {
+        AlertDialog(
+            onDismissRequest = { showDownloadProviderDialog = false },
+            title = { Text("Download provider") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DownloadProvider.entries.forEach { provider ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.setDownloadProvider(provider)
+                                    showDownloadProviderDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = misc.downloadProvider == provider,
+                                onClick = null,
+                            )
+                            Column(Modifier.padding(start = 8.dp)) {
+                                Text(provider.title)
+                                Text(
+                                    provider.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDownloadProviderDialog = false }) { Text("Close") }
             },
         )
     }

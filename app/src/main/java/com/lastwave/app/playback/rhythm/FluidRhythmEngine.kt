@@ -21,8 +21,23 @@ object FluidRhythmEngine : HapticPulseListener {
     var currentRhythmValue: Float = 0f
         private set
 
+    private val activeSources = java.util.Collections.synchronizedSet(HashSet<String>())
+
     @Volatile
-    var isEnabled: Boolean = false
+    private var enabledBacking: Boolean = false
+
+    var isEnabled: Boolean
+        get() = enabledBacking
+        set(value) {
+            setSourceEnabled("default", value)
+        }
+
+    fun setSourceEnabled(source: String, on: Boolean) {
+        synchronized(activeSources) {
+            if (on) activeSources.add(source) else activeSources.remove(source)
+            enabledBacking = activeSources.isNotEmpty()
+        }
+    }
 
     // Only the playing deck's sink may feed levels: the crossfade standby sent
     // zeros 8x a second that cut swells short mid-beat.

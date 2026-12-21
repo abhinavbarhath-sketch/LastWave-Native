@@ -100,3 +100,8 @@
 # Keep Wear OS Data Layer listener and shared protocol models
 -keep class com.lastwave.core.sync.** { *; }
 -keep class * extends com.google.android.gms.wearable.WearableListenerService { <init>(...); }
+
+# Keep UIDT JobService, WorkManager workers, and ForegroundTransferService
+-keep class com.lastwave.app.data.download.UserInitiatedTransferJobService { *; }
+-keep class com.lastwave.app.data.download.ScheduledDownloadWorker { *; }
+-keep class com.lastwave.app.data.download.ForegroundTransferService { *; }

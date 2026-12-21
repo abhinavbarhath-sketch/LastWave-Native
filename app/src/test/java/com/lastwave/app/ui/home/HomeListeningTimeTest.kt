@@ -23,9 +23,11 @@ class HomeListeningTimeTest {
         assertThat(homeListeningTimeSeconds(stats.copy(knownListeningSeconds = 0L), true, 300)).isEqualTo(0L)
     }
 
-    @Test fun remotePartialHistoryStillUsesLifetimeEstimate() {
+    @Test fun remotePartialDurationKeepsKnownTimeOnly() {
+        // Fork rule: scrobble counts are not durations — never estimate
+        // 100 scrobbles into listening time; keep the known total + live clock.
         val stats = HomeStats(100, 10, 2, 1, knownListeningSeconds = 1_200L)
-        assertThat(homeListeningTimeSeconds(stats, false, 30)).isEqualTo(21_030L)
+        assertThat(homeListeningTimeSeconds(stats, false, 30)).isEqualTo(1_230L)
     }
 
     @Test fun remoteCompleteDurationKeepsLiveClock() {

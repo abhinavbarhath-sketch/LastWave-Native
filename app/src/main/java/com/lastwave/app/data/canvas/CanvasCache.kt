@@ -5,10 +5,16 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.common.C
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Disk cache for canvas clips — looping video clips played over cover art.
@@ -18,7 +24,9 @@ import java.io.File
  * causing 50 downloads of the same file.
  *
  * Wrapping the upstream in [CacheDataSource] ensures only the first loop reaches the network;
- * all subsequent loops and re-plays stream directly from disk.
+ * all subsequent loops and re-plays stream directly from disk. The cache lives in
+ * app files rather than the disposable cache directory, so a previously viewed
+ * live background remains available while offline.
  */
 @OptIn(UnstableApi::class)
 object CanvasCache {
@@ -34,7 +42,9 @@ object CanvasCache {
     @Synchronized
     fun init(context: Context) {
         if (cache != null) return
-        val cacheDir = File(context.cacheDir, "canvas")
+        // Canvas is an offline companion to downloaded/previously viewed music.
+        // Keep it outside cacheDir so Android's cache cleanup does not remove it.
+        val cacheDir = File(context.filesDir, "canvas")
         val evictor = LeastRecentlyUsedCacheEvictor(CACHE_LIMIT_BYTES)
         val dbProvider = StandaloneDatabaseProvider(context)
         cache = SimpleCache(cacheDir, evictor, dbProvider)
@@ -50,5 +60,22 @@ object CanvasCache {
             .setCache(activeCache)
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /** Downloads a motion-art clip into the same persistent cache used by the player. */
+    suspend fun prefetch(context: Context, url: String) = withContext(Dispatchers.IO) {
+        if (url.isBlank()) return@withContext
+        val upstream = DefaultDataSource.Factory(
+            context,
+            DefaultHttpDataSource.Factory().setUserAgent(CANVAS_UA).setAllowCrossProtocolRedirects(true),
+        )
+        val source = dataSourceFactory(context, upstream).createDataSource()
+        try {
+            source.open(DataSpec(android.net.Uri.parse(url)))
+            val buffer = ByteArray(32 * 1024)
+            while (source.read(buffer, 0, buffer.size) != C.RESULT_END_OF_INPUT) Unit
+        } finally {
+            runCatching { source.close() }
+        }
     }
 }

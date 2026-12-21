@@ -25,6 +25,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Body sensors power Physiology/DEAF-FIRST; ask once, stay silent without it.
+        if (checkSelfPermission(android.Manifest.permission.BODY_SENSORS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.BODY_SENSORS), REQUEST_BODY_SENSORS)
+        }
         setContent {
             val ambientModeManager = rememberAmbientModeManager()
             val ambient = ambientModeManager.currentAmbientMode is AmbientMode.Ambient
@@ -63,5 +67,18 @@ class MainActivity : ComponentActivity() {
 
     private fun syncVisibility(visible: Boolean) {
         lifecycleScope.launch { app.syncClient.setVisible(visible) }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_BODY_SENSORS &&
+            grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { com.lastwave.wear.sync.HeartRatePublisher(this).start() }
+        }
+    }
+
+    private companion object {
+        const val REQUEST_BODY_SENSORS = 4242
     }
 }

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -52,12 +53,14 @@ import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
@@ -217,6 +220,8 @@ internal fun DownloadedTrackCard(
     onAddToQueue: () -> Unit,
     onSelectArtist: () -> Unit,
     onSelectAlbum: () -> Unit,
+    onChangeQuality: () -> Unit = {},
+    onRepair: () -> Unit = {},
     onDelete: () -> Unit,
     flacCheck: com.lastwave.app.data.download.StoredFlacCheck? = null,
     onCheckFlacQuality: (() -> Unit)? = null,
@@ -479,6 +484,22 @@ internal fun DownloadedTrackCard(
                             },
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(com.lastwave.app.R.string.dl_change_quality_single)) },
+                        leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onChangeQuality()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Repair download") },
+                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onRepair()
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(com.lastwave.app.R.string.common_delete), color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },

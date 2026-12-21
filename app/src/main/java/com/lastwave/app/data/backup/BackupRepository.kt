@@ -19,6 +19,9 @@ import com.lastwave.app.data.local.db.RecommendationExclusionDao
 import com.lastwave.app.data.local.db.RecommendationExclusionEntity
 import com.lastwave.app.data.local.readSafely
 import com.lastwave.app.data.playlist.PlaylistPublicMirror
+import com.lastwave.app.data.playlist.PlaylistRepository
+import kotlinx.coroutines.CancellationException
+import com.lastwave.app.playback.deviceProfileDataStore
 import com.lastwave.app.playback.loudnessDataStore
 import com.lastwave.app.playback.usb.internalDirectDataStore
 import com.lastwave.app.playback.usb.usbExclusiveDataStore
@@ -67,6 +70,10 @@ data class BackupPlaylistSnapshot(
     val discoverSignature: String? = null,
     val customCoverUri: String? = null,
     val isPinned: Boolean = false,
+    // Optional on purpose: older backups decode with null and restore as
+    // before; new backups keep the wear/phone companion identity instead of
+    // minting a fresh UUID (duplicate libraries) on the next sync.
+    val companionId: String? = null,
 )
 
 /** Explicit recommendation exclusions were added to backup schema v7. */
@@ -121,8 +128,20 @@ class BackupRepository @Inject constructor(
     private val playlistDao: SavedPlaylistDao,
     private val recommendationExclusionDao: RecommendationExclusionDao,
     private val playlistPublicMirror: PlaylistPublicMirror,
+    private val playlistRepository: PlaylistRepository,
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
+
+    data class BackupDryRunResult(
+        val valid: Boolean,
+        val reason: String,
+        val schemaVersion: Int = 0,
+        val playlistCount: Int = 0,
+        val totalTracksCount: Int = 0,
+        val excludedArtistsCount: Int = 0,
+        val extraStoresCount: Int = 0,
+        val warnings: List<String> = emptyList(),
+    )
 
     fun checkBackup(content: String): BackupCheck {
         val backup = runCatching { json.decodeFromString<BackupFile>(content) }.getOrNull()
@@ -130,6 +149,50 @@ class BackupRepository @Inject constructor(
         if (backup.type != BACKUP_TYPE) return BackupCheck.Invalid
         if (backup.schemaVersion > SCHEMA_VERSION) return BackupCheck.UnsupportedSchema
         return BackupCheck.Valid(backup.playlists.size)
+    }
+
+    /**
+     * Validates a backup file cleanly without modifying local preferences or playlists,
+     * reporting exact playlist/track/settings counts and any schema warnings before restore.
+     */
+    fun dryRunRestore(content: String): BackupDryRunResult {
+        val backup = runCatching { json.decodeFromString<BackupFile>(content) }.getOrNull()
+            ?: return BackupDryRunResult(valid = false, reason = "Invalid or corrupted backup JSON")
+        if (backup.type != BACKUP_TYPE) {
+            return BackupDryRunResult(valid = false, reason = "Not a LastWave backup file")
+        }
+        if (backup.schemaVersion > SCHEMA_VERSION) {
+            return BackupDryRunResult(
+                valid = false,
+                reason = "Backup schema v${backup.schemaVersion} requires a newer LastWave version",
+                schemaVersion = backup.schemaVersion,
+            )
+        }
+        val warnings = mutableListOf<String>()
+        val trackCounts = backup.playlists.map { pl ->
+            runCatching {
+                json.decodeFromString<List<com.lastwave.app.data.generate.StoredTrack>>(pl.tracksJson).size
+            }.getOrDefault(0)
+        }
+        val emptyPlaylists = trackCounts.count { it == 0 }
+        if (emptyPlaylists > 0) {
+            warnings += "$emptyPlaylists empty playlist(s) present"
+        }
+        val expectedExtra = extraStores().keys
+        val unknownStores = backup.extraStores.keys.filter { it !in expectedExtra }
+        if (unknownStores.isNotEmpty()) {
+            warnings += "${unknownStores.size} unrecognized extra setting store(s) ignored"
+        }
+        return BackupDryRunResult(
+            valid = true,
+            reason = "Ready to restore safely",
+            schemaVersion = backup.schemaVersion,
+            playlistCount = backup.playlists.size,
+            totalTracksCount = trackCounts.sum(),
+            excludedArtistsCount = backup.recommendationExclusions.size,
+            extraStoresCount = backup.extraStores.keys.count { it in expectedExtra },
+            warnings = warnings,
+        )
     }
 
     suspend fun buildBackup(appVersionName: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -146,6 +209,7 @@ class BackupRepository @Inject constructor(
                 discoverSignature = it.discoverSignature,
                 customCoverUri = it.customCoverUri,
                 isPinned = it.isPinned,
+                companionId = it.companionId,
             )
         }
         val exclusions = recommendationExclusionDao.getAll().map {
@@ -195,9 +259,30 @@ class BackupRepository @Inject constructor(
             emptyMap()
         }
 
-        val previousPrefsSnapshot = try { buildBackup("rollback") } catch (e: Exception) { null }
-        val previousPlaylists = try { playlistDao.getAll() } catch (e: Exception) { emptyList() }
-        val previousExclusions = try { recommendationExclusionDao.getAll() } catch (e: Exception) { emptyList() }
+        // No rollback snapshot, no restore: defaulting a failed read to
+        // emptyList() meant a later failure rolled back to replaceAll(
+        // emptyList()) — wiping every playlist. Abort before mutating.
+        val previousPrefsSnapshot = try {
+            buildBackup("rollback")
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return RestoreResult.Failed(error.message ?: "Could not snapshot current settings for rollback")
+        }
+        val previousPlaylists = try {
+            playlistDao.getAll()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return RestoreResult.Failed(error.message ?: "Could not snapshot current playlists for rollback")
+        }
+        val previousExclusions = try {
+            recommendationExclusionDao.getAll()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return RestoreResult.Failed(error.message ?: "Could not snapshot current exclusions for rollback")
+        }
 
         return try {
             dataStore.edit { mutablePrefs ->
@@ -223,6 +308,7 @@ class BackupRepository @Inject constructor(
                     discoverSignature = p.discoverSignature,
                     customCoverUri = p.customCoverUri,
                     isPinned = p.isPinned,
+                    companionId = p.companionId,
                 )
             })
             if (backup.schemaVersion >= 7) {
@@ -239,13 +325,22 @@ class BackupRepository @Inject constructor(
                 )
             }
             playlistPublicMirror.writeFromDatabase()
+            // The DAO write alone never notified PlaylistRepository's
+            // collectors, so every playlist screen kept showing the
+            // pre-restore list until the next unrelated change event.
+            playlistRepository.notifyCompanionLibraryChanged()
             RestoreResult.Success(backup.playlists.size, backup.recommendationExclusions.size)
+        } catch (error: CancellationException) {
+            throw error
         } catch (e: Exception) {
             try {
                 previousPrefsSnapshot?.let { rollback(it, preservedSessionValues) }
                 playlistDao.replaceAll(previousPlaylists)
                 recommendationExclusionDao.clear()
                 recommendationExclusionDao.upsertAll(previousExclusions)
+                playlistRepository.notifyCompanionLibraryChanged()
+            } catch (rollbackError: CancellationException) {
+                throw rollbackError
             } catch (rollbackError: Exception) {
                 // Nothing more we can safely do — surface the original failure.
             }
@@ -274,6 +369,7 @@ class BackupRepository @Inject constructor(
         "automix_prefs" to context.autoMixDataStore,
         "internal_direct_prefs" to context.internalDirectDataStore,
         "usb_exclusive_prefs" to context.usbExclusiveDataStore,
+        "audio_device_profiles_prefs" to context.deviceProfileDataStore,
     )
 
     private suspend fun restoreExtraStores(snapshots: Map<String, BackupPrefsSnapshot>) {

@@ -68,11 +68,15 @@ internal fun TvDownloadsScreen(onNavigate: (String) -> Unit, viewModel: Download
     var albumKey by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
     var consentTrack by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var consentBulkTracks by remember { mutableStateOf<List<DownloadedTrackEntity>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        consentTrack?.let { viewModel.onDeleteConsentResult(it, result.resultCode == Activity.RESULT_OK) }
+        val approved = result.resultCode == Activity.RESULT_OK
+        consentTrack?.let { viewModel.onDeleteConsentResult(it, approved) }
+        consentBulkTracks?.let { viewModel.onBulkDeleteConsentResult(it, approved) }
         consentTrack = null
+        consentBulkTracks = null
     }
     val location = rememberLauncherForActivityResult(PersistableOpenDocumentTree()) { uri ->
         if (uri != null && SafTreeFiles.takePersistedAccess(context, uri)) viewModel.setDownloadTreeUri(uri.toString())
@@ -83,6 +87,13 @@ internal fun TvDownloadsScreen(onNavigate: (String) -> Unit, viewModel: Download
                 consentTrack = event.track
                 runCatching { consent.launch(IntentSenderRequest.Builder(event.request).build()) }.onFailure {
                     consentTrack = null
+                    message = "The system couldn't open deletion approval. The file was kept."
+                }
+            }
+            is DownloadsViewModel.DeleteEvent.NeedsBulkConsent -> {
+                consentBulkTracks = event.tracks
+                runCatching { consent.launch(IntentSenderRequest.Builder(event.request).build()) }.onFailure {
+                    consentBulkTracks = null
                     message = "The system couldn't open deletion approval. The file was kept."
                 }
             }

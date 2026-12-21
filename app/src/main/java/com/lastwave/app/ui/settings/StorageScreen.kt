@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MusicNote
@@ -82,6 +83,8 @@ fun StorageScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val smallerVersions by viewModel.smallerVersionSummary.collectAsStateWithLifecycle()
+    val cleanupSummary by viewModel.cleanupSummary.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var tracksAwaitingDeleteConsent by remember { mutableStateOf<List<DownloadedTrackEntity>?>(null) }
     val deleteConsentLauncher = rememberLauncherForActivityResult(
@@ -363,6 +366,40 @@ fun StorageScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (smallerVersions.count > 0) {
+                                Text(
+                                    stringResource(
+                                        R.string.storage_smaller_versions_summary,
+                                        smallerVersions.count,
+                                        Formatter.formatShortFileSize(context, smallerVersions.savingBytes),
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (cleanupSummary.count > 0) {
+                                Text(
+                                    stringResource(
+                                        R.string.storage_cleanup_summary,
+                                        cleanupSummary.count,
+                                        Formatter.formatShortFileSize(context, cleanupSummary.reclaimableBytes),
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (smallerVersions.count > 0) {
+                        FilledTonalButton(onClick = onOpenDownloads, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Rounded.Compress, contentDescription = null)
+                            Text(stringResource(R.string.storage_find_smaller_versions), modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    if (cleanupSummary.count > 0) {
+                        FilledTonalButton(onClick = onOpenDownloads, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null)
+                            Text(stringResource(R.string.storage_cleanup_downloads), modifier = Modifier.padding(start = 8.dp))
                         }
                     }
                     Button(

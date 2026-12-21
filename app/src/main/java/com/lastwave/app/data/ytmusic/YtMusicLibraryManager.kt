@@ -458,7 +458,9 @@ class YtMusicLibraryManager @Inject constructor(
             remoteTrackCount = trackCount ?: result.tracks.size,
         )
         details[localId] = playlist
-        if (playlist.tracks.isNotEmpty()) {
+        if (result.isComplete && playlist.tracks.isNotEmpty()) {
+            // A truncated read is only a prefix: caching it over a previously
+            // complete snapshot makes songs look deleted until the next pass.
             writeToDiskCache(localId, playlist)
             updateRemoteTrackCount(remoteId, trackCount ?: result.tracks.size)
         }
@@ -660,6 +662,9 @@ class YtMusicLibraryManager @Inject constructor(
         val remote = loadDetail(localId) ?: return@withContext null
         val remoteId = remote.remotePlaylistId ?: return@withContext null
         val result = innerTube.fetchPlaylist(remoteId) ?: return@withContext null
+        // Importing a truncated prefix as a complete local playlist silently
+        // drops the rest of the account's songs.
+        if (!result.isComplete) return@withContext null
         // Liked Music merges into the built-in Liked Songs — never a mapped
         // `custom` copy, since LM is not editable via the playlist-edit API.
         val saved = if (PlaylistImportManager.isYtLikedId(result.id)) {

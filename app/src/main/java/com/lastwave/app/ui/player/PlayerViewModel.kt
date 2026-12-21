@@ -885,6 +885,8 @@ class PlayerViewModel @Inject constructor(
                             )
                             if (added) addedIds += playlistId
                         }
+                    } catch (error: CancellationException) {
+                        throw error
                     } catch (e: Exception) {
                         android.util.Log.w("PlayerViewModel", "Failed adding track to playlist $playlistId", e)
                     }
@@ -896,6 +898,8 @@ class PlayerViewModel @Inject constructor(
                     refreshCustomPlaylists()
                 }
                 _toastMessage.emit(if (addedIds.isNotEmpty()) "Added to playlist" else "Couldn't add to playlist")
+            } catch (error: CancellationException) {
+                throw error
             } catch (e: Exception) {
                 android.util.Log.e("PlayerViewModel", "Error adding track to playlists", e)
                 _toastMessage.emit("Couldn't add to playlist")
@@ -948,13 +952,21 @@ class PlayerViewModel @Inject constructor(
         if (title.isBlank()) return
         val move = takeQuickMove(track)
         viewModelScope.launch {
-            runCatching {
+            try {
                 val playlist = playlistRepository.createCustom(title)
-                if (playlistRepository.addTrack(playlist.id, track.toGeneratedTrack())) {
+                val added = playlistRepository.addTrack(playlist.id, track.toGeneratedTrack())
+                if (added) {
                     settingsPreferences.recordPlaylistAdd(playlist.id)
+                    move?.let { finishQuickMove(it, playlist.id) }
                 }
-                move?.let { finishQuickMove(it, playlist.id) }
-                _toastMessage.emit("Added to playlist")
+                // Only claim success when the track actually landed; a failed
+                // add also leaves the quick-move source untouched.
+                _toastMessage.emit(if (added) "Added to playlist" else "Couldn't add to playlist")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerViewModel", "Create playlist and add failed", e)
+                _toastMessage.emit("Couldn't add to playlist")
             }
         }
     }
@@ -1017,17 +1029,35 @@ class PlayerViewModel @Inject constructor(
         // Only undo our own add: a song that was already there before the swipe stays.
         if (!move.added) return
         val generated = move.track.toGeneratedTrack()
-        val removed = runCatching {
+        val removed = try {
             val remote = move.playlistId < 0L
-            val before = (if (remote) ytMusicLibraryManager.loadDetail(move.playlistId) else playlistRepository.getById(move.playlistId))
-                ?.tracks.orEmpty()
-            val index = before.indexOfFirst { it.sameSongAs(generated) }
-            if (index < 0) return@runCatching true // already gone
-            // Both return the unchanged playlist when the removal fails, so compare sizes.
-            val after = if (remote) ytMusicLibraryManager.removeTrack(move.playlistId, index) else playlistRepository.removeTrack(move.playlistId, index)
-            after != null && after.tracks.size < before.size
-        }.onFailure { android.util.Log.w("PlayerViewModel", "Couldn't remove moved song from ${move.playlistId}", it) }
-            .getOrDefault(false)
+            if (remote) {
+                val before = ytMusicLibraryManager.loadDetail(move.playlistId)?.tracks.orEmpty()
+                val index = before.indexOfFirst { it.sameSongAs(generated) }
+                if (index < 0) true // already gone
+                else {
+                    val after = ytMusicLibraryManager.removeTrack(move.playlistId, index)
+                    after != null && after.tracks.size < before.size
+                }
+            } else {
+                // Identity removal: the repository resolves the song against
+                // its fresh row, so a shift since the read above cannot
+                // delete a different song here.
+                val before = playlistRepository.getById(move.playlistId)?.tracks.orEmpty()
+                if (before.none { it.sameSongAs(generated) }) {
+                    true // already gone
+                } else {
+                    // First match, same semantics as the old indexOfFirst path.
+                    val after = playlistRepository.removeTrack(move.playlistId, generated, occurrence = 0)
+                    after != null && after.tracks.size < before.size
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (e: Exception) {
+            android.util.Log.w("PlayerViewModel", "Couldn't remove moved song from ${move.playlistId}", e)
+            false
+        }
         if (!removed) _toastMessage.emit("Couldn't remove it from ${move.title}")
     }
 

@@ -170,6 +170,7 @@ class InternalDirectOutput @Inject constructor(
     @Volatile private var baseConsumedFrames = 0L
     @Volatile private var lastBufferedSeenMs = 0L
     @Volatile private var playing = false
+    @Volatile private var gaplessReuseArmed = false
 
     /** MMAP per-route outcome cache: "srcRate/srcEnc" -> chosen (rate, encoding) or null when refused. */
     private val openCache = HashMap<String, Pair<Int, Int>?>()
@@ -427,6 +428,12 @@ class InternalDirectOutput @Inject constructor(
         ) return false
         if (experimentalQualcommDirect && qualcommTrack == null && QUALCOMM_DIRECT_OK && NATIVE_OK) {
             return false
+        }
+        if (gaplessReuseArmed) {
+            gaplessReuseArmed = false
+            rebaseClock()
+            lastFailure = null
+            return true
         }
         qualcommTrack?.let {
             it.pause()
@@ -713,6 +720,7 @@ class InternalDirectOutput @Inject constructor(
     }
 
     fun pause() {
+        gaplessReuseArmed = false
         playing = false
         qualcommTrack?.pause()
         track?.pause()
@@ -721,6 +729,7 @@ class InternalDirectOutput @Inject constructor(
 
     /** Seek/stop: drop everything queued and re-anchor the media clock on the next write. */
     fun flush() {
+        gaplessReuseArmed = false
         qualcommTrack?.flush()
         track?.flush()
         stream?.flush()
@@ -758,21 +767,9 @@ class InternalDirectOutput @Inject constructor(
         return SystemClock.elapsedRealtime() - lastBufferedSeenMs < drainMs
     }
 
-    /** Sink reset between items: keep the output for a same-format next item. */
+    /** Sink reset between items: keep the output running for a same-format next item without a flush click. */
     fun prepareForNextItem() {
-        qualcommTrack?.let {
-            it.pause()
-            it.flush()
-        }
-        track?.let {
-            it.pause()
-            it.flush()
-        }
-        stream?.let {
-            it.pause()
-            it.flush()
-        }
-        playing = false
+        gaplessReuseArmed = true
         rebaseClock()
     }
 
@@ -797,6 +794,7 @@ class InternalDirectOutput @Inject constructor(
             it.close()
         }
         stream = null
+        gaplessReuseArmed = false
         playing = false
         activeSourceRateHz = 0
         activeSourceEncoding = -1

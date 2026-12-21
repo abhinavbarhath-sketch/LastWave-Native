@@ -244,6 +244,25 @@ android {
     // on many phones, while com.tencent.qqmusic is user-confirmed to show on the
     // island and is almost never already installed outside China.
     val vivoOrigin = (project.findProperty("vivoOrigin") as? String)?.toBoolean() == true
+    val forkVersionCode = (project.findProperty("forkVersionCode") as? String)?.toIntOrNull()
+    val forkVersionName = (project.findProperty("forkVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    val forkAppIdSuffix = (
+        System.getenv("FORK_APP_ID_SUFFIX")
+            ?: (project.findProperty("forkAppIdSuffix") as? String)
+            ?: localProps.getProperty("FORK_APP_ID_SUFFIX")
+    )?.trim()?.let { raw ->
+        when {
+            raw.equals("none", ignoreCase = true) -> ""
+            raw.matches(Regex("^\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")) -> raw
+            else -> null
+        }
+    } ?: ".custom"
+    val updateGithubRepo = (
+        System.getenv("UPDATE_GITHUB_REPO")
+            ?: (project.findProperty("updateGithubRepo") as? String)
+            ?: localProps.getProperty("UPDATE_GITHUB_REPO")
+    )?.trim()?.takeIf { it.matches(Regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")) }
+        ?: "abhinavbarhath-sketch/LastWave-Native"
 
     defaultConfig {
         applicationId = if (vivoOrigin) "com.tencent.qqmusic" else "com.lastwave.app"
@@ -259,8 +278,8 @@ android {
         buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
         minSdk = (project.findProperty("minSdk") as? String)?.toIntOrNull() ?: if (androidTv) 28 else 29
         targetSdk = 35
-        versionCode = 43
-        versionName = "5.5.0"
+        versionCode = 41048
+        versionName = "5.5.0.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         (project.findProperty("targetAbis") as? String)?.let { prop ->
@@ -283,6 +302,13 @@ android {
                 cppFlags += "-Wl,-z,max-page-size=16384"
             }
         }
+
+        buildConfigField("String", "UPDATE_GITHUB_REPO", "\"$updateGithubRepo\"")
+        if (!vivoOrigin && forkAppIdSuffix.isNotEmpty()) {
+            applicationId = (applicationId ?: "com.lastwave.app") + forkAppIdSuffix
+        }
+        forkVersionCode?.let { versionCode = it }
+        forkVersionName?.let { versionName = it }
     }
 
     splits {
@@ -450,6 +476,9 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "2g"
+        }
     }
 }
 
@@ -491,6 +520,7 @@ dependencies {
     implementation(libs.fletchmckee.liquid)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
+    implementation(libs.reorderable)
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
     debugImplementation(libs.androidx.ui.tooling)

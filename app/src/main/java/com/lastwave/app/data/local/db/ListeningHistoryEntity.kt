@@ -43,6 +43,12 @@ data class ListeningAlbumSummary(
     val playCount: Long,
 )
 
+/** How many different local days a track was played on (dated events only). */
+data class ListeningTrackDaysSummary(
+    val trackKey: String,
+    val dayCount: Long,
+)
+
 fun listeningTrackKey(title: String, artist: String): String {
     val (cleanTitle, cleanArtist) = com.lastwave.app.util.cleanScrobbleMetadata(title, artist)
     return "${cleanTitle.trim()}|${cleanArtist.trim()}".lowercase(Locale.ROOT)
@@ -106,6 +112,9 @@ interface ListeningHistoryDao {
 
     @Query("SELECT trackKey, MAX(title) AS title, MAX(artist) AS artist, MAX(album) AS album, COUNT(*) AS playCount, SUM(durationMs) AS totalPlayTimeMs, MAX(listenedAtMillis) AS lastPlayedAtMillis FROM (SELECT trackKey, listenedAtMillis / 1000 AS listenedSecond, MAX(title) AS title, MAX(artist) AS artist, MAX(album) AS album, MAX(durationMs) AS durationMs, MAX(listenedAtMillis) AS listenedAtMillis FROM listening_history WHERE source = :source GROUP BY trackKey, listenedSecond) GROUP BY trackKey")
     suspend fun getTrackSummariesForSource(source: String): List<ListeningTrackSummary>
+
+    @Query("SELECT trackKey, COUNT(DISTINCT date(listenedAtMillis / 1000, 'unixepoch', 'localtime')) AS dayCount FROM listening_history GROUP BY trackKey")
+    suspend fun getTrackDayCounts(): List<ListeningTrackDaysSummary>
 
     @Query("SELECT MAX(album) AS album, MAX(artist) AS artist, COUNT(*) AS playCount FROM (SELECT lower(trim(album)) AS albumKey, lower(trim(artist)) AS artistKey, listenedAtMillis / 1000 AS listenedSecond, MAX(album) AS album, MAX(artist) AS artist FROM listening_history WHERE trim(album) != '' GROUP BY albumKey, artistKey, listenedSecond) GROUP BY albumKey, artistKey")
     suspend fun getAlbumSummaries(): List<ListeningAlbumSummary>

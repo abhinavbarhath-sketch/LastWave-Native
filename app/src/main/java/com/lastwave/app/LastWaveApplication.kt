@@ -64,6 +64,7 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         // begin(), the marker found no file and vanished silently.
         StartupTrail.begin(this)
         com.lastwave.app.diagnostics.Diagnostics.install(this)
+        com.lastwave.app.diagnostics.SafeModeGuard.onAppAttach(this)
         StartupTrail.mark("app.attach")
     }
 
@@ -113,6 +114,7 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         }
         applicationScope.launch(Dispatchers.IO) {
             delay(OPTIONAL_STARTUP_DELAY_MS)
+            com.lastwave.app.diagnostics.SafeModeGuard.markStartupStable(this@LastWaveApplication)
             // A process kill can bypass TrackDownloadManager's finally block
             // and strand a full lossless track in cache. Remove only old temp
             // files so cleanup cannot race a newly started download.
@@ -150,15 +152,25 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
             runCatching { ytMusicHistorySyncManager.get().start() }
                 .onFailure { com.lastwave.app.diagnostics.AppLog.e("LastWaveStartup", "YT history sync startup disabled", it) }
         }
+        // Honest-quality switches for hot paths (tier caps, loudness guard,
+        // download policy) that cannot suspend to read DataStore each time.
+        com.lastwave.app.data.quality.QualityRuntime.start(
+            applicationScope,
+            com.lastwave.app.data.quality.QualityStore(this),
+        )
         applicationScope.launch(Dispatchers.IO) {
             delay(OPTIONAL_STARTUP_DELAY_MS)
+            com.lastwave.app.diagnostics.SafeModeGuard.markStartupStable(this@LastWaveApplication)
             runCatching { com.lastwave.app.data.newreleases.NewReleaseNotifications.schedule(this@LastWaveApplication) }
                 .onFailure { com.lastwave.app.diagnostics.AppLog.e("LastWaveStartup", "New release notifications unavailable", it) }
+            runCatching { com.lastwave.app.data.download.DownloadHeal.schedule(this@LastWaveApplication) }
+                .onFailure { com.lastwave.app.diagnostics.AppLog.e("LastWaveStartup", "Download heal worker unavailable", it) }
         }
         // Reconcile public download directory & MediaStore with local database
         // asynchronously on startup so offline playback works immediately.
         applicationScope.launch(Dispatchers.IO) {
             delay(OPTIONAL_STARTUP_DELAY_MS)
+            com.lastwave.app.diagnostics.SafeModeGuard.markStartupStable(this@LastWaveApplication)
             runCatching { trackDownloadManager.get().restoreDownloadsAfterReinstall() }
             runCatching { trackDownloadManager.get().syncDownloadsFromStorage() }
                 .onFailure { com.lastwave.app.diagnostics.AppLog.e("LastWaveStartup", "Download sync startup failed", it) }
@@ -185,6 +197,7 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         // toggles, font) rebuilt every placed widget.
         applicationScope.launch(Dispatchers.IO) {
             delay(OPTIONAL_STARTUP_DELAY_MS)
+            com.lastwave.app.diagnostics.SafeModeGuard.markStartupStable(this@LastWaveApplication)
             try {
                 themeRepository.get().uiState
                     .map { it.colorScheme.primary to it.colorScheme.onPrimary }

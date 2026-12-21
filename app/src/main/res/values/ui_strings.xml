@@ -339,6 +339,9 @@
     <string name="lyrics_contribute_off">Nothing is shared</string>
     <string name="jiosaavn_enabled_sub">Enabled • native JioSaavn fallback</string>
     <string name="jiosaavn_disabled_sub">Disabled • JioSaavn will not be used</string>
+    <string name="download_quality_picker_title">Choose quality</string>
+    <string name="dl_repair_quality_title">Repair download</string>
+    <string name="download_lastwave_auto">Auto (falls back to YouTube Opus if no addon)</string>
 
     <!-- Listening statistics. Translations are managed through Crowdin. -->
     <string name="stats_refresh">Refresh statistics</string>

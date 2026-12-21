@@ -8,16 +8,20 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.lastwave.app.MainActivity
+import com.lastwave.app.playback.AudioIntegrityIssue
 import com.lastwave.app.R
 import com.lastwave.app.data.local.db.DownloadedTrackDao
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
@@ -40,13 +44,20 @@ import com.lastwave.app.data.plugin.OfflineSidecar
 import com.lastwave.app.data.plugin.SegmentedDashBridge
 import com.lastwave.app.data.plugin.SegmentedStreamDescriptor
 import com.lastwave.app.data.local.DownloadFolderStructure
-import com.lastwave.app.data.local.DOWNLOAD_QUALITY_BEST_AVAILABLE
 import com.lastwave.app.data.local.DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME
 import com.lastwave.app.data.local.MiscSettings
 import com.lastwave.app.data.local.SettingsPreferences
 import com.lastwave.app.data.local.sanitizeDownloadFolderName
 import com.lastwave.app.data.artwork.ArtworkNormalizer
 import com.lastwave.app.data.artwork.ArtworkRepository
+import com.lastwave.app.data.canvas.CanvasCache
+import com.lastwave.app.data.canvas.CanvasRepository
+import com.lastwave.app.data.quality.DownloadTruth
+import com.lastwave.app.data.quality.PartManifest
+import com.lastwave.app.data.quality.PcmFingerprint
+import com.lastwave.app.data.quality.QualityRuntime
+import com.lastwave.app.playback.AudioHeaderInspector
+import com.lastwave.app.playback.PcmProbe
 import com.lastwave.app.playback.formatDetailedQualityBadge
 import com.lastwave.app.util.ArtistHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -62,8 +73,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -106,6 +120,7 @@ class TrackDownloadManager internal constructor(
     @ApplicationContext internal val context: Context,
     internal val innerTube: InnerTubeMusicApi,
     internal val artworkRepository: ArtworkRepository,
+    internal val canvasRepository: CanvasRepository,
     internal val iTunesSearchClient: ITunesSearchClient,
     internal val lyricsRepository: LyricsRepository,
     internal val audioTagWriter: AudioTagWriter,
@@ -119,15 +134,19 @@ class TrackDownloadManager internal constructor(
     internal val moduleManager: ModuleManager,
     internal val flacTranscoder: ModuleFlacTranscoder,
     internal val losslessMusicApi: LosslessMusicApi,
-    internal val flacQualityCheckStore: FlacQualityCheckStore? = null,
-    internal val downloadUpgradeStore: DownloadUpgradeStore? = null,
     internal val cachedPlaybackProvider: ((title: String, artist: String, videoId: String?, requestedQuality: Int, targetFile: File) -> com.lastwave.app.playback.CachedPlaybackMatch?)? = null,
 ) {
+    // Member injection keeps the hand-built test constructor unchanged while
+    // the production @Inject constructor still gets the opt-in ledger writer.
+    @Inject
+    internal lateinit var dataUsageRecorder: com.lastwave.app.data.usage.DataUsageRecorder
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
         innerTube: InnerTubeMusicApi,
         artworkRepository: ArtworkRepository,
+        canvasRepository: CanvasRepository,
         iTunesSearchClient: ITunesSearchClient,
         lyricsRepository: LyricsRepository,
         audioTagWriter: AudioTagWriter,
@@ -141,13 +160,12 @@ class TrackDownloadManager internal constructor(
         moduleManager: ModuleManager,
         flacTranscoder: ModuleFlacTranscoder,
         losslessMusicApi: LosslessMusicApi,
-        flacQualityCheckStore: FlacQualityCheckStore,
-        downloadUpgradeStore: DownloadUpgradeStore,
         musicPlayer: dagger.Lazy<com.lastwave.app.playback.MusicPlayer>,
     ) : this(
         context = context,
         innerTube = innerTube,
         artworkRepository = artworkRepository,
+        canvasRepository = canvasRepository,
         iTunesSearchClient = iTunesSearchClient,
         lyricsRepository = lyricsRepository,
         audioTagWriter = audioTagWriter,
@@ -161,8 +179,6 @@ class TrackDownloadManager internal constructor(
         moduleManager = moduleManager,
         flacTranscoder = flacTranscoder,
         losslessMusicApi = losslessMusicApi,
-        flacQualityCheckStore = flacQualityCheckStore,
-        downloadUpgradeStore = downloadUpgradeStore,
         cachedPlaybackProvider = { title, artist, videoId, requestedQuality, targetFile ->
             runCatching {
                 musicPlayer.get().findCachedPlaybackForDownload(title, artist, videoId, requestedQuality, targetFile)
@@ -170,17 +186,6 @@ class TrackDownloadManager internal constructor(
         },
     )
     companion object {
-        fun resolveRequestedDownloadQuality(qualityOverride: Int?, configuredQuality: Int): Pair<Int, Boolean> {
-            val raw = qualityOverride?.takeIf {
-                it in com.lastwave.app.data.local.AUTO_SAVE_QUALITY_OVERRIDES || it == DOWNLOAD_QUALITY_BEST_AVAILABLE
-            } ?: configuredQuality.takeUnless { it == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME }
-                ?: DOWNLOAD_QUALITY_BEST_AVAILABLE
-            return if (raw == DOWNLOAD_QUALITY_BEST_AVAILABLE) {
-                LosslessMusicApi.QUALITY_MAX_HI_RES to true
-            } else {
-                raw to false
-            }
-        }
         const val CHANNEL_ID = "lastwave_downloads"
         const val ACTION_CANCEL_DOWNLOAD = "com.lastwave.app.ACTION_CANCEL_DOWNLOAD"
         const val ACTION_RECONNECT_DOWNLOAD = "com.lastwave.app.ACTION_RECONNECT_DOWNLOAD"
@@ -213,6 +218,8 @@ class TrackDownloadManager internal constructor(
         /** googlevideo range limit (same as playback's ChunkedRangeDataSource). */
         internal const val YOUTUBE_RANGE_BYTES = 512L * 1024
         internal const val MIN_VALID_AUDIO_BYTES = 1_024L
+        internal const val AUTO_REPAIR_SCAN_COOLDOWN_MS = 10 * 60_000L
+        internal const val AUTO_REPAIR_TRACK_COOLDOWN_MS = 15 * 60_000L
         internal const val RECONNECT_POLL_INTERVAL_MS = 500L
         internal const val RECONNECT_RETRY_BASE_DELAY_MS = 1_000L
         internal const val RECONNECT_RETRY_MAX_DELAY_MS = 30_000L
@@ -248,11 +255,26 @@ class TrackDownloadManager internal constructor(
         internal val TRAILING_SONG_ID_REGEX = Regex("""(?:^|[\s\-_])([a-zA-Z0-9_-]{11})$""")
         internal val EXACT_SONG_ID_REGEX = Regex("""^[a-zA-Z0-9_-]{11}$""")
 
+        internal fun looksLikeYouTubeIdToken(token: String): Boolean {
+            if (token.length != 11) return false
+            if (token.any { it.isDigit() || it == '_' || it == '-' }) return true
+            val capitalsAfterFirst = token.drop(1).count { it.isUpperCase() }
+            return capitalsAfterFirst > 0 && token.any { it.isLowerCase() }
+        }
+
         fun extractSongId(nameWithoutExt: String): String? {
             BRACKET_SONG_ID_REGEX.find(nameWithoutExt)?.let { return it.groupValues[1] }
-            PAREN_SONG_ID_REGEX.find(nameWithoutExt)?.let { return it.groupValues[1] }
-            if (EXACT_SONG_ID_REGEX.matches(nameWithoutExt)) return nameWithoutExt
-            TRAILING_SONG_ID_REGEX.find(nameWithoutExt)?.let { return it.groupValues[1] }
+            PAREN_SONG_ID_REGEX.find(nameWithoutExt)
+                ?.groupValues?.get(1)
+                ?.takeIf(::looksLikeYouTubeIdToken)
+                ?.let { return it }
+            if (EXACT_SONG_ID_REGEX.matches(nameWithoutExt) && looksLikeYouTubeIdToken(nameWithoutExt)) {
+                return nameWithoutExt
+            }
+            TRAILING_SONG_ID_REGEX.find(nameWithoutExt)
+                ?.groupValues?.get(1)
+                ?.takeIf(::looksLikeYouTubeIdToken)
+                ?.let { return it }
             return null
         }
 
@@ -324,16 +346,25 @@ class TrackDownloadManager internal constructor(
     internal val downloadSlots = Semaphore(MAX_CONCURRENT_DOWNLOADS)
     internal val youtubeResolveGate = Semaphore(MAX_CONCURRENT_YOUTUBE_RESOLVES)
     internal val restoreMutex = Mutex()
+    internal val syncMutex = Mutex()
+    private val recentAutoRepairMs = ConcurrentHashMap<String, Long>()
+    private val lastAutoRepairScanMs = AtomicLong(0L)
 
     internal val _downloads = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
     val downloads: StateFlow<Map<String, DownloadProgress>> = _downloads.asStateFlow()
+
+    internal val _upgradeConsentEvents = MutableSharedFlow<Pair<DownloadedTrackEntity, android.content.IntentSender>>(extraBufferCapacity = 8)
+    val upgradeConsentEvents: SharedFlow<Pair<DownloadedTrackEntity, android.content.IntentSender>> = _upgradeConsentEvents.asSharedFlow()
 
     @Volatile
     internal var hiddenHistoryCache: HiddenHistory? = null
     internal val hiddenRefsLock = Any()
 
     suspend fun restoreDownloadsAfterReinstall(): Boolean = restoreDownloadsAfterReinstallImpl()
-    suspend fun syncDownloadsFromStorage() = syncDownloadsFromStorageImpl()
+    suspend fun syncDownloadsFromStorage() {
+        syncDownloadsFromStorageWithCountImpl()
+    }
+    suspend fun syncDownloadsFromStorageWithCount(): Int = syncDownloadsFromStorageWithCountImpl()
     suspend fun removeFromHistoryOnly(track: DownloadedTrackEntity) = removeFromHistoryOnlyImpl(track)
     suspend fun clearHistoryOnly() = clearHistoryOnlyImpl()
     suspend fun deleteDownloadedTrack(track: DownloadedTrackEntity) = deleteDownloadedTrackImpl(track)
@@ -341,9 +372,58 @@ class TrackDownloadManager internal constructor(
     suspend fun clearAllDownloads() = clearAllDownloadsImpl()
     suspend fun clearAllDownloadsWithConsent(): ClearAllDownloadsResult = clearAllDownloadsWithConsentImpl()
     suspend fun finishConsentedClearAllDownloads(tracks: List<DownloadedTrackEntity>): Boolean = finishConsentedClearAllDownloadsImpl(tracks)
+    fun consentDeleteRequestFor(tracks: List<DownloadedTrackEntity>): android.content.IntentSender? = consentDeleteRequest(tracks)
+    suspend fun deleteFileDirectly(path: String): Boolean = withContext(Dispatchers.IO) { deleteFileIfRecorded(path) }
+
+    fun repairDownloadedTrack(
+        track: DownloadedTrackEntity,
+        qualityOverride: Int? = null,
+        strictQuality: Boolean = false,
+    ) {
+        downloadTrack(
+            title = track.title,
+            artist = track.artist,
+            album = track.album.takeIf { it.isNotBlank() },
+            artworkUrl = track.artworkUrl,
+            videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
+                ?: extractYouTubeIdFromUrlOrPath(track.artworkUrl),
+            durationMs = track.durationMs.takeIf { it > 0L },
+            qualityOverride = qualityOverride,
+            forceUpgrade = true,
+            existingToReplace = track,
+            strictQuality = strictQuality,
+        )
+    }
+
+    private fun cacheCanvasForDownload(
+        title: String,
+        artist: String,
+        album: String?,
+        videoId: String?,
+    ) {
+        applicationScope.launch(Dispatchers.IO) {
+            val canvas = runCatching {
+                canvasRepository.canvasFor(title, artist, album, videoId)
+            }.getOrNull() ?: return@launch
+            listOf(canvas.url, canvas.fallbackUrl, canvas.tallUrl, canvas.wideUrl)
+                .filterNotNull()
+                .distinct()
+                .forEach { url -> runCatching { CanvasCache.prefetch(context, url) } }
+        }
+    }
 
     init {
         createNotificationChannel()
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { downloadedTrackDao.getAllList() }.getOrNull().orEmpty().forEach { track ->
+                cacheCanvasForDownload(
+                    track.title,
+                    track.artist,
+                    track.album.takeIf { it.isNotBlank() },
+                    extractYouTubeIdFromUrlOrPath(track.filePath),
+                )
+            }
+        }
     }
 
     private fun createNotificationChannel() {
@@ -381,6 +461,19 @@ class TrackDownloadManager internal constructor(
 
     /** All dirs to search for existing files: active folder first, then the
      *  legacy default so tracks downloaded before a folder change still resolve. */
+    /** Checks Music/ and Downloads/<folder>/Music plus any persisted SAF tree. */
+    internal fun allSyncAudioSearchDirs(preferred: String): List<File> {
+        val dirs = downloadSearchDirs(preferred).toMutableList()
+        val downloadsRoot = runCatching {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        }.getOrNull()
+        if (downloadsRoot != null) {
+            listOf(preferred, LEGACY_PUBLIC_DIR_NAME).distinct().forEach { folder ->
+                dirs.add(File(downloadsRoot, "$folder/Music"))
+            }
+        }
+        return dirs.distinctBy { it.absolutePath }
+    }
     internal fun downloadSearchDirs(preferred: String): List<File> {
         val dirs = mutableListOf<File>()
         dirs.add(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), preferred))
@@ -444,76 +537,6 @@ class TrackDownloadManager internal constructor(
         return segments.filter { it.isNotBlank() }.joinToString("/")
     }
 
-    private val _qualityNotices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val qualityNotices: kotlinx.coroutines.flow.SharedFlow<String> = _qualityNotices
-    private val pendingRedownloadBaselines = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Float?>>()
-
-    suspend fun checkFlacQuality(track: DownloadedTrackEntity): FlacQualityReport = withContext(Dispatchers.IO) {
-        val report = FlacQualityChecker.analyzeFile(context, track.trackKey, track.filePath, track.mediaStoreUri)
-        val existing = flacQualityCheckStore?.getCheck(track.trackKey)
-        flacQualityCheckStore?.saveReport(report, previousRedownloadHash = existing?.redownloadAttemptedForHash)
-        report
-    }
-
-    suspend fun redownloadFlacTrack(track: DownloadedTrackEntity) {
-        val existing = flacQualityCheckStore?.getCheck(track.trackKey)
-        val prevHash = existing?.fileSha256?.takeIf { it.isNotBlank() } ?: withContext(Dispatchers.IO) {
-            FlacQualityChecker.analyzeFile(context, track.trackKey, track.filePath, track.mediaStoreUri).fileSha256
-        }
-        if (prevHash.isNotBlank()) {
-            flacQualityCheckStore?.markRedownloadAttempt(track.trackKey, prevHash)
-        }
-        pendingRedownloadBaselines[track.trackKey] = prevHash to existing?.cutoffKhz
-        deleteDownloadedTrack(track)
-        downloadTrack(
-            title = track.title,
-            artist = track.artist,
-            album = track.album.takeIf { it.isNotBlank() },
-            artworkUrl = track.artworkUrl,
-            durationMs = track.durationMs.takeIf { it > 0L },
-            qualityOverride = DOWNLOAD_QUALITY_BEST_AVAILABLE,
-        )
-    }
-
-    suspend fun findLosslessUpgradeCandidates(): List<UpgradeCandidate> = withContext(Dispatchers.IO) {
-        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
-        val attempts = downloadUpgradeStore?.getAttempts().orEmpty()
-        DownloadUpgradePlanner.selectCandidates(
-            tracks = tracks,
-            targetTier = LosslessMusicApi.QUALITY_CD_LOSSLESS,
-            attempts = attempts,
-        )
-    }
-
-    suspend fun upgradeTrackWithBackup(candidate: UpgradeCandidate): Boolean = withContext(Dispatchers.IO) {
-        val track = candidate.track
-        val existingFile = track.filePath.takeIf { it.startsWith("/") }?.let(::File)
-        val backup = existingFile?.let(DownloadUpgradePlanner::createBackupCopy)
-        downloadUpgradeStore?.recordAttempt(
-            trackKey = track.trackKey,
-            wasLossless = track.isLossless,
-            bitrateKbps = track.bitrateKbps,
-        )
-        return@withContext try {
-            deleteDownloadedTrack(track)
-            downloadTrack(
-                title = track.title,
-                artist = track.artist,
-                album = track.album.takeIf { it.isNotBlank() },
-                artworkUrl = track.artworkUrl,
-                durationMs = track.durationMs.takeIf { it > 0L },
-                qualityOverride = candidate.targetTier,
-            )
-            DownloadUpgradePlanner.deleteBackup(backup)
-            true
-        } catch (t: Throwable) {
-            if (existingFile != null) {
-                DownloadUpgradePlanner.restoreFromBackup(backup, existingFile)
-            }
-            false
-        }
-    }
-
     fun isDownloading(title: String, artist: String): Boolean {
         val key = makeDownloadKey(title, artist)
         val progress = _downloads.value[key]
@@ -529,11 +552,21 @@ class TrackDownloadManager internal constructor(
         return false
     }
 
+    suspend fun findDownloadedTrack(
+        title: String,
+        artist: String,
+        videoId: String? = null,
+    ): DownloadedTrackEntity? = withContext(Dispatchers.IO) {
+        val all = runCatching { downloadedTrackDao.getAllList() }.getOrNull().orEmpty()
+        findMatchingDownloadedTrack(all, title, artist, videoId)
+    }
+
     suspend fun isTrackDownloaded(title: String, artist: String): Boolean = withContext(Dispatchers.IO) {
         val key = makeDownloadKey(title, artist)
         val existing = runCatching {
             downloadedTrackDao.findByTrackKey(key)
                 ?: downloadedTrackDao.findByTitleAndArtist(title.trim(), artist.trim())
+                ?: findMatchingDownloadedTrack(downloadedTrackDao.getAllList(), title, artist)
         }.getOrNull() ?: runCatching {
             // Stat-artist lookup could never match repaired rows; fall back to
             // title-only so stale callers still see the track as downloaded.
@@ -545,41 +578,50 @@ class TrackDownloadManager internal constructor(
         }.getOrNull()
 
         if (existing != null) {
-            val fileStillPresent = when {
-                existing.mediaStoreUri != null -> runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(existing.mediaStoreUri))?.use { }
-                    true
-                }.getOrDefault(false)
-                else -> runCatching {
-                    val f = File(existing.filePath)
-                    f.exists() && f.length() > 0
-                }.getOrDefault(false)
-            }
-            if (fileStillPresent) return@withContext true
+            if (recordedAudioAvailability(existing) == true) return@withContext true
         }
         // Removed from history: the file may still be on disk, but offer
         // Download again so the user can bring it back into the list.
         if (existing == null && isHiddenFromHistory(key)) return@withContext false
 
-        val onDisk = findDownloadOnDisk(title, artist) ?: return@withContext false
-        existing != null || !isHiddenFromHistory(key, onDisk.absolutePath)
+        val onDisk = findDownloadOnDisk(title, artist)
+        if (onDisk != null) return@withContext existing != null || !isHiddenFromHistory(key, onDisk.absolutePath)
+
+        val treeUriStr = runCatching { settingsPreferences.settings.first().downloadTreeUri }.getOrDefault("")
+        val treeUri = SafTreeFiles.parseTreeUri(treeUriStr) ?: return@withContext false
+        val safEntry = SafTreeFiles.walkAudioFiles(context, treeUri, AUDIO_EXTENSIONS, MIN_VALID_AUDIO_BYTES)
+            .firstOrNull { entry ->
+                val base = entry.name.substringBeforeLast('.')
+                val songId = extractSongId(base)
+                val (a, t) = parseArtistAndTitleFromFilename(base, songId)
+                normalizeTrackMatchText(t) == normalizeTrackMatchText(title) &&
+                    primaryArtistCandidates(a).any { it in primaryArtistCandidates(artist) || a == "Unknown Artist" }
+            } ?: return@withContext false
+        existing != null || !isHiddenFromHistory(key, safEntry.uri.toString())
     }
 
-    /**
-     * Looks for "Artist - Title.ext" in the download folders (active + legacy,
-     * incl. subfolders). Guarded: on scoped-storage devices the public Music
-     * dir can throw, or a concurrent download can churn it, and that must
-     * degrade to "not found" rather than crashing the caller.
-     */
     private suspend fun findDownloadOnDisk(title: String, artist: String): File? {
         val dirName = currentDownloadDirName()
         return runCatching {
             val sanitizedBase = sanitizeFilename("${artist.trim()} - ${title.trim()}")
-            val candidateNames = listOf("flac", "m4a", "opus", "mp3", "webm").map { "$sanitizedBase.$it" }.toSet()
-            downloadSearchDirs(dirName).asSequence()
+            val normTitle = normalizeTrackMatchText(title)
+            val artistNorms = primaryArtistCandidates(artist)
+            val candidateNames = listOf("flac", "m4a", "opus", "mp3", "webm", "wav", "aac").map { "$sanitizedBase.$it" }.toSet()
+            allSyncAudioSearchDirs(dirName).asSequence()
                 .filter { it.exists() && it.isDirectory }
                 .flatMap { it.walkTopDown().maxDepth(6) }
-                .firstOrNull { f -> f.isFile && f.name in candidateNames && f.length() > 0 }
+                .firstOrNull { f ->
+                    if (!f.isFile || f.length() <= 0) return@firstOrNull false
+                    if (f.name in candidateNames) return@firstOrNull true
+                    val ext = f.extension.lowercase()
+                    if (ext !in AUDIO_EXTENSIONS) return@firstOrNull false
+                    val sid = extractSongId(f.nameWithoutExtension)
+                    val (fa, ft) = parseArtistAndTitleFromFilename(f.nameWithoutExtension, sid)
+                    normalizeTrackMatchText(ft) == normTitle &&
+                        (fa == "Unknown Artist" || primaryArtistCandidates(fa).any { ea ->
+                            artistNorms.any { ta -> ea == ta || ea.contains(ta) || ta.contains(ea) }
+                        })
+                }
         }.getOrNull()
     }
 
@@ -618,6 +660,83 @@ class TrackDownloadManager internal constructor(
         return true
     }
 
+    fun upgradeTrack(
+        track: DownloadedTrackEntity,
+        targetQuality: Int? = null,
+        strictQuality: Boolean = false,
+    ) {
+        val videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
+            ?: extractYouTubeIdFromUrlOrPath(track.artworkUrl)
+        downloadTrack(
+            title = track.title,
+            artist = track.artist,
+            album = track.album.takeIf { it.isNotBlank() },
+            artworkUrl = track.artworkUrl,
+            videoId = videoId,
+            durationMs = track.durationMs.takeIf { it > 0L },
+            qualityOverride = targetQuality,
+            forceUpgrade = true,
+            existingToReplace = track,
+            strictQuality = strictQuality,
+        )
+    }
+
+    fun upgradeDownloads(
+        tracks: List<DownloadedTrackEntity>,
+        targetQuality: Int,
+        nonLosslessOnly: Boolean = true,
+    ): Int {
+        val candidates = selectUpgradeCandidates(tracks, targetQuality, nonLosslessOnly)
+        for (track in candidates) {
+            upgradeTrack(track, targetQuality)
+        }
+        return candidates.size
+    }
+
+    fun downgradeTrack(track: DownloadedTrackEntity, targetQuality: Int) {
+        if (targetQuality !in downgradeTargetsForTrack(track)) return
+        val videoId = extractYouTubeIdFromUrlOrPath(track.filePath)
+            ?: extractYouTubeIdFromUrlOrPath(track.artworkUrl)
+        downloadTrack(
+            title = track.title,
+            artist = track.artist,
+            album = track.album.takeIf { it.isNotBlank() },
+            artworkUrl = track.artworkUrl,
+            videoId = videoId,
+            durationMs = track.durationMs.takeIf { it > 0L },
+            qualityOverride = targetQuality,
+            forceReplace = true,
+            existingToReplace = track,
+        )
+    }
+
+    fun downgradeDownloads(
+        tracks: List<DownloadedTrackEntity>,
+        targetQuality: Int,
+    ): Int {
+        val candidates = selectDowngradeCandidates(tracks, targetQuality)
+        for (track in candidates) {
+            downgradeTrack(track, targetQuality)
+        }
+        return candidates.size
+    }
+
+    suspend fun alternateFilesForTrack(track: DownloadedTrackEntity) =
+        alternateFilesForTrackImpl(track)
+
+    suspend fun switchTrackToFile(track: DownloadedTrackEntity, path: String): Boolean =
+        switchTrackToFileImpl(track, path)
+
+    suspend fun cleanupCandidates(): CleanupCandidates = cleanupCandidatesImpl()
+
+    suspend fun cleanupCandidates(rows: List<DownloadedTrackEntity>): CleanupCandidates =
+        cleanupCandidatesImpl(rows)
+
+    suspend fun deleteOrphanFiles(paths: List<String>): Int = deleteOrphanFilesImpl(paths)
+
+    suspend fun deleteAlternateFile(path: String): UnwantedFileDeleteResult =
+        deleteAlternateFileImpl(path)
+
     fun downloadTrack(
         title: String,
         artist: String,
@@ -627,8 +746,16 @@ class TrackDownloadManager internal constructor(
         videoId: String? = null,
         durationMs: Long? = null,
         qualityOverride: Int? = null,
+        forceUpgrade: Boolean = false,
+        forceReplace: Boolean = false,
+        existingToReplace: DownloadedTrackEntity? = null,
+        strictQuality: Boolean = false,
     ) {
-        val key = makeDownloadKey(title, artist)
+        val key = if ((forceUpgrade || forceReplace) && existingToReplace != null && existingToReplace.trackKey.isNotBlank()) {
+            existingToReplace.trackKey
+        } else {
+            makeDownloadKey(title, artist)
+        }
         // Admission and job registration share [admissionLock] with the wipe so a
         // worker cannot start, or publish its handle, after the wipe has snapshotted.
         synchronized(admissionLock) {
@@ -636,7 +763,21 @@ class TrackDownloadManager internal constructor(
             if (!activeKeys.add(key)) return
             reconnectGenerations[key] = AtomicLong()
             val job = applicationScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
-                runDownloadJob(key, title, artist, album, artworkUrl, year, videoId, durationMs, qualityOverride)
+                runDownloadJob(
+                    key = key,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    artworkUrl = artworkUrl,
+                    year = year,
+                    videoId = videoId,
+                    durationMs = durationMs,
+                    qualityOverride = qualityOverride,
+                    forceUpgrade = forceUpgrade,
+                    forceReplace = forceReplace,
+                    existingToReplace = existingToReplace,
+                    strictQuality = strictQuality,
+                )
             }
             activeJobs[key] = job
             job.start()
@@ -653,7 +794,20 @@ class TrackDownloadManager internal constructor(
         videoId: String?,
         durationMs: Long?,
         qualityOverride: Int?,
+        forceUpgrade: Boolean = false,
+        forceReplace: Boolean = false,
+        existingToReplace: DownloadedTrackEntity? = null,
+        strictQuality: Boolean = false,
     ) {
+            updateProgress(
+                DownloadProgress(
+                    key = key,
+                    title = title,
+                    artist = artist,
+                    progressPercent = 0,
+                    formatBadge = "Queued…",
+                ),
+            )
             // Bound the number of simultaneous downloads: each one holds
             // sockets, buffers and (during tagging) a decoded cover bitmap,
             // and unbounded overlap OOMed low-RAM devices after a few songs.
@@ -671,7 +825,7 @@ class TrackDownloadManager internal constructor(
             }
             // Already downloaded? Skip re-downloading entirely rather than
             // re-fetching the file and inserting a duplicate DB row or (1).flac file.
-            val existing = try {
+            val existing = existingToReplace ?: try {
                 downloadedTrackDao.findByTrackKey(key)
                     ?: downloadedTrackDao.findByTitleAndArtist(title.trim(), artist.trim())
             } catch (cancelled: CancellationException) {
@@ -684,7 +838,7 @@ class TrackDownloadManager internal constructor(
                 abandonAcquiredDownload(key)
                 return
             }
-            if (existing != null) {
+            if (!forceUpgrade && !forceReplace && existing != null) {
                 val fileStillPresent = when {
                     existing.mediaStoreUri != null -> runCatching {
                         context.contentResolver.openInputStream(Uri.parse(existing.mediaStoreUri))?.use { }
@@ -692,10 +846,11 @@ class TrackDownloadManager internal constructor(
                     }.getOrDefault(false)
                     else -> runCatching {
                         val f = File(existing.filePath)
-                        f.exists() && f.length() > 0
+                        f.exists() && f.length() >= MIN_VALID_AUDIO_BYTES
                     }.getOrDefault(false)
                 }
                 if (fileStillPresent) {
+                    cacheCanvasForDownload(existing.title, existing.artist, existing.album.takeIf { it.isNotBlank() }, videoId)
                     downloadSlots.release()
                     forgetDownloadKey(key)
                     return
@@ -703,7 +858,7 @@ class TrackDownloadManager internal constructor(
                 // Row is stale (file was deleted outside the app) — fall through
                 // and re-download; the unique trackKey index means the insert
                 // below will REPLACE this row instead of duplicating it.
-            } else {
+            } else if (!forceUpgrade && !forceReplace) {
                 val found = findDownloadOnDisk(title, artist)
                 if (found != null) {
                     downloadSlots.release()
@@ -711,6 +866,7 @@ class TrackDownloadManager internal constructor(
                     // Removed from history but the file is still here: bring
                     // the existing file back instead of downloading it again.
                     if (unhideKey(key, found.absolutePath)) {
+                        cacheCanvasForDownload(title, artist, album, videoId)
                         try {
                             syncDownloadsFromStorage()
                         } catch (cancelled: CancellationException) {
@@ -824,12 +980,35 @@ class TrackDownloadManager internal constructor(
                 var expectedContentLength: Long? = null
                 var useParallelDownload = false
 
-                // Honor the download-quality setting or explicit caller override (Best Available / Dolby Atmos / stereo tiers / YouTube).
+                // Honor the download-quality setting or explicit caller override (Dolby Atmos / stereo tiers / YouTube).
                 // Do not force Dolby Atmos unless explicitly selected or requested by auto-save.
-                val (requestedDownloadQuality, isBestAvailableRequested) =
-                    resolveRequestedDownloadQuality(qualityOverride, misc.downloadQuality)
-                val isYouTubeRequested = requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE
-                var resolvedQualityTier: Int? = null
+                val requestedDownloadQuality = qualityOverride?.takeIf {
+                    it in com.lastwave.app.data.local.AUTO_SAVE_QUALITY_OVERRIDES
+                } ?: misc.downloadQuality.takeUnless { it == DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME }
+                    ?: LosslessMusicApi.QUALITY_MAX_HI_RES
+                val hasExplicitOverride = qualityOverride != null
+                val explicitYouTube = qualityOverride == LosslessMusicApi.QUALITY_YOUTUBE
+                val isYouTubeRequested = if (hasExplicitOverride) {
+                    explicitYouTube
+                } else {
+                    misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.YOUTUBE ||
+                        (misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.AUTO &&
+                            requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
+                }
+                val isRequestedLossless = requestedDownloadQuality in setOf(
+                    LosslessMusicApi.QUALITY_DOLBY_ATMOS,
+                    LosslessMusicApi.QUALITY_MAX_HI_RES,
+                    LosslessMusicApi.QUALITY_HI_RES_96,
+                    LosslessMusicApi.QUALITY_CD_LOSSLESS,
+                )
+                val effectiveStrictLossless = isRequestedLossless && (
+                    strictQuality ||
+                        misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS ||
+                        forceUpgrade
+                    )
+                val allowYouTubeFallback =
+                    !effectiveStrictLossless &&
+                    (explicitYouTube || misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.LOSSLESS)
 
                 // 1. Provider module (.lwp engine): progressive clear FLAC/MP3 or segmented DASH (Dolby Atmos / Tidal Hi-Res)
                 var moduleDescriptor: SegmentedStreamDescriptor? = null
@@ -857,11 +1036,15 @@ class TrackDownloadManager internal constructor(
                 // 0. Reuse bytes already streamed/cached in MusicPlayer's SimpleCache when available
                 // and matching the requested quality tier (complete hit = 0 network bytes; partial hit = Range resume).
                 val cacheProvider = cachedPlaybackProvider
-                if (cacheProvider != null) {
+                if (cacheProvider != null && !forceUpgrade && !forceReplace &&
+                    misc.downloadProvider != com.lastwave.app.data.local.DownloadProvider.YOUTUBE &&
+                    !(misc.downloadProvider == com.lastwave.app.data.local.DownloadProvider.LOSSLESS &&
+                        requestedDownloadQuality == LosslessMusicApi.QUALITY_YOUTUBE)
+                ) {
                     val cacheRawFile = File.createTempFile("dl_cache_", ".tmp", context.cacheDir)
                     val cachedMatch = runCatching {
                         cacheProvider(finalTitle, finalArtist, resolvedYtVideoId, requestedDownloadQuality, cacheRawFile)
-                    }.getOrNull()
+                    }.getOrNull()?.takeUnless { effectiveStrictLossless && !it.isLossless }
                     if (cachedMatch != null) {
                         val isAtmosCache = cachedMatch.qualityTier == LosslessMusicApi.QUALITY_DOLBY_ATMOS ||
                             cachedMatch.audioCodec == "DOLBY ATMOS"
@@ -950,7 +1133,8 @@ class TrackDownloadManager internal constructor(
                     }
                 }
 
-                if (!downloadSucceeded && !isYouTubeRequested && losslessMusicApi.isCoolingDown) {
+                val skipLosslessDueToCooldown = allowYouTubeFallback && losslessMusicApi.isCoolingDown
+                if (!downloadSucceeded && !isYouTubeRequested && skipLosslessDueToCooldown) {
                     android.util.Log.i(
                         "TrackDownloadManager",
                         "Lossless backend cooling down; '$finalTitle' goes straight to YouTube",
@@ -958,17 +1142,10 @@ class TrackDownloadManager internal constructor(
                     updateStage("YouTube • lossless cooling down", notify = true)
                 }
 
-                if (!downloadSucceeded && !isYouTubeRequested && !losslessMusicApi.isCoolingDown) {
+                if (!downloadSucceeded && !isYouTubeRequested && !skipLosslessDueToCooldown) {
                     updateStage("Finding lossless stream…")
-                    // Single source of truth: same tier order as streaming
-                    // (LosslessMusicApi.getQualityAttemptOrder). Rules:
-                    // - YouTube requested: strict, never reaches here.
-                    // - Atmos (28): atmos -> hi-res -> CD -> 320, then YouTube. Only path with 28.
-                    // - Hi-Res (27/7): step DOWN only, never up to Atmos. YouTube last.
-                    // - Lower tiers: preferred first, then higher above, then lower. Never Atmos.
-                    // Data Saver (96k) is skipped unless explicitly chosen (YouTube beats it).
                     val qualitiesToAttempt =
-                        LosslessMusicApi.getQualityAttemptOrder(requestedDownloadQuality)
+                        LosslessMusicApi.getLosslessDownloadAttemptOrder(requestedDownloadQuality, effectiveStrictLossless)
                     for (downloadQuality in qualitiesToAttempt) {
                     // Spatial-tier veto: if the device cannot render spatial audio,
                     // fallback to stereo tiers unless the user explicitly configured
@@ -997,12 +1174,10 @@ class TrackDownloadManager internal constructor(
                                     expectedAlbum = resolvedAlbum,
                                     preferredQuality = downloadQuality,
                                     isDownload = true,
+                                    strictLossless = effectiveStrictLossless,
                                 )
                             }.getOrNull()
-                            if (losslessStream != null) {
-                                resolvedQualityTier = downloadQuality
-                                break
-                            }
+                            if (losslessStream != null) break
                             if (resolveAttempt == 0) delay(400)
                         }
                         if (losslessStream != null && losslessStream.url.isBlank()) losslessStream = null
@@ -1322,6 +1497,17 @@ class TrackDownloadManager internal constructor(
                                         throw IOException("Downloaded payload is not a valid ${extension.uppercase()} audio file")
                                     }
                                 }
+                                // Anti-fraud (feature 2): a "320" tier whose measured
+                                // average is under 240 kbps is rejected so the
+                                // waterfall cascades to the next source instead of
+                                // saving a mislabelled file.
+                                if (QualityRuntime.current.antiFraud320 &&
+                                    DownloadTruth.isFake320Download(downloadQuality, rawFile.length(), durationMs)
+                                ) {
+                                    throw IOException(
+                                        "320 tier measured ${DownloadTruth.measuredKbps(rawFile.length(), durationMs)} kbps (<240) for $title — trying next tier",
+                                    )
+                                }
                                 downloadSucceeded = true
                             }
                     } catch (cancellation: CancellationException) {
@@ -1360,6 +1546,10 @@ class TrackDownloadManager internal constructor(
                     }
                     if (downloadSucceeded) break
                     } // end quality retry loop
+                }
+
+                if (!downloadSucceeded && !allowYouTubeFallback) {
+                    throw IOException("No lossless stream available for $finalTitle by $finalArtist")
                 }
 
                 // 2. Fallback to YouTube Music if module was not requested or module download failed
@@ -1735,6 +1925,85 @@ class TrackDownloadManager internal constructor(
                         }
                     }
 
+                    // Verify actual audio bytes after unwrapping/transcoding so a
+                    // strict lossless request never saves a lossy file under any badge.
+                    val actualInspection = AudioHeaderInspector.inspectLocalTrackQuality(
+                        context = context,
+                        targetUrl = currentAudioFile.absolutePath,
+                        fallbackMime = mimeType,
+                        knownDurationMs = durationMs.takeIf { it > 0L },
+                    )
+                    if (formatBadge != "DOLBY ATMOS") {
+                        isLossless = actualInspection.isLossless
+                        if (actualInspection.badge.isNotBlank() &&
+                            (formatBadge == "FLAC" || !isLossless || actualInspection.bitDepth != null)
+                        ) {
+                            formatBadge = actualInspection.badge
+                        }
+                    }
+                    if (effectiveStrictLossless && !isLossless) {
+                        throw IOException(
+                            "Lossless stream unavailable for $finalTitle (got ${formatBadge.ifBlank { extension.uppercase() }})",
+                        )
+                    }
+
+                    // Measured truth for this file (features 11 + 12): real
+                    // bitrate for the row, spectral cutoff, PCM fingerprint,
+                    // no-lossy-into-FLAC extension, and same-recording dedupe.
+                    val measuredBitrateKbps = actualInspection.bitrateKbps
+                        ?: DownloadTruth.measuredKbps(currentAudioFile.length(), durationMs)
+                    val measuredCutoffHz = if (isLossless) {
+                        runCatching {
+                            com.lastwave.app.playback.SpectralCutoffAnalyzer
+                                .probeTrackFile(context, currentAudioFile.absolutePath)?.estimatedCutoffHz
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val storagePlan = DownloadTruth.planStorage(
+                        sourceCodecLabel = actualInspection.badge,
+                        sourceMimeType = actualInspection.mimeType,
+                        sourceIsLossless = isLossless,
+                        requestedExtension = extension,
+                        measuredBitrateKbps = measuredBitrateKbps,
+                        measuredCutoffHz = measuredCutoffHz,
+                    )
+                    if (!isLossless && extension.equals("flac", ignoreCase = true)) {
+                        extension = storagePlan.extension
+                        mimeType = when (storagePlan.extension) {
+                            "mp3" -> "audio/mpeg"
+                            "opus" -> "audio/ogg"
+                            "webm" -> "audio/webm"
+                            else -> "audio/mp4"
+                        }
+                        formatBadge = storagePlan.badge
+                    } else if (isLossless && measuredCutoffHz != null && measuredCutoffHz <= 16_000) {
+                        formatBadge = "FLAC · Upsampled ~${measuredCutoffHz / 1000} kHz"
+                    }
+                    var pcmFingerprintEncoded: String? = null
+                    if (QualityRuntime.current.fingerprintDedupe) {
+                        pcmFingerprintEncoded = runCatching {
+                            PcmProbe.decodeMonoPcm(context, currentAudioFile.absolutePath, maxSeconds = 30)
+                                ?.let { PcmFingerprint.encode(PcmFingerprint.fingerprint(it.samples, it.sampleRateHz)) }
+                        }.getOrNull()
+                    }
+                    if (!pcmFingerprintEncoded.isNullOrBlank()) {
+                        val newFingerprint = PcmFingerprint.decode(pcmFingerprintEncoded)
+                        val newRank = qualityRankForTrack(formatBadge, isLossless, measuredBitrateKbps, "x.$extension")
+                        val duplicate = runCatching { downloadedTrackDao.getAllList() }.getOrNull()
+                            ?.firstOrNull { row ->
+                                row.trackKey != finalKey && existing?.trackKey != row.trackKey &&
+                                    !row.pcmFingerprint.isNullOrBlank() &&
+                                    qualityRankOf(row) >= newRank &&
+                                    PcmFingerprint.isSameRecording(PcmFingerprint.decode(row.pcmFingerprint), newFingerprint)
+                            }
+                        if (duplicate != null) {
+                            throw IOException(
+                                "Same recording already downloaded (${duplicate.formatBadge}) — kept the existing file instead of saving a second copy",
+                            )
+                        }
+                    }
+
                     val safeFilename = sanitizeFilename("$finalArtist - $finalTitle") + ".$extension"
 
                     // 4. Resolve exact audio duration, lyrics, artwork, and embed file tags
@@ -1772,7 +2041,28 @@ class TrackDownloadManager internal constructor(
                         Fmp4IndexBuilder.finalizeFmp4(currentAudioFile, durationMs)
                     }
 
-                    // 5. Transfer tagged file to public storage / MediaStore
+                    // 5. Replacement passes have opposite quality gates. An
+                    // upgrade must never silently shrink quality; a shrink
+                    // must never delete the old file for a same-or-larger
+                    // replacement (the storage saving has to be real).
+                    if ((forceUpgrade || forceReplace) && existing != null) {
+                        val newRank = qualityRankForTrack(formatBadge, isLossless, null, "x.$extension")
+                        val oldRank = qualityRankOf(existing)
+                        if (forceReplace) {
+                            val oldBytes = existing.fileSizeBytes.takeIf { it > 0L }
+                                ?: runCatching { File(existing.filePath).length() }.getOrDefault(0L)
+                            val newBytes = currentAudioFile.length()
+                            if (newRank >= oldRank || (oldBytes > 0L && newBytes >= oldBytes)) {
+                                throw IOException(
+                                    "Kept existing ${existing.formatBadge}; no smaller version available ($formatBadge)",
+                                )
+                            }
+                        } else if (newRank < oldRank) {
+                            throw IOException("Kept existing ${existing.formatBadge}; no higher quality available ($formatBadge)")
+                        }
+                    }
+
+                    // 6. Transfer tagged file to public storage / MediaStore
                     val dirName = sanitizeDownloadFolderName(misc.downloadFolder)
                     val subpath = downloadSubpath(
                         artist = finalArtist,
@@ -1861,40 +2151,17 @@ class TrackDownloadManager internal constructor(
                     bytesReadTotal = bytesReadTotal,
                     totalBytesRecorded = totalBytesRecorded,
                     notifId = notifId,
+                    resolvedYtVideoId = resolvedYtVideoId,
+                    forceUpgrade = forceUpgrade,
+                    forceReplace = forceReplace,
+                    existing = existing,
+                    bitrateKbps = measuredBitrateKbps,
+                    spectralCutoffHz = measuredCutoffHz,
+                    pcmFingerprint = pcmFingerprintEncoded,
                 )
-                if (isBestAvailableRequested && resolvedQualityTier != null && resolvedQualityTier != LosslessMusicApi.QUALITY_MAX_HI_RES) {
-                    _qualityNotices.tryEmit("$finalTitle: downloaded best available ($formatBadge)")
-                } else if (isBestAvailableRequested && !isLossless && !isYouTubeRequested) {
-                    _qualityNotices.tryEmit("$finalTitle: fell back to $formatBadge")
-                }
-                val redownloadBaseline = pendingRedownloadBaselines.remove(key)
-                if ((misc.autoCheckFlacQuality || redownloadBaseline != null) &&
-                    isLossless &&
-                    finalPath.endsWith(".flac", ignoreCase = true)
-                ) {
-                    applicationScope.launch(Dispatchers.IO) {
-                        val report = FlacQualityChecker.analyzeFile(context, finalKey, finalPath, uri?.toString())
-                        flacQualityCheckStore?.saveReport(
-                            report = report,
-                            previousRedownloadHash = redownloadBaseline?.first,
-                        )
-                        if (redownloadBaseline != null) {
-                            if (RedownloadLoopGuard.isSameSourceFileAfterRedownload(
-                                    previousHash = redownloadBaseline.first,
-                                    previousCutoffKhz = redownloadBaseline.second,
-                                    newReport = report,
-                                )
-                            ) {
-                                _qualityNotices.tryEmit("$finalTitle: source only provides the same file (${report.badgeLabel()})")
-                            } else if (report.verdict == FlacVerdict.VERIFIED_LOSSLESS) {
-                                _qualityNotices.tryEmit("$finalTitle: redownload verified lossless")
-                            }
-                        }
-                    }
-                }
             } catch (cancelled: CancellationException) {
                 // Cancelled by user — clean up partial file
-                destinationUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                destinationUri?.let { runCatching { deleteContentUriIfRecorded(it.toString()) } }
                 destinationFile?.let { runCatching { if (it.exists()) it.delete() } }
                 notificationManager?.cancel(notifId)
                 _downloads.update { it - key }
@@ -1903,7 +2170,7 @@ class TrackDownloadManager internal constructor(
                 // to escape as an uncaught Error and kill the whole process.
                 // Fail just this download instead so the app survives.
                 android.util.Log.e("TrackDownloadManager", "Out of memory downloading $title", oom)
-                destinationUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                destinationUri?.let { runCatching { deleteContentUriIfRecorded(it.toString()) } }
                 destinationFile?.let { runCatching { if (it.exists()) it.delete() } }
                 updateProgress(
                     DownloadProgress(
@@ -1918,7 +2185,7 @@ class TrackDownloadManager internal constructor(
                 }
             } catch (error: Throwable) {
                 if (error is VirtualMachineError) throw error
-                destinationUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                destinationUri?.let { runCatching { deleteContentUriIfRecorded(it.toString()) } }
                 destinationFile?.let { runCatching { if (it.exists()) it.delete() } }
                 updateProgress(
                     DownloadProgress(
@@ -2097,6 +2364,13 @@ class TrackDownloadManager internal constructor(
         bytesReadTotal: Long,
         totalBytesRecorded: Long,
         notifId: Int,
+        resolvedYtVideoId: String?,
+        forceUpgrade: Boolean,
+        forceReplace: Boolean = false,
+        existing: DownloadedTrackEntity?,
+        bitrateKbps: Int? = null,
+        spectralCutoffHz: Int? = null,
+        pcmFingerprint: String? = null,
     ) {
         ensureDownloadStillAllowed()
         var lrcPath: String? = null
@@ -2123,7 +2397,10 @@ class TrackDownloadManager internal constructor(
             fileSizeBytes = fileSizeBytes,
             formatBadge = formatBadge,
             durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
             isLossless = isLossless,
+            spectralCutoffHz = spectralCutoffHz,
+            pcmFingerprint = pcmFingerprint,
             hasLyrics = hasLyrics,
             syncedLyrics = syncedLyrics,
             plainLyrics = plainLyrics,
@@ -2132,6 +2409,25 @@ class TrackDownloadManager internal constructor(
         )
         downloadedTrackDao.insert(entity)
         unhideFromHistory(entity)
+        // Final-file integrity record (feature 9): per-part hashes of the
+        // tagged file as saved, so later verification can name corrupt ranges.
+        if (QualityRuntime.current.partManifest) {
+            runCatching {
+                val finalFile = File(finalPath)
+                if (finalFile.isFile) {
+                    val manifest = PartManifest.buildFromFile(finalFile, 4L * 1024 * 1024)
+                    if (manifest != null) {
+                        val dir = File(context.filesDir, "part-manifests")
+                        dir.mkdirs()
+                        File(dir, "$finalKey.sha256").writeText(manifest.serialize())
+                    }
+                }
+            }
+        }
+        cacheCanvasForDownload(finalTitle, finalArtist, resolvedAlbum, resolvedYtVideoId)
+        if ((forceUpgrade || forceReplace) && existing != null) {
+            cleanupSupersededTrackAfterReplace(existing, entity)
+        }
 
         val drm = moduleDescriptor?.drm
         if (moduleDescriptor != null && drm != null && transcodedFlac == null && !moduleClear) {
@@ -2353,6 +2649,11 @@ class TrackDownloadManager internal constructor(
                                 formatBadge = formatBadge,
                             ),
                         )
+                        if (progress == 100 && ::dataUsageRecorder.isInitialized) {
+                            applicationScope.launch(Dispatchers.IO) {
+                                runCatching { dataUsageRecorder.recordDownloadedBytes(downloadedBytes) }
+                            }
+                        }
                         if (progress == 100 || now - lastNotifTime >= 250L) {
                             lastNotifTime = now
                             runCatching {
@@ -2385,6 +2686,277 @@ class TrackDownloadManager internal constructor(
 
     internal fun updateProgress(progress: DownloadProgress) {
         _downloads.update { it + (progress.key to progress) }
+    }
+
+    /**
+     * Checks whether a downloaded track is blank, HTML-corrupt, container-broken,
+     * truncated, or fake-lossless and queues a native repair re-download if the
+     * user enabled [MiscSettings.autoRepairCorruptDownloads] and connectivity is up.
+     */
+    suspend fun autoRepairIfNeeded(track: DownloadedTrackEntity): Boolean = withContext(Dispatchers.IO) {
+        val enabled = runCatching { settingsPreferences.settings.first().autoRepairCorruptDownloads }.getOrDefault(false)
+        if (!enabled) return@withContext false
+        repairIfBrokenLocked(track)
+    }
+
+    /**
+     * Debounced background integrity sweep invoked after storage sync finishes.
+     */
+    fun scheduleAutoRepairScan(tracks: List<DownloadedTrackEntity>) {
+        if (tracks.isEmpty() || downloadsWiping) return
+        val now = System.currentTimeMillis()
+        val prev = lastAutoRepairScanMs.get()
+        if (now - prev < AUTO_REPAIR_SCAN_COOLDOWN_MS) return
+        if (!lastAutoRepairScanMs.compareAndSet(prev, now)) return
+        applicationScope.launch(Dispatchers.IO) {
+            val enabled = runCatching { settingsPreferences.settings.first().autoRepairCorruptDownloads }.getOrDefault(false)
+            if (!enabled) return@launch
+            scanTracksForRepair(tracks)
+        }
+    }
+
+    /**
+     * Manual Downloads-screen scan that checks all local tracks for blank,
+     * corrupt, truncated, or fake-lossless files and queues repairs immediately.
+     */
+    suspend fun scanAndRepairCorruptDownloads(): Int = withContext(Dispatchers.IO) {
+        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+        scanTracksForRepair(tracks)
+    }
+
+    /**
+     * Performs a deep mid-track spectral probe on lossless downloads to catch
+     * upsampled MP3-to-FLAC transcodes with brick-wall cutoffs <= 16 kHz.
+     */
+    suspend fun scanLibrarySpectralFakeLossless(autoRepair: Boolean = false): Int = withContext(Dispatchers.IO) {
+        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+            .filter { it.isLossless }
+        var flagged = 0
+        for (track in tracks) {
+            if (downloadsWiping) break
+            val target = track.mediaStoreUri?.takeIf(String::isNotBlank) ?: track.filePath
+            if (target.isBlank()) continue
+            val spectral = com.lastwave.app.playback.SpectralCutoffAnalyzer.probeTrackFile(context, target) ?: continue
+            if (spectral.isLikelyUpsampledTranscode) {
+                flagged++
+                val action = if (autoRepair && isOnlineForAutoRepair() && !downloadsWiping) {
+                    repairDownloadedTrack(track = track, strictQuality = true)
+                    "Flagged ${spectral.estimatedCutoffHz} Hz cutoff -> Repair queued"
+                } else {
+                    "Flagged ${spectral.estimatedCutoffHz} Hz ultrasonic cutoff"
+                }
+                RepairHistoryStore.record(
+                    context = context,
+                    title = track.title,
+                    artist = track.artist,
+                    issue = AudioIntegrityIssue.UPSAMPLED_FAKE_LOSSLESS.name,
+                    action = action,
+                )
+            }
+        }
+        flagged
+    }
+
+    /**
+     * Offline BS.1770 integrated LUFS + true-peak scanner for untagged downloads.
+     */
+    suspend fun scanLibraryLoudness(
+        onProgress: (scanned: Int, total: Int) -> Unit = { _, _ -> },
+    ): Int = withContext(Dispatchers.IO) {
+        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+        com.lastwave.app.playback.OfflineLoudnessScanner.scanMissingDownloads(context, tracks, onProgress)
+    }
+
+    /**
+     * Corrupt part indices of a downloaded file against its recorded
+     * per-part manifest (feature 9), or null when no manifest/file exists.
+     */
+    suspend fun verifyDownloadParts(track: DownloadedTrackEntity): List<Int>? = withContext(Dispatchers.IO) {
+        val manifestFile = File(File(context.filesDir, "part-manifests"), "${track.trackKey}.sha256")
+        if (!manifestFile.isFile) return@withContext null
+        val manifest = PartManifest.parse(runCatching { manifestFile.readText() }.getOrNull() ?: return@withContext null)
+            ?: return@withContext null
+        val file = File(track.filePath)
+        if (!file.isFile) return@withContext null
+        manifest.corruptRangesInFile(file)
+    }
+
+    /**
+     * Self-healing backfill (feature 14): downloads missing lyrics or artwork
+     * get them fetched and tags re-embedded, on the caller's schedule
+     * (the Wi-Fi-only worker). Returns how many tracks were healed.
+     * Tag presence is not stored on the row, so every candidate is re-tagged
+     * with its (possibly refreshed) metadata — embedding is idempotent.
+     */
+    suspend fun healMissingTagsLyrics(maxTracks: Int = 25): Int = withContext(Dispatchers.IO) {
+        if (!isOnlineForAutoRepair() || downloadsWiping) return@withContext 0
+        val tracks = runCatching { downloadedTrackDao.getAllList() }.getOrDefault(emptyList())
+        val snapshots = tracks.map { row ->
+            com.lastwave.app.data.quality.HealSnapshot(
+                trackKey = row.trackKey,
+                title = row.title,
+                artist = row.artist,
+                hasTags = true, // not stored; re-embed below covers it
+                hasArtwork = !row.artworkUrl.isNullOrBlank(),
+                hasLyrics = row.hasLyrics,
+            )
+        }
+        val candidates = com.lastwave.app.data.quality.DownloadTruth.healCandidates(snapshots)
+            .take(maxTracks.coerceAtLeast(0))
+        val misc = runCatching { settingsPreferences.settings.first() }.getOrNull()
+        var healed = 0
+        for (candidate in candidates) {
+            if (downloadsWiping || !isOnlineForAutoRepair()) break
+            val row = tracks.firstOrNull { it.trackKey == candidate.trackKey } ?: continue
+            val file = File(row.filePath)
+            if (!file.isFile) continue
+            var syncedLyrics = row.syncedLyrics
+            var plainLyrics = row.plainLyrics
+            var hasLyrics = row.hasLyrics
+            if (candidate.needsLyrics) {
+                val record = runCatching {
+                    lyricsRepository.getLyrics(
+                        title = row.title,
+                        artist = row.artist,
+                        album = row.album.takeIf(String::isNotBlank),
+                        durationSeconds = (row.durationMs / 1000).toInt().takeIf { it > 0 },
+                    )
+                }.getOrNull()
+                if (record is LyricsResult.Success) {
+                    syncedLyrics = record.lines.takeIf { record.isSynced && it.isNotEmpty() }
+                        ?.joinToString("\n") { line ->
+                            val timeMs = line.timeMs.coerceAtLeast(0L)
+                            String.format(
+                                java.util.Locale.ROOT,
+                                "[%02d:%02d.%02d]%s",
+                                timeMs / 60_000,
+                                timeMs / 1_000 % 60,
+                                timeMs / 10 % 100,
+                                line.text,
+                            )
+                        }
+                    plainLyrics = record.plainLyrics?.takeIf(String::isNotBlank)
+                        ?: record.lines.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.text }
+                    hasLyrics = !(syncedLyrics.isNullOrBlank() && plainLyrics.isNullOrBlank())
+                }
+            }
+            val artworkUrl = row.artworkUrl ?: extractYouTubeIdFromUrlOrPath(row.filePath)
+                ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+            val embedded = runCatching {
+                audioTagWriter.embedMetadata(
+                    audioFile = file,
+                    title = row.title,
+                    artist = row.artist,
+                    album = row.album.takeIf(String::isNotBlank),
+                    artworkUrl = artworkUrl,
+                    artworkFallbackUrl = null,
+                    lyrics = syncedLyrics ?: plainLyrics ?: row.syncedLyrics ?: row.plainLyrics,
+                    year = null,
+                )
+            }.getOrDefault(false)
+            var lrcPath = row.lrcFilePath
+            val lyricsText = syncedLyrics ?: plainLyrics
+            if (!lyricsText.isNullOrBlank() && misc != null) {
+                val lrcFilename = sanitizeFilename("${row.artist} - ${row.title}") + ".lrc"
+                val dirName = sanitizeDownloadFolderName(misc.downloadFolder)
+                val subpath = downloadSubpath(
+                    artist = row.artist,
+                    album = row.album,
+                    year = null,
+                    structure = misc.downloadStructure,
+                    useAlbumArtist = misc.useAlbumArtistForFolders,
+                    primaryOnly = misc.primaryArtistOnly,
+                )
+                lrcPath = writePublicCompanionFile(
+                    lrcFilename, lyricsText, "text/plain", dirName, subpath,
+                    SafTreeFiles.parseTreeUri(misc.downloadTreeUri),
+                ) ?: lrcPath
+            }
+            if (embedded || hasLyrics || artworkUrl != null) {
+                runCatching {
+                    downloadedTrackDao.insert(
+                        row.copy(
+                            hasLyrics = hasLyrics || row.hasLyrics,
+                            syncedLyrics = syncedLyrics ?: row.syncedLyrics,
+                            plainLyrics = plainLyrics ?: row.plainLyrics,
+                            lrcFilePath = lrcPath,
+                            artworkUrl = artworkUrl ?: row.artworkUrl,
+                        )
+                    )
+                }
+                healed++
+            }
+        }
+        healed
+    }
+
+    private suspend fun scanTracksForRepair(tracks: List<DownloadedTrackEntity>): Int {
+        if (!isOnlineForAutoRepair() || downloadsWiping) return 0
+        var queued = 0
+        for (track in tracks) {
+            if (downloadsWiping) break
+            if (repairIfBrokenLocked(track)) queued++
+        }
+        return queued
+    }
+
+    private fun repairIfBrokenLocked(track: DownloadedTrackEntity): Boolean {
+        if (downloadsWiping || !isOnlineForAutoRepair()) return false
+        val key = track.trackKey.ifBlank { makeDownloadKey(track.title, track.artist) }
+        if (key in activeKeys) return false
+        val now = System.currentTimeMillis()
+        val lastAttempt = recentAutoRepairMs[key] ?: 0L
+        if (now - lastAttempt < AUTO_REPAIR_TRACK_COOLDOWN_MS) return false
+
+        val target = track.mediaStoreUri?.takeIf(String::isNotBlank) ?: track.filePath
+        val issue = if (target.isBlank()) {
+            AudioIntegrityIssue.EMPTY_OR_MISSING
+        } else {
+            AudioHeaderInspector.diagnoseAudioFile(
+                context = context,
+                targetUrl = target,
+                expectedLossless = track.isLossless,
+                expectedDurationMs = track.durationMs,
+            )
+        }
+        if (issue == AudioIntegrityIssue.NONE) return false
+
+        if (recentAutoRepairMs.size > 500) recentAutoRepairMs.clear()
+        recentAutoRepairMs[key] = now
+        android.util.Log.w(
+            "TrackDownloadManager",
+            "Detected $issue for '${track.artist} - ${track.title}' ($target); queueing native repair",
+        )
+        repairDownloadedTrack(
+            track = track,
+            strictQuality = issue == AudioIntegrityIssue.FAKE_LOSSLESS ||
+                issue == AudioIntegrityIssue.UPSAMPLED_FAKE_LOSSLESS,
+        )
+        applicationScope.launch(Dispatchers.IO) {
+            RepairHistoryStore.record(
+                context = context,
+                title = track.title,
+                artist = track.artist,
+                issue = issue.name,
+                action = "Native repair queued",
+            )
+        }
+        return true
+    }
+
+    private fun isOnlineForAutoRepair(): Boolean {
+        val cm = runCatching {
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull() ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } else {
+            @Suppress("DEPRECATION")
+            cm.activeNetworkInfo?.isConnected == true
+        }
     }
 
     sealed interface DeleteDownloadResult {

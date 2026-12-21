@@ -4,7 +4,6 @@ package com.lastwave.app.ui.settings
 
 import com.lastwave.app.R
 import com.lastwave.app.ui.common.PredictiveBackScreen
-import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -43,23 +42,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
@@ -85,11 +86,15 @@ import androidx.compose.material3.TextButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 
 import androidx.compose.ui.Modifier
@@ -159,71 +164,12 @@ fun DownloadsScreen(
     val useAlbumArtistForFolders by viewModel.useAlbumArtistForFolders.collectAsStateWithLifecycle()
     val primaryArtistOnly by viewModel.primaryArtistOnly.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val flacQualityChecks by viewModel.flacQualityChecks.collectAsStateWithLifecycle()
-    var trackToRedownload by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
-    var upgradeCandidates by remember { mutableStateOf<List<com.lastwave.app.data.download.UpgradeCandidate>?>(null) }
-    val upgradeScope = androidx.compose.runtime.rememberCoroutineScope()
-    LaunchedEffect(viewModel) {
-        viewModel.qualityNotices.collect { msg ->
-            android.widget.Toast.makeText(textContext, msg, android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
-    if (upgradeCandidates != null) {
-        val candidates = upgradeCandidates!!
-        AlertDialog(
-            onDismissRequest = { upgradeCandidates = null },
-            title = { Text("Upgrade ${candidates.size} track(s) to lossless?") },
-            text = {
-                Text(
-                    if (candidates.isEmpty()) {
-                        "All eligible downloads are already lossless or recently checked."
-                    } else {
-                        "Existing files will be safely backed up before upgrading up to ${candidates.size} track(s)."
-                    },
-                )
-            },
-            confirmButton = {
-                if (candidates.isNotEmpty()) {
-                    TextButton(
-                        onClick = {
-                            viewModel.queueLosslessUpgrades(candidates)
-                            upgradeCandidates = null
-                        },
-                    ) {
-                        Text("Upgrade")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { upgradeCandidates = null }) {
-                    Text(if (candidates.isEmpty()) "OK" else stringResource(R.string.common_cancel))
-                }
-            },
-        )
-    }
-    if (trackToRedownload != null) {
-        val target = trackToRedownload!!
-        AlertDialog(
-            onDismissRequest = { trackToRedownload = null },
-            title = { Text("Redownload FLAC?") },
-            text = { Text("This will replace the local file for \"${target.title}\" and re-check its lossless quality.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.redownloadFlacTrack(target)
-                        trackToRedownload = null
-                    },
-                ) {
-                    Text("Redownload")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { trackToRedownload = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-        )
-    }
+    val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
+    val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
+    val repairHistory by viewModel.repairHistory.collectAsStateWithLifecycle()
+    val lufsCacheCount by viewModel.loudnessCacheCount.collectAsStateWithLifecycle()
+    val spectralScanRunning by viewModel.spectralScanRunning.collectAsStateWithLifecycle()
+    val loudnessScanProgress by viewModel.loudnessScanProgress.collectAsStateWithLifecycle()
     val activeDownloads = activeDownloadsMap.values.filter { !it.isFinished && it.error == null }
 
     val haptic = LocalHapticFeedback.current
@@ -246,12 +192,117 @@ fun DownloadsScreen(
     var showClearAllConfirm by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var trackToDelete by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var showBulkUpgradeDialog by remember { mutableStateOf(false) }
+    var showBulkDowngradeDialog by remember { mutableStateOf(false) }
+    var trackToChangeQuality by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var trackToRepair by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    var showCleanupDialog by remember { mutableStateOf(false) }
+    var showIntegrityDialog by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var showFolderDialog by remember { mutableStateOf(false) }
     var showOrganizationDialog by remember { mutableStateOf(false) }
     var showLocationDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.refreshAudioPermission()
+        if (granted) {
+            viewModel.syncStorageDownloads(notifyResult = true)
+        }
+    }
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.syncStorageDownloads(notifyResult = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.syncEvents.collect { importedCount ->
+            val msg = if (importedCount > 0) {
+                context.getString(R.string.dl_sync_imported, importedCount)
+            } else {
+                context.getString(R.string.dl_sync_up_to_date)
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.upgradeEvents.collect { queuedCount ->
+            val msg = if (queuedCount > 0) {
+                context.getString(R.string.dl_upgrade_queued, queuedCount)
+            } else {
+                context.getString(R.string.dl_upgrade_none_eligible)
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.downgradeEvents.collect { queuedCount ->
+            val msg = if (queuedCount > 0) {
+                context.getString(R.string.dl_downgrade_queued, queuedCount)
+            } else {
+                context.getString(R.string.dl_downgrade_none_eligible)
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.fileSwitchEvents.collect { ok ->
+            val msg = if (ok) R.string.dl_file_switched else R.string.dl_file_switch_failed
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.fileDeleteEvents.collect { result ->
+            val msg = when (result) {
+                com.lastwave.app.data.download.UnwantedFileDeleteResult.Deleted ->
+                    R.string.dl_file_deleted
+                com.lastwave.app.data.download.UnwantedFileDeleteResult.Failed ->
+                    R.string.dl_file_delete_failed
+                com.lastwave.app.data.download.UnwantedFileDeleteResult.NeedsConsent ->
+                    null
+            }
+            if (msg != null) {
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.repairScanEvents.collect { queuedCount ->
+            val msg = if (queuedCount > 0) {
+                "Queued $queuedCount corrupt/fake-lossless file(s) for repair"
+            } else {
+                "All downloaded audio files verified healthy"
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.spectralScanEvents.collect { flaggedCount ->
+            val msg = if (flaggedCount > 0) {
+                "Spectral check flagged $flaggedCount upsampled fake-lossless track(s)"
+            } else {
+                "Spectral verification passed across lossless tracks"
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.loudnessScanEvents.collect { count ->
+            android.widget.Toast.makeText(
+                context,
+                "Measured BS.1770 LUFS for $count untagged track(s)",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    val cleanupCandidates by viewModel.cleanupCandidates.collectAsStateWithLifecycle()
     val downloadTreeUri by viewModel.downloadTreeUri.collectAsStateWithLifecycle()
     val hasCustomLocation = downloadTreeUri.isNotBlank()
     // Human-readable custom label; null when on the default location or the
@@ -271,31 +322,52 @@ fun DownloadsScreen(
         }
 
     // Files saved by another install or build of the app need the user's OK
-    // before Android lets us delete them.
-    var trackAwaitingDeleteConsent by remember { mutableStateOf<DownloadedTrackEntity?>(null) }
+    // before Android lets us delete them. Queue prompts sequentially so concurrent
+    // delete/cleanup events never overwrite each other.
+    var activeConsentEvent by remember { mutableStateOf<DownloadsViewModel.DeleteEvent?>(null) }
+    var pendingConsentQueue by remember { mutableStateOf<List<DownloadsViewModel.DeleteEvent>>(emptyList()) }
+    val deleteFailedMessage = stringResource(R.string.dl_delete_failed)
     val deleteConsentLauncher = rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
-        trackAwaitingDeleteConsent?.let { track ->
-            viewModel.onDeleteConsentResult(track, result.resultCode == android.app.Activity.RESULT_OK)
+        val approved = result.resultCode == android.app.Activity.RESULT_OK
+        when (val current = activeConsentEvent) {
+            is DownloadsViewModel.DeleteEvent.NeedsConsent ->
+                viewModel.onDeleteConsentResult(current.track, approved)
+            is DownloadsViewModel.DeleteEvent.NeedsBulkConsent ->
+                viewModel.onBulkDeleteConsentResult(current.tracks, approved)
+            else -> Unit
         }
-        trackAwaitingDeleteConsent = null
+        activeConsentEvent = null
     }
-    val deleteFailedMessage = stringResource(R.string.dl_delete_failed)
+    LaunchedEffect(activeConsentEvent, pendingConsentQueue) {
+        if (activeConsentEvent == null && pendingConsentQueue.isNotEmpty()) {
+            val next = pendingConsentQueue.first()
+            pendingConsentQueue = pendingConsentQueue.drop(1)
+            val request = when (next) {
+                is DownloadsViewModel.DeleteEvent.NeedsConsent -> next.request
+                is DownloadsViewModel.DeleteEvent.NeedsBulkConsent -> next.request
+                DownloadsViewModel.DeleteEvent.Failed -> null
+            }
+            if (request != null) {
+                activeConsentEvent = next
+                runCatching {
+                    deleteConsentLauncher.launch(
+                        androidx.activity.result.IntentSenderRequest.Builder(request).build(),
+                    )
+                }.onFailure {
+                    activeConsentEvent = null
+                    android.widget.Toast.makeText(context, deleteFailedMessage, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     LaunchedEffect(viewModel) {
         viewModel.deleteEvents.collect { event ->
             when (event) {
-                is DownloadsViewModel.DeleteEvent.NeedsConsent -> {
-                    trackAwaitingDeleteConsent = event.track
-                    runCatching {
-                        deleteConsentLauncher.launch(
-                            androidx.activity.result.IntentSenderRequest.Builder(event.request).build(),
-                        )
-                    }.onFailure {
-                        trackAwaitingDeleteConsent = null
-                        android.widget.Toast.makeText(context, deleteFailedMessage, android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }
+                is DownloadsViewModel.DeleteEvent.NeedsConsent,
+                is DownloadsViewModel.DeleteEvent.NeedsBulkConsent ->
+                    pendingConsentQueue = pendingConsentQueue + event
                 DownloadsViewModel.DeleteEvent.Failed ->
                     android.widget.Toast.makeText(context, deleteFailedMessage, android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -391,14 +463,16 @@ fun DownloadsScreen(
                         Spacer(Modifier.width(6.dp))
                     }
                     Box {
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                showOptionsMenu = true
-                            },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.dl_options_cd))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    showOptionsMenu = true
+                                },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.dl_options_cd))
+                            }
                         }
                         DropdownMenu(
                             expanded = showOptionsMenu,
@@ -430,16 +504,6 @@ fun DownloadsScreen(
                                 },
                                 leadingIcon = { Icon(Icons.Rounded.FormatQuote, contentDescription = null) },
                                 onClick = { viewModel.setDownloadLyrics(!downloadLyrics) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Check for lossless upgrades") },
-                                leadingIcon = { Icon(Icons.Rounded.CloudDownload, contentDescription = null) },
-                                onClick = {
-                                    showOptionsMenu = false
-                                    upgradeScope.launch {
-                                        upgradeCandidates = viewModel.findLosslessUpgradeCandidates()
-                                    }
-                                },
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.dl_open_manager)) },
@@ -523,7 +587,62 @@ fun DownloadsScreen(
                                     showOrganizationDialog = true
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.dl_sync_storage)) },
+                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                onClick = {
+                                    showOptionsMenu = false
+                                    if (hasAudioPermission) {
+                                        viewModel.syncStorageDownloads(notifyResult = true)
+                                    } else {
+                                        audioPermissionLauncher.launch(
+                                            com.lastwave.app.data.download.TrackDownloadManager.getRequiredAudioPermission(),
+                                        )
+                                    }
+                                },
+                            )
                             if (tracks.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Library integrity & LUFS") },
+                                    leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        showIntegrityDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Scan & repair corrupt files") },
+                                    leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        viewModel.scanAndRepairCorruptDownloads()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.dl_upgrade_quality)) },
+                                    leadingIcon = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        showBulkUpgradeDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.dl_downgrade_quality)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        showBulkDowngradeDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.dl_cleanup_downloads)) },
+                                    leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
+                                    onClick = {
+                                        showOptionsMenu = false
+                                        viewModel.loadCleanupCandidates()
+                                        showCleanupDialog = true
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.dl_clear_history_only)) },
                                     leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
@@ -572,6 +691,45 @@ fun DownloadsScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
+                    }
+                }
+            }
+
+            // Audio permission banner (needed on Android 10+ to share Music/LastWave downloads across installs)
+            if (!hasAudioPermission) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.dl_audio_permission_banner, downloadFolder),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                audioPermissionLauncher.launch(
+                                    com.lastwave.app.data.download.TrackDownloadManager.getRequiredAudioPermission(),
+                                )
+                            },
+                        ) {
+                            Text(stringResource(R.string.dl_grant_access))
+                        }
                     }
                 }
             }
@@ -648,13 +806,12 @@ fun DownloadsScreen(
                                     onPlayAll = { shuffled -> viewModel.playTracks(filteredTracks, startShuffled = shuffled) },
                                     onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                                     onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
+                                    onChangeQualityTrack = { trackToChangeQuality = it },
+                                    onRepairTrack = { trackToRepair = it },
                                     onDeleteTrack = { trackToDelete = it },
                                     onCancelDownload = { viewModel.cancelDownload(it) },
                                     onOpenFileManager = { viewModel.openInFileManager() },
                                     onChangeFolder = { showFolderDialog = true },
-                                    flacQualityChecks = flacQualityChecks,
-                                    onCheckFlacQuality = { viewModel.checkFlacQuality(it) },
-                                    onRedownloadFlac = { trackToRedownload = it },
                                 )
                             }
                             DownloadTab.ARTISTS -> {
@@ -740,6 +897,8 @@ fun DownloadsScreen(
                         onPlayAll = { shuffled -> viewModel.playTracks(artistTracks, startShuffled = shuffled) },
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb -> navigateTo(DownloadSubView.AlbumDetail(alb, currentSubView.artistName)) },
+                        onChangeQualityTrack = { trackToChangeQuality = it },
+                        onRepairTrack = { trackToRepair = it },
                         onDeleteTrack = { trackToDelete = it },
                     )
                 }
@@ -771,6 +930,8 @@ fun DownloadsScreen(
                         onPlayAll = { shuffled -> viewModel.playTracks(albumTracks, startShuffled = shuffled) },
                         onSelectArtist = { navigateTo(DownloadSubView.ArtistDetail(it)) },
                         onSelectAlbum = { alb, art -> navigateTo(DownloadSubView.AlbumDetail(alb, art)) },
+                        onChangeQualityTrack = { trackToChangeQuality = it },
+                        onRepairTrack = { trackToRepair = it },
                         onDeleteTrack = { trackToDelete = it },
                     )
                 }
@@ -907,6 +1068,110 @@ fun DownloadsScreen(
             onPrimaryOnlyChange = { viewModel.setPrimaryArtistOnly(it) },
         )
     }
+
+    trackToChangeQuality?.let { track ->
+        ChangeQualityDialog(
+            track = track,
+            loadAlternates = { viewModel.alternateFiles(track) },
+            onDismiss = { trackToChangeQuality = null },
+            onConfirmQuality = { targetQuality ->
+                viewModel.changeTrackQuality(track, targetQuality)
+                trackToChangeQuality = null
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.dl_quality_change_queued, track.title),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onConfirmFile = { file ->
+                viewModel.switchTrackFile(track, file.path)
+                trackToChangeQuality = null
+            },
+            onDeleteFile = { file ->
+                viewModel.deleteAlternateFile(file.path)
+            },
+        )
+    }
+
+    val repairTarget = trackToRepair
+    if (repairTarget != null) {
+        com.lastwave.app.ui.common.LastWaveQualityPickerDialog(
+            title = stringResource(R.string.dl_repair_quality_title),
+            subtitle = repairTarget.title,
+            downloadQuality = downloadQuality,
+            onDismiss = { trackToRepair = null },
+            onSelectQuality = { qualityOverride, strictQuality ->
+                viewModel.repairTrack(
+                    track = repairTarget,
+                    targetQuality = qualityOverride,
+                    strictQuality = strictQuality,
+                )
+                trackToRepair = null
+            },
+        )
+    }
+
+    if (showIntegrityDialog) {
+        DownloadsIntegrityDialog(
+            totalTracks = tracks.size,
+            lufsCachedCount = lufsCacheCount,
+            history = repairHistory,
+            loudnessScanProgress = loudnessScanProgress,
+            spectralScanRunning = spectralScanRunning,
+            onRunHeaderRepairScan = viewModel::scanAndRepairCorruptDownloads,
+            onRunSpectralFakeLosslessScan = { viewModel.scanLibrarySpectralFakeLossless(autoRepair = true) },
+            onRunLoudnessScan = viewModel::scanLibraryLoudness,
+            onClearHistory = viewModel::clearRepairHistory,
+            onDismiss = { showIntegrityDialog = false },
+        )
+    }
+
+    if (showBulkUpgradeDialog) {
+        UpgradeQualityDialog(
+            tracks = tracks,
+            singleTrack = null,
+            defaultQuality = downloadQuality,
+            onDismiss = { showBulkUpgradeDialog = false },
+            onConfirm = { targetQuality, nonLosslessOnly ->
+                viewModel.upgradeAllDownloads(targetQuality, nonLosslessOnly)
+                showBulkUpgradeDialog = false
+            },
+        )
+    }
+
+    if (showBulkDowngradeDialog) {
+        DowngradeQualityDialog(
+            tracks = tracks,
+            singleTrack = null,
+            onDismiss = { showBulkDowngradeDialog = false },
+            onConfirm = { targetQuality ->
+                viewModel.downgradeAllDownloads(targetQuality)
+                showBulkDowngradeDialog = false
+            },
+        )
+    }
+
+    if (showCleanupDialog) {
+        cleanupCandidates?.let { candidates ->
+            CleanupDownloadsDialog(
+                candidates = candidates,
+                onDismiss = { showCleanupDialog = false },
+                onDelete = { selectedTracks, orphanPaths ->
+                    val count = selectedTracks.size + orphanPaths.size
+                    viewModel.deleteCleanup(selectedTracks, orphanPaths)
+                    showCleanupDialog = false
+                    if (count > 0) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.dl_cleanup_deleted, count),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            )
+        }
+    }
+
 }
 }
 

@@ -6,7 +6,13 @@ import android.net.Uri
 import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lastwave.app.data.download.AlternateDownloadFile
+import com.lastwave.app.data.download.CleanupCandidates
 import com.lastwave.app.data.download.TrackDownloadManager
+import com.lastwave.app.data.download.UnwantedFileDeleteResult
+import com.lastwave.app.data.download.canDowngradeTrack
+import com.lastwave.app.data.download.canUpgradeTrack
+import com.lastwave.app.data.download.hasStoragePermission
 import com.lastwave.app.data.local.db.DownloadedTrackDao
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
 import com.lastwave.app.data.network.NetworkMonitor
@@ -18,8 +24,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -117,7 +125,6 @@ class DownloadsViewModel @Inject constructor(
     private val musicPlayer: MusicPlayer,
     private val settingsPreferences: com.lastwave.app.data.local.SettingsPreferences,
     private val networkMonitor: NetworkMonitor,
-    private val flacQualityCheckStore: com.lastwave.app.data.download.FlacQualityCheckStore,
 ) : ViewModel() {
 
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
@@ -126,51 +133,61 @@ class DownloadsViewModel @Inject constructor(
         /** Android needs the user to approve deleting a file the app doesn't own. */
         class NeedsConsent(val track: DownloadedTrackEntity, val request: android.content.IntentSender) : DeleteEvent
 
+        /** Android needs the user to approve deleting a batch of unowned files. */
+        class NeedsBulkConsent(val tracks: List<DownloadedTrackEntity>, val request: android.content.IntentSender) : DeleteEvent
+
         object Failed : DeleteEvent
     }
 
     private val _deleteEvents = MutableSharedFlow<DeleteEvent>(extraBufferCapacity = 4)
     val deleteEvents: SharedFlow<DeleteEvent> = _deleteEvents.asSharedFlow()
 
-    private val _localNotices = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val qualityNotices: Flow<String> = kotlinx.coroutines.flow.merge(downloadManager.qualityNotices, _localNotices)
+    private val _hasAudioPermission = MutableStateFlow(downloadManager.hasStoragePermission())
+    val hasAudioPermission: StateFlow<Boolean> = _hasAudioPermission.asStateFlow()
 
-    val flacQualityChecks: StateFlow<Map<String, com.lastwave.app.data.download.StoredFlacCheck>> =
-        flacQualityCheckStore.checks.stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5_000),
-            emptyMap(),
-        )
+    private val _syncEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val syncEvents: SharedFlow<Int> = _syncEvents.asSharedFlow()
 
-    fun checkFlacQuality(track: DownloadedTrackEntity) {
-        viewModelScope.launch {
-            val report = downloadManager.checkFlacQuality(track)
-            _localNotices.tryEmit("${track.title}: ${report.badgeLabel()}")
-        }
-    }
+    private val _upgradeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val upgradeEvents: SharedFlow<Int> = _upgradeEvents.asSharedFlow()
 
-    fun redownloadFlacTrack(track: DownloadedTrackEntity) {
-        viewModelScope.launch {
-            downloadManager.redownloadFlacTrack(track)
-            _localNotices.tryEmit("Redownloading ${track.title}…")
-        }
-    }
+    private val _downgradeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val downgradeEvents: SharedFlow<Int> = _downgradeEvents.asSharedFlow()
 
-    suspend fun findLosslessUpgradeCandidates(): List<com.lastwave.app.data.download.UpgradeCandidate> =
-        downloadManager.findLosslessUpgradeCandidates()
+    private val _fileSwitchEvents = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
+    val fileSwitchEvents: SharedFlow<Boolean> = _fileSwitchEvents.asSharedFlow()
 
-    fun queueLosslessUpgrades(candidates: List<com.lastwave.app.data.download.UpgradeCandidate>) {
-        if (candidates.isEmpty()) return
-        viewModelScope.launch {
-            var queued = 0
-            for (candidate in candidates) {
-                if (downloadManager.upgradeTrackWithBackup(candidate)) {
-                    queued++
-                }
-            }
-            _localNotices.tryEmit("Queued $queued lossless upgrade(s)")
-        }
-    }
+    private val _fileDeleteEvents = MutableSharedFlow<UnwantedFileDeleteResult>(extraBufferCapacity = 4)
+    val fileDeleteEvents: SharedFlow<UnwantedFileDeleteResult> = _fileDeleteEvents.asSharedFlow()
+
+    private val _repairScanEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val repairScanEvents: SharedFlow<Int> = _repairScanEvents.asSharedFlow()
+
+    private val _spectralScanRunning = MutableStateFlow(false)
+    val spectralScanRunning: StateFlow<Boolean> = _spectralScanRunning.asStateFlow()
+
+    private val _spectralScanEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val spectralScanEvents: SharedFlow<Int> = _spectralScanEvents.asSharedFlow()
+
+    private val _loudnessScanProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val loudnessScanProgress: StateFlow<Pair<Int, Int>?> = _loudnessScanProgress.asStateFlow()
+
+    private val _loudnessScanEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val loudnessScanEvents: SharedFlow<Int> = _loudnessScanEvents.asSharedFlow()
+
+    val repairHistory: StateFlow<List<com.lastwave.app.data.download.RepairHistoryEntry>> =
+        com.lastwave.app.data.download.RepairHistoryStore.entriesFlow(context)
+            .withDownloadsFallback(emptyList())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val loudnessCacheCount: StateFlow<Int> =
+        com.lastwave.app.playback.LoudnessCacheStore.entriesFlow(context)
+            .withDownloadsFallback(emptyMap())
+            .map { it.size }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    private val _cleanupCandidates = MutableStateFlow<CleanupCandidates?>(null)
+    val cleanupCandidates: StateFlow<CleanupCandidates?> = _cleanupCandidates.asStateFlow()
 
     val downloadedTracks: StateFlow<List<DownloadedTrackEntity>> =
         downloadedTrackDao.getAll().withDownloadsFallback(emptyList()).stateIn(
@@ -419,10 +436,186 @@ class DownloadsViewModel @Inject constructor(
         }
     }
 
+    val downloadQuality: StateFlow<Int> =
+        settingsPreferences.settings
+            .map { it.downloadQuality }
+            .withDownloadsFallback(com.lastwave.app.data.lossless.LosslessMusicApi.QUALITY_MAX_HI_RES)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                com.lastwave.app.data.lossless.LosslessMusicApi.QUALITY_MAX_HI_RES,
+            )
+
     init {
+        syncStorageDownloads(notifyResult = false)
+        viewModelScope.launch {
+            downloadManager.upgradeConsentEvents.collect { (oldTrack, sender) ->
+                _deleteEvents.emit(DeleteEvent.NeedsConsent(oldTrack, sender))
+            }
+        }
+    }
+
+    fun upgradeTrack(
+        track: DownloadedTrackEntity,
+        targetQuality: Int?,
+        strictQuality: Boolean = false,
+    ) {
+        downloadManager.upgradeTrack(
+            track = track,
+            targetQuality = targetQuality,
+            strictQuality = strictQuality,
+        )
+    }
+
+    fun repairTrack(
+        track: DownloadedTrackEntity,
+        targetQuality: Int? = null,
+        strictQuality: Boolean = false,
+    ) {
+        downloadManager.repairDownloadedTrack(
+            track = track,
+            qualityOverride = targetQuality,
+            strictQuality = strictQuality,
+        )
+    }
+
+    fun upgradeAllDownloads(targetQuality: Int, nonLosslessOnly: Boolean) {
+        val currentTracks = downloadedTracks.value
+        val count = downloadManager.upgradeDownloads(currentTracks, targetQuality, nonLosslessOnly)
+        _upgradeEvents.tryEmit(count)
+    }
+
+    fun downgradeTrack(track: DownloadedTrackEntity, targetQuality: Int) {
+        downloadManager.downgradeTrack(track, targetQuality)
+    }
+
+    fun downgradeAllDownloads(targetQuality: Int) {
+        val count = downloadManager.downgradeDownloads(downloadedTracks.value, targetQuality)
+        _downgradeEvents.tryEmit(count)
+    }
+
+    /** One quality picker for a single song: routes to the upgrade or shrink
+     *  replacement pass depending on which side of the current tier it is. */
+    fun changeTrackQuality(track: DownloadedTrackEntity, targetQuality: Int) {
+        when {
+            canDowngradeTrack(track, targetQuality) -> downgradeTrack(track, targetQuality)
+            canUpgradeTrack(track, targetQuality) -> upgradeTrack(track, targetQuality)
+        }
+    }
+
+    suspend fun alternateFiles(track: DownloadedTrackEntity): List<AlternateDownloadFile> =
+        downloadManager.alternateFilesForTrack(track)
+
+    fun switchTrackFile(track: DownloadedTrackEntity, path: String) {
+        viewModelScope.launch {
+            val ok = runCatching { downloadManager.switchTrackToFile(track, path) }
+                .getOrDefault(false)
+            _fileSwitchEvents.tryEmit(ok)
+        }
+    }
+
+    fun deleteAlternateFile(path: String) {
+        viewModelScope.launch {
+            val result = runCatching { downloadManager.deleteAlternateFile(path) }
+                .getOrDefault(UnwantedFileDeleteResult.Failed)
+            _fileDeleteEvents.tryEmit(result)
+        }
+    }
+
+    fun loadCleanupCandidates() {
+        viewModelScope.launch {
+            _cleanupCandidates.value = runCatching { downloadManager.cleanupCandidates() }.getOrNull()
+        }
+    }
+
+    fun deleteCleanup(tracksToDelete: List<DownloadedTrackEntity>, orphanPaths: List<String>) {
+        _cleanupCandidates.value = null
+        launchDownloadAction("delete leftover download files") {
+            val pendingConsent = mutableListOf<DownloadedTrackEntity>()
+            var anyHardFailure = false
+            for (track in tracksToDelete) {
+                when (downloadManager.deleteDownloadedTrack(track)) {
+                    TrackDownloadManager.DeleteDownloadResult.Deleted -> Unit
+                    is TrackDownloadManager.DeleteDownloadResult.NeedsUserConsent -> pendingConsent += track
+                    TrackDownloadManager.DeleteDownloadResult.Failed -> anyHardFailure = true
+                }
+            }
+            for (path in orphanPaths.distinct()) {
+                if (!downloadManager.deleteFileDirectly(path)) {
+                    pendingConsent += DownloadedTrackEntity(
+                        id = -1L,
+                        trackKey = "",
+                        title = java.io.File(path).nameWithoutExtension,
+                        artist = "",
+                        filePath = path,
+                    )
+                }
+            }
+            if (pendingConsent.isNotEmpty()) {
+                val request = downloadManager.consentDeleteRequestFor(pendingConsent)
+                if (request != null) {
+                    _deleteEvents.emit(DeleteEvent.NeedsBulkConsent(pendingConsent, request))
+                } else {
+                    _deleteEvents.emit(DeleteEvent.Failed)
+                }
+            } else if (anyHardFailure) {
+                _deleteEvents.emit(DeleteEvent.Failed)
+            }
+        }
+    }
+
+    fun refreshAudioPermission() {
+        _hasAudioPermission.value = downloadManager.hasStoragePermission()
+    }
+
+    fun syncStorageDownloads(notifyResult: Boolean = false) {
+        _hasAudioPermission.value = downloadManager.hasStoragePermission()
         launchDownloadAction("sync downloads from storage") {
             downloadManager.restoreDownloadsAfterReinstall()
-            downloadManager.syncDownloadsFromStorage()
+            val imported = downloadManager.syncDownloadsFromStorageWithCount()
+            if (notifyResult) {
+                _syncEvents.emit(imported)
+            }
+        }
+    }
+
+    fun scanAndRepairCorruptDownloads() {
+        launchDownloadAction("scan and repair corrupt downloads") {
+            val queued = downloadManager.scanAndRepairCorruptDownloads()
+            _repairScanEvents.emit(queued)
+        }
+    }
+
+    fun scanLibrarySpectralFakeLossless(autoRepair: Boolean = true) {
+        if (_spectralScanRunning.value) return
+        launchDownloadAction("spectral fake-lossless scan") {
+            _spectralScanRunning.value = true
+            try {
+                val flagged = downloadManager.scanLibrarySpectralFakeLossless(autoRepair = autoRepair)
+                _spectralScanEvents.emit(flagged)
+            } finally {
+                _spectralScanRunning.value = false
+            }
+        }
+    }
+
+    fun scanLibraryLoudness() {
+        if (_loudnessScanProgress.value != null) return
+        launchDownloadAction("offline library LUFS scan") {
+            try {
+                val scanned = downloadManager.scanLibraryLoudness { done, total ->
+                    _loudnessScanProgress.value = done to total
+                }
+                _loudnessScanEvents.emit(scanned)
+            } finally {
+                _loudnessScanProgress.value = null
+            }
+        }
+    }
+
+    fun clearRepairHistory() {
+        launchDownloadAction("clear repair history") {
+            com.lastwave.app.data.download.RepairHistoryStore.clear(context)
         }
     }
 
@@ -501,6 +694,22 @@ class DownloadsViewModel @Inject constructor(
         }
     }
 
+    fun onBulkDeleteConsentResult(tracks: List<DownloadedTrackEntity>, approved: Boolean) {
+        if (!approved) return
+        launchDownloadAction("finish bulk delete") {
+            val allOk = if (tracks.all { it.id > 0L }) {
+                downloadManager.finishConsentedClearAllDownloads(tracks)
+            } else {
+                var ok = true
+                for (t in tracks) {
+                    if (!downloadManager.finishConsentedDelete(t)) ok = false
+                }
+                ok
+            }
+            if (!allOk) _deleteEvents.emit(DeleteEvent.Failed)
+        }
+    }
+
     fun deleteHistoryRecordOnly(track: DownloadedTrackEntity) {
         launchDownloadAction("delete download history") {
             downloadManager.removeFromHistoryOnly(track)
@@ -509,7 +718,13 @@ class DownloadsViewModel @Inject constructor(
 
     fun clearAll() {
         launchDownloadAction("clear downloads") {
-            downloadManager.clearAllDownloads()
+            when (val result = downloadManager.clearAllDownloadsWithConsent()) {
+                TrackDownloadManager.ClearAllDownloadsResult.Cleared -> Unit
+                is TrackDownloadManager.ClearAllDownloadsResult.NeedsUserConsent ->
+                    _deleteEvents.emit(DeleteEvent.NeedsBulkConsent(result.tracks, result.request))
+                TrackDownloadManager.ClearAllDownloadsResult.Failed ->
+                    _deleteEvents.emit(DeleteEvent.Failed)
+            }
         }
     }
 

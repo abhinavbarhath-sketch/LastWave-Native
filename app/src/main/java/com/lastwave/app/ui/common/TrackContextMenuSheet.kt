@@ -547,3 +547,79 @@ fun TrackContextMenuSheet(
         }
     }
 }
+
+@Composable
+internal fun LastWaveQualityPickerDialog(
+    title: String = stringResource(R.string.download_quality_picker_title),
+    subtitle: String? = null,
+    downloadQuality: Int,
+    onDismiss: () -> Unit,
+    onSelectQuality: (qualityOverride: Int?, strictQuality: Boolean) -> Unit,
+) {
+    val options = listOf(
+        Triple(28, true, stringResource(R.string.menu_quality_atmos)),
+        Triple(27, true, "${stringResource(R.string.menu_quality_hires)} (24/192)"),
+        Triple(7, true, "${stringResource(R.string.menu_quality_hires)} (24/96)"),
+        Triple(6, true, stringResource(R.string.menu_quality_cd)),
+        Triple(5, false, stringResource(R.string.menu_quality_standard)),
+        Triple(-1, false, "${stringResource(R.string.menu_quality_youtube)} Music"),
+        Triple(null, false, stringResource(R.string.download_lastwave_auto)),
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                options.forEach { (q, strict, qLabel) ->
+                    val isCurrentDefault = q != null && q == downloadQuality
+                    Surface(
+                        onClick = { onSelectQuality(q, strict) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isCurrentDefault) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                    ) {
+                        Text(
+                            qLabel,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isCurrentDefault) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+    )
+}

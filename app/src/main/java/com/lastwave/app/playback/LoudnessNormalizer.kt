@@ -28,6 +28,8 @@ private const val KEY_TRACK_GAIN = "REPLAYGAIN_TRACK_GAIN"
 private const val KEY_ALBUM_GAIN = "REPLAYGAIN_ALBUM_GAIN"
 private const val KEY_TRACK_PEAK = "REPLAYGAIN_TRACK_PEAK"
 private const val KEY_ALBUM_PEAK = "REPLAYGAIN_ALBUM_PEAK"
+private const val KEY_R128_TRACK_GAIN = "R128_TRACK_GAIN"
+private const val KEY_R128_ALBUM_GAIN = "R128_ALBUM_GAIN"
 
 /** Target level, in LUFS, normalization aims for. */
 const val LOUDNESS_TARGET_LUFS = -14f
@@ -103,21 +105,40 @@ object LoudnessNormalizer {
     }
 
     /**
+     * Parses an RFC 7845 Opus Q7.8 fixed-point integer gain string (referenced
+     * to -23 LUFS) and aligns it to ReplayGain's -18 LUFS reference (+5 dB).
+     */
+    fun parseR128Q78Db(value: String?): Float? {
+        if (value.isNullOrBlank()) return null
+        val q78 = value.trim().toIntOrNull() ?: return null
+        val db = (q78 / 256f) + 5f
+        if (!db.isFinite() || db < -51f || db > 51f) return null
+        return db
+    }
+
+    /**
      * Parses ReplayGain tags from a plain key/value map (file tags, cached
-     * metadata). Keys match case-insensitively; unknown keys are ignored.
+     * metadata). Keys match case-insensitively (including iTunes freeform keys
+     * such as `----:com.apple.iTunes:replaygain_track_gain`); unknown keys are
+     * ignored. Also parses RFC 7845 `R128_TRACK_GAIN` / `R128_ALBUM_GAIN`.
      */
     fun parseFromMap(tags: Map<String, String>): ReplayGainTags {
         if (tags.isEmpty()) return ReplayGainTags()
         val normalized = HashMap<String, String>(tags.size)
         for ((key, value) in tags) {
             val clean = key.trim().uppercase()
-            if (clean.isNotEmpty() && !normalized.containsKey(clean)) {
-                normalized[clean] = value
+            if (clean.isEmpty()) continue
+            val shortKey = clean.substringAfterLast(':')
+            if (!normalized.containsKey(clean)) normalized[clean] = value
+            if (shortKey != clean && !normalized.containsKey(shortKey)) {
+                normalized[shortKey] = value
             }
         }
         return ReplayGainTags(
-            trackGainDb = parseDbString(normalized[KEY_TRACK_GAIN]),
-            albumGainDb = parseDbString(normalized[KEY_ALBUM_GAIN]),
+            trackGainDb = parseDbString(normalized[KEY_TRACK_GAIN])
+                ?: parseR128Q78Db(normalized[KEY_R128_TRACK_GAIN]),
+            albumGainDb = parseDbString(normalized[KEY_ALBUM_GAIN])
+                ?: parseR128Q78Db(normalized[KEY_R128_ALBUM_GAIN]),
             trackPeak = parsePeakString(normalized[KEY_TRACK_PEAK]),
             albumPeak = parsePeakString(normalized[KEY_ALBUM_PEAK]),
         )
@@ -172,6 +193,7 @@ object LoudnessNormalizer {
         mode: LoudnessMode,
         preampDb: Float = 0f,
         limiterEngaged: Boolean = false,
+        truePeakLinear: Float? = null,
     ): Float {
         if (mode == LoudnessMode.OFF || tags == null || !tags.hasGain) return 0f
         val selectedGain = when (mode) {
@@ -185,7 +207,8 @@ object LoudnessNormalizer {
         val preamp = sanitizePreamp(preampDb)
         val referenceOffset = LOUDNESS_TARGET_LUFS - REPLAYGAIN_REFERENCE_LUFS
         val clamped = (selectedGain + referenceOffset + preamp).coerceIn(-LOUDNESS_GAIN_CLAMP_DB, LOUDNESS_GAIN_CLAMP_DB)
-        return applyPeakGuard(clamped, selectedPeak, limiterEngaged)
+        val guarded = applyPeakGuard(clamped, selectedPeak, limiterEngaged)
+        return if (truePeakLinear != null) applyTruePeakGuard(guarded, truePeakLinear) else guarded
     }
 
     /**
@@ -200,12 +223,23 @@ object LoudnessNormalizer {
         preampDb: Float = 0f,
         peakLinear: Float? = null,
         limiterEngaged: Boolean = false,
+        truePeakLinear: Float? = null,
     ): Float {
         if (!measuredLufs.isFinite() || !targetLufs.isFinite()) return 0f
         val clamped = (targetLufs - measuredLufs + sanitizePreamp(preampDb))
             .coerceIn(-LOUDNESS_GAIN_CLAMP_DB, LOUDNESS_GAIN_CLAMP_DB)
-        return applyPeakGuard(clamped, peakLinear, limiterEngaged)
+        val guarded = applyPeakGuard(clamped, peakLinear, limiterEngaged)
+        return if (truePeakLinear != null) applyTruePeakGuard(guarded, truePeakLinear) else guarded
     }
+
+    /**
+     * True-peak guard (feature 5): sample-peak tags under-read inter-sample
+     * peaks, so when an oversampled true peak is known the gain is capped to
+     * keep it at or below -1 dBTP — including when a limiter is engaged,
+     * because loudness gain is applied after the DSP limiter in the chain.
+     */
+    fun applyTruePeakGuard(gainDb: Float, truePeakLinear: Float): Float =
+        com.lastwave.app.data.quality.TruePeak.safeGainDb(gainDb, truePeakLinear)
 
     /**
      * Peak-limit guard: when the corrected peak (linear peak times the

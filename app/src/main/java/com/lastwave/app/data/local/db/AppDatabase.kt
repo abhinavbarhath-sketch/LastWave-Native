@@ -15,8 +15,13 @@ import com.lastwave.app.data.podcast.PodcastProgressEntity
         ListeningHistoryEntity::class,
         RelatedGraphEdgeEntity::class,
         PodcastProgressEntity::class,
+        DspChainPresetEntity::class,
+        DataUsageRecordEntity::class,
+        DownloadQueueLedgerEntity::class,
+        IntegrityScanResultEntity::class,
+        EntityUiOverrideEntity::class,
     ],
-    version = 17,
+    version = 20,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -28,4 +33,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun listeningHistoryDao(): ListeningHistoryDao
     abstract fun relatedGraphDao(): RelatedGraphDao
     abstract fun podcastProgressDao(): PodcastProgressDao
+    abstract fun dspChainPresetDao(): DspChainPresetDao
+    abstract fun dataUsageDao(): DataUsageDao
+    abstract fun downloadQueueLedgerDao(): DownloadQueueLedgerDao
+    abstract fun integrityScanResultDao(): IntegrityScanResultDao
+    abstract fun entityUiOverrideDao(): EntityUiOverrideDao
 }

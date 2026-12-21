@@ -84,8 +84,27 @@ const val LIKED_YT_SONGS_TITLE = "Liked Yt Song"
 const val LEGACY_LIKED_SONGS_TITLE = "Liked Local Song"
 
 /** Built-in playlist holding audio files imported from the device. */
+private val PLAYLIST_VIDEO_ID_REGEX = Regex("[A-Za-z0-9_-]{11}")
+
 const val LOCAL_SONGS_MODE = "local"
 const val LOCAL_SONGS_TITLE = "Local songs"
+
+/** Ordinal of the [occurrence]-th track matching [track] by [sameSongAs], or -1. */
+internal fun indexOfNthSameSong(
+    tracks: List<GeneratedTrack>,
+    track: GeneratedTrack,
+    occurrence: Int = 0,
+): Int {
+    if (occurrence < 0) return -1
+    var seen = 0
+    for (index in tracks.indices) {
+        if (tracks[index].sameSongAs(track)) {
+            if (seen == occurrence) return index
+            seen++
+        }
+    }
+    return -1
+}
 
 @Singleton
 class PlaylistRepository @Inject constructor(
@@ -139,13 +158,12 @@ class PlaylistRepository @Inject constructor(
                 Log.e(TAG, "Playlist JSON startup sync failed; continuing with Room", error)
             }
     }
-    @Volatile private var startupSyncTimedOut = false
-
     private suspend fun awaitStartupSync() {
-        if (startupSyncTimedOut) return
-        if (withTimeoutOrNull(STARTUP_SYNC_WAIT_MS) { startupSync.await() } == null) {
-            startupSyncTimedOut = true
-        }
+        // Per-call timeout only: a one-off >2s restore must not permanently
+        // disarm the guard, or every later write races restoreIfDatabaseEmpty
+        // (a save landing first makes the restore skip the mirror forever).
+        // Once the async completes, await() returns immediately.
+        withTimeoutOrNull(STARTUP_SYNC_WAIT_MS) { startupSync.await() }
     }
 
     private suspend fun filterPlayable(tracks: List<GeneratedTrack>): List<GeneratedTrack> =
@@ -244,12 +262,23 @@ class PlaylistRepository @Inject constructor(
 
     private suspend fun List<SavedPlaylistEntity>.toDomainSorted(): List<SavedPlaylist> =
         withContext(Dispatchers.Default) {
-            mapNotNull { entity ->
-                runCatching { entity.toDomain() }.getOrNull()
-            }
+            // Do not drop undecodable rows: syncs treat a missing playlist as
+            // "user deleted everything" and would unlike/remove every song.
+            // A corrupt row fails the read so callers skip the operation.
+            map { entity -> entity.toDomain() }
                 .sortedByDescending { it.createdAtMillis }
                 .also { backfillMissingVideoIdsOnce(it) }
         }
+
+    /**
+     * The playlist as a live flow: every committed write re-emits, so the
+     * detail screen renders the DB order directly with no optimistic copy
+     * for a reload to fight. Header-driven: any table write re-reads this
+     * row in full (hydrate) for a consistent snapshot.
+     */
+    fun observePlaylist(id: Long): Flow<SavedPlaylist?> = flow {
+        dao.observeHeaderById(id).collect { emit(getById(id)) }
+    }
 
     suspend fun getById(id: Long): SavedPlaylist? {
         return try {
@@ -275,7 +304,9 @@ class PlaylistRepository @Inject constructor(
      * playlist has the same title and complete ordered track identity.
      * Returns the saved playlist, or the pre-existing duplicate if skipped.
      */
-    suspend fun save(title: String, subtitle: String, mode: String, tracks: List<GeneratedTrack>, discoverSignature: String? = null): SavedPlaylist = saveMutex.withLock {
+    suspend fun save(title: String, subtitle: String, mode: String, tracks: List<GeneratedTrack>, discoverSignature: String? = null): SavedPlaylist {
+        awaitStartupSync()
+        return saveMutex.withLock {
         val existing = getAll()
         val rawTracks = if (mode == LIKED_SONGS_MODE) {
             val seen = mutableListOf<GeneratedTrack>()
@@ -311,8 +342,13 @@ class PlaylistRepository @Inject constructor(
         try {
             dao.upsert(entity)
             dao.trimGeneratedToNewest(MAX_SAVED_PLAYLISTS)
+        } catch (error: CancellationException) {
+            throw error
         } catch (e: Exception) {
+            // Surface the failure: returning the unsaved entity made callers
+            // toast success for a playlist that was never written.
             Log.e(TAG, "Failed to upsert playlist entity in Room", e)
+            throw e
         }
         val saved = entity.toDomain()
         syncPublicMirrorInBackground()
@@ -321,6 +357,7 @@ class PlaylistRepository @Inject constructor(
         // No automatic copy to public Downloads: files there are only
         // created by an explicit export (see exportPublicMirror).
         saved
+        }
     }
 
     private fun sameOrderedTrackIdentity(
@@ -338,14 +375,33 @@ class PlaylistRepository @Inject constructor(
     suspend fun findByTitle(title: String, mode: String = "custom"): SavedPlaylist? {
         val cleanTitle = title.trim()
         if (cleanTitle.isBlank() || cleanTitle.equals(LIKED_SONGS_TITLE, ignoreCase = true)) return null
-        return runCatching { getAll() }.getOrDefault(emptyList())
-            .firstOrNull { it.mode == mode && it.title.equals(cleanTitle, ignoreCase = true) }
+        // A failed read must not look like "not found" (runCatching swallowed
+        // CancellationException too, killing caller retries silently).
+        val all = try {
+            getAll()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(TAG, "findByTitle read failed", error)
+            return null
+        }
+        return all.firstOrNull { it.mode == mode && it.title.equals(cleanTitle, ignoreCase = true) }
     }
 
     suspend fun createCustom(title: String): SavedPlaylist {
         val cleanTitle = title.trim()
         if (cleanTitle.equals(LIKED_SONGS_TITLE, ignoreCase = true)) return ensureLikedSongs()
-        runCatching { getAll() }.getOrDefault(emptyList()).firstOrNull {
+        // On a failed read fall through to save(), which re-reads under the
+        // lock and dedupes by title there instead of stacking a duplicate.
+        val existing = try {
+            getAll()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(TAG, "createCustom duplicate check failed; save() will re-check", error)
+            emptyList()
+        }
+        existing.firstOrNull {
             it.mode == "custom" && it.title.equals(cleanTitle, ignoreCase = true)
         }
             ?.let { return it }
@@ -357,29 +413,38 @@ class PlaylistRepository @Inject constructor(
         )
     }
 
+    // Read-modify-write under saveMutex: a whole-row upsert from a stale
+    // read (read before a drag flush, persisted after it) silently reverts
+    // the flushed track order — that was one of the snap-back writers.
     suspend fun rename(id: Long, title: String): SavedPlaylist? {
         awaitStartupSync()
-        val entity = dao.getById(id) ?: return null
         val cleanTitle = title.trim()
-        if (entity.mode == LIKED_SONGS_MODE || cleanTitle.equals(LIKED_SONGS_TITLE, ignoreCase = true)) {
-            return entity.toDomain()
+        if (cleanTitle.isBlank()) return getById(id)
+        return saveMutex.withLock {
+            val entity = dao.getById(id) ?: return@withLock null
+            if (entity.mode == LIKED_SONGS_MODE || cleanTitle.equals(LIKED_SONGS_TITLE, ignoreCase = true)) {
+                return@withLock entity.toDomain()
+            }
+            persist(entity.copy(title = cleanTitle))
         }
-        if (cleanTitle.isBlank()) return entity.toDomain()
-        return persist(entity.copy(title = cleanTitle))
     }
 
     suspend fun setCustomCover(id: Long, uri: String?): SavedPlaylist? {
         awaitStartupSync()
-        val entity = dao.getById(id) ?: return null
         val cleanUri = uri?.trim()?.takeIf { it.isNotBlank() }
-        return persist(entity.copy(customCoverUri = cleanUri))
+        return saveMutex.withLock {
+            val entity = dao.getById(id) ?: return@withLock null
+            persist(entity.copy(customCoverUri = cleanUri))
+        }
     }
 
     suspend fun setPinned(id: Long, pinned: Boolean): SavedPlaylist? {
         awaitStartupSync()
-        val entity = dao.getById(id) ?: return null
-        if (entity.isPinned == pinned) return entity.toDomain()
-        return persist(entity.copy(isPinned = pinned))
+        return saveMutex.withLock {
+            val entity = dao.getById(id) ?: return@withLock null
+            if (entity.isPinned == pinned) return@withLock entity.toDomain()
+            persist(entity.copy(isPinned = pinned))
+        }
     }
 
     /**
@@ -403,7 +468,7 @@ class PlaylistRepository @Inject constructor(
             if ((playlist.mode == LIKED_SONGS_MODE || !allowDuplicate) && playlist.tracks.any { it.sameSongAs(track) }) return@withLock false
             // An imported file is playable by definition (it is on disk). If unpinned, try to resolve YouTube ID, but always keep the track.
             val trackToAdd = if (!track.isLocalFile() && track.youtubeVideoIdOrNull() == null) {
-                runCatching {
+                try {
                     innerTube.findBestMatchOrNull(track.name, track.artist, prefetchStreams = false)?.let { match ->
                         track.copy(
                             name = track.name.ifBlank { match.title },
@@ -412,8 +477,13 @@ class PlaylistRepository @Inject constructor(
                             artworkUrl = track.artworkUrl ?: match.artworkUrl,
                             url = "https://music.youtube.com/watch?v=${match.videoId}",
                         )
-                    }
-                }.getOrNull() ?: track
+                    } ?: track
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "addTrack videoId lookup failed; keeping track as-is", error)
+                    track
+                }
             } else {
                 track
             }
@@ -438,21 +508,109 @@ class PlaylistRepository @Inject constructor(
     }
 
     /**
-     * Permanently moves a track within a local playlist and persists the new
-     * order to Room (source of truth). No-op for out-of-range indices.
-     * Serialized through [saveMutex]: a drag fires one persist per crossed
-     * row, and concurrent read-modify-writes would otherwise lose moves so
-     * the order snaps back instead of sticking.
+     * Identity-based removal: the index a UI snapshot computed can point at a
+     * different song by the time this runs (a like prepends to Liked Songs, a
+     * sync pull-back shifts rows). [occurrence] is the ordinal among
+     * same-song matches in that snapshot, resolved here against the fresh
+     * row under [saveMutex] — same CAS discipline as the drag-reorder save.
      */
-    suspend fun moveTrack(id: Long, fromIndex: Int, toIndex: Int): SavedPlaylist? {
-        if (fromIndex == toIndex) return getById(id)
+    suspend fun removeTrack(id: Long, track: GeneratedTrack, occurrence: Int = 0): SavedPlaylist? {
         awaitStartupSync()
         return saveMutex.withLock {
             val entity = dao.getById(id) ?: return@withLock null
             val playlist = entity.toDomain()
-            if (fromIndex !in playlist.tracks.indices || toIndex !in playlist.tracks.indices) return@withLock playlist
-            persist(entity.withTracks(playlist.tracks.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }))
+            val index = indexOfNthSameSong(playlist.tracks, track, occurrence)
+            if (index < 0) return@withLock playlist
+            persist(entity.withTracks(playlist.tracks.toMutableList().apply { removeAt(index) }))
         }
+    }
+
+    /**
+     * Persists a drag-reorder's final track order in one write. The drag
+     * optimistically previews every crossed row, but only the settled order
+     * is written: replaying each crossing as an index move raced itself
+     * (writes landing out of order, or a reload reading a half-applied
+     * sequence) and the playlist snapped back to its pre-drag order.
+     *
+     * Returns null without writing when the stored content changed under the
+     * drag (a song was added/removed meanwhile): writing the snapshot then
+     * would resurrect removed songs, so the caller reloads from the DB.
+     * Serialized through [saveMutex] like every other playlist write.
+     */
+    suspend fun replaceTrackOrder(id: Long, orderedTracks: List<GeneratedTrack>): SavedPlaylist? {
+        awaitStartupSync()
+        return saveMutex.withLock {
+            val entity = dao.getById(id) ?: return@withLock null
+            val current = entity.toDomain()
+            if (current.tracks == orderedTracks) return@withLock current
+            if (!isPermutationOf(current.tracks, orderedTracks)) {
+                android.util.Log.w(
+                    "PlaylistRepository",
+                    "replaceTrackOrder refused id=$id stored=${current.tracks.size} snapshot=${orderedTracks.size} " +
+                        "storedIds=${current.tracks.take(3).map { songIdentityKey(it) }} snapshotIds=${orderedTracks.take(3).map { songIdentityKey(it) }}",
+                )
+                return@withLock null
+            }
+            persist(entity.withTracks(orderedTracks))
+        }
+    }
+
+    /**
+     * True when both lists hold the same songs, matched by identity (videoId
+     * when present, else normalized name|artist) rather than full-object
+     * equality: the UI snapshot can carry enrichment the stored rows do not
+     * (artwork URLs, a since-pinned videoId), and rejecting it for that alone
+     * snapped the order back even though the song set was unchanged.
+     */
+    private fun isPermutationOf(a: List<GeneratedTrack>, b: List<GeneratedTrack>): Boolean {
+        if (a.size != b.size) return false
+        val buckets = HashMap<String, ArrayDeque<GeneratedTrack>>()
+        for (track in a) {
+            buckets.getOrPut(songIdentityKey(track)) { ArrayDeque() }.add(track)
+        }
+        val leftoverB = mutableListOf<GeneratedTrack>()
+        for (track in b) {
+            val bucket = buckets[songIdentityKey(track)]
+            if (bucket.isNullOrEmpty()) leftoverB.add(track) else bucket.removeFirst()
+        }
+        val leftoverA = buckets.values.flatten()
+        if (leftoverA.size != leftoverB.size) return false
+        if (leftoverB.isEmpty()) return true
+        // Cross-form leftovers: one side pinned a videoId the other lacks.
+        // Fall back to the normalized name|artist key for those.
+        val byKey = leftoverA.groupBy { it.key }.mapValues { ArrayDeque(it.value) }
+        val stillLeftB = mutableListOf<GeneratedTrack>()
+        for (track in leftoverB) {
+            val queue = byKey[track.key]
+            if (queue.isNullOrEmpty()) stillLeftB.add(track) else queue.removeFirst()
+        }
+        if (stillLeftB.isEmpty()) return true
+        // Last resort: title-drifted forms of the same song (e.g. an enriched
+        // "(Official Video)" suffix on one side). Greedy sameSongAs matching
+        // over the few leftovers only.
+        val pool = byKey.values.flatten().toMutableList()
+        for (track in stillLeftB) {
+            val idx = pool.indexOfFirst { it.sameSongAs(track) }
+            if (idx < 0) return false
+            pool.removeAt(idx)
+        }
+        return pool.isEmpty()
+    }
+
+    private fun songIdentityKey(track: GeneratedTrack): String =
+        pureVideoIdOf(track.url)?.let { "v:$it" } ?: "k:${track.key}"
+
+    /** String-only videoId extraction (no android.net.Uri) for identity matching. */
+    private fun pureVideoIdOf(url: String): String? {
+        val value = url.trim()
+        if (value.matches(PLAYLIST_VIDEO_ID_REGEX)) return value
+        val fromQuery = value.substringAfter("v=", "").substringBefore("&").trimEnd('/', '?')
+        if (fromQuery.matches(PLAYLIST_VIDEO_ID_REGEX)) return fromQuery
+        val fromShortLink = value.substringAfter("youtu.be/", "").substringBefore("?")
+            .substringBefore("&").trimEnd('/')
+        if (fromShortLink.matches(PLAYLIST_VIDEO_ID_REGEX)) return fromShortLink
+        val segment = value.substringAfterLast('/').substringBefore("?").substringBefore("&")
+        return segment.takeIf { it.matches(PLAYLIST_VIDEO_ID_REGEX) }
     }
 
     suspend fun getLocalSongs(): SavedPlaylist? = newestOfMode(LOCAL_SONGS_MODE)
@@ -526,22 +684,30 @@ class PlaylistRepository @Inject constructor(
             // build called it "Liked Songs": rename that one in place rather than
             // leaving a second list behind.
             if (existing.title.equals(LIKED_SONGS_TITLE, ignoreCase = true)) return@withLock existing
-            val entity = dao.getById(existing.id)
-            if (entity != null) return@withLock persist(entity.copy(title = LIKED_SONGS_TITLE))
-            return@withLock existing
+            // Fresh read + write under saveMutex: a whole-row upsert from the
+            // snapshot above would revert a concurrent drag flush's order.
+            return@withLock saveMutex.withLock {
+                val fresh = dao.getById(existing.id) ?: return@withLock existing
+                persist(fresh.copy(title = LIKED_SONGS_TITLE))
+            }
         }
         getAll().firstOrNull { it.title.equals(LEGACY_LIKED_SONGS_TITLE, ignoreCase = true) }?.let { legacy ->
-            val entity = dao.getById(legacy.id)
-            if (entity != null) {
-                return@withLock persist(
-                    entity.copy(
+            return@withLock saveMutex.withLock {
+                val fresh = dao.getById(legacy.id) ?: return@withLock null
+                persist(
+                    fresh.copy(
                         title = LIKED_SONGS_TITLE,
                         subtitle = "Songs you like in LastWave",
                         mode = LIKED_SONGS_MODE,
                         isPinned = true,
                     ),
                 )
-            }
+            } ?: return@withLock save(
+                title = LIKED_SONGS_TITLE,
+                subtitle = "Songs you like in LastWave",
+                mode = LIKED_SONGS_MODE,
+                tracks = emptyList(),
+            )
         }
         val created = save(
             title = LIKED_SONGS_TITLE,
@@ -552,19 +718,43 @@ class PlaylistRepository @Inject constructor(
         setPinned(created.id, true) ?: created.copy(isPinned = true)
     }
 
-    /** Internal sync write: unlike normal editing, this also updates generated/imported playlists. */
+    /**
+     * Internal sync write: unlike normal editing, this also updates
+     * generated/imported playlists. Serialized through [saveMutex] like every
+     * other mutator: a whole-row [persist] from a stale read (rename/addTrack
+     * between their read and write) used to blind-overwrite a CAS commit made
+     * in between, silently reverting a like or a sync import.
+     */
     suspend fun replaceTracksForSync(
         id: Long,
         tracks: List<GeneratedTrack>,
         expectedTracks: List<GeneratedTrack>? = null,
     ): SavedPlaylist? {
         awaitStartupSync()
+        return saveMutex.withLock { replaceTracksForSyncLocked(id, tracks, expectedTracks) }
+    }
+
+    /** [replaceTracksForSync] for callers already holding [saveMutex] (it is not reentrant). */
+    private suspend fun replaceTracksForSyncLocked(
+        id: Long,
+        tracks: List<GeneratedTrack>,
+        expectedTracks: List<GeneratedTrack>? = null,
+    ): SavedPlaylist? {
         val entity = dao.getById(id) ?: return null
-        if (expectedTracks != null && entity.toDomain().tracks != expectedTracks) return null
+        val beforeDomain = runCatching { entity.toDomain() }.getOrNull()
+        if (expectedTracks != null && beforeDomain?.tracks != expectedTracks) return null
         val updated = entity.withTracks(tracks)
         if (dao.updateTracksIfUnchanged(id, entity.tracksJson, updated.tracksJson) == 0) return null
+        if (beforeDomain != null && expectedTracks != null) {
+            PlaylistSyncUndoStore.recordIfRemoved(id, beforeDomain.tracks, tracks)
+        }
         notifyChanged()
         return updated.toDomain()
+    }
+
+    suspend fun undoLastSyncRemoval(id: Long): SavedPlaylist? {
+        val snapshot = PlaylistSyncUndoStore.consume(id) ?: return null
+        return replaceTracksForSync(id, snapshot.previousTracks)
     }
 
     /**
@@ -597,22 +787,41 @@ class PlaylistRepository @Inject constructor(
                     }
                 }
                 if (pinned == domain.tracks) continue
-                if (replaceTracksForSync(entity.id, pinned, domain.tracks) != null) changed++
+                if (replaceTracksForSyncLocked(entity.id, pinned, domain.tracks) != null) changed++
             }
             changed
         }
     }
 
-    suspend fun delete(id: Long) {
+    /**
+     * Deletes one playlist under [saveMutex], so an in-flight mutator that
+     * already read the row cannot resurrect it with a later whole-row write.
+     * Built-in Liked/Local rows refuse deletion unless [allowBuiltIn] (the
+     * duplicate-liked-rows heal is the one legitimate caller): deleting
+     * Liked Songs otherwise recreates it empty on the next heart and, with
+     * YT sync on, reads as unlike-everything on YouTube.
+     *
+     * @return true when the playlist is gone (or already was).
+     */
+    suspend fun delete(id: Long, allowBuiltIn: Boolean = false): Boolean {
         awaitStartupSync()
-        dao.deleteById(id)
-        notifyChanged()
+        return saveMutex.withLock {
+            val entity = dao.getById(id) ?: return@withLock true
+            if (!allowBuiltIn && (entity.mode == LIKED_SONGS_MODE || entity.mode == LOCAL_SONGS_MODE)) {
+                return@withLock false
+            }
+            dao.deleteById(id)
+            notifyChanged()
+            true
+        }
     }
 
     suspend fun clearAll() {
         awaitStartupSync()
-        dao.clear()
-        notifyChanged()
+        saveMutex.withLock {
+            dao.clear()
+            notifyChanged()
+        }
     }
 
     fun publicMirrorPlaylistCount(content: String): Int? = publicMirror.playlistCount(content)
@@ -620,6 +829,13 @@ class PlaylistRepository @Inject constructor(
     suspend fun importPublicMirror(content: String): Result<Int> {
         awaitStartupSync()
         return publicMirror.importAndMerge(content).onSuccess { _changes.tryEmit(Unit) }
+    }
+
+    suspend fun syncExternalPublicMirrorIfNewer(): Int {
+        awaitStartupSync()
+        return publicMirror.mergeExternalMirrorIfNewer().getOrDefault(0).also { count ->
+            if (count > 0) _changes.tryEmit(Unit)
+        }
     }
 
     suspend fun titles(): List<String> = getAll().map { it.title }
@@ -704,11 +920,12 @@ class PlaylistRepository @Inject constructor(
                         }.getOrNull()
                     }
                 } else {
-                    emptyList()
+                    // A non-array payload is corruption, not an emptied list.
+                    throw IllegalStateException("Corrupt tracksJson for playlist $id")
                 }
             } catch (fallbackError: Exception) {
                 Log.e(TAG, "Resilient decode failed for playlist $id tracks", fallbackError)
-                emptyList()
+                throw IllegalStateException("Corrupt tracksJson for playlist $id", fallbackError)
             }
         }
         return SavedPlaylist(

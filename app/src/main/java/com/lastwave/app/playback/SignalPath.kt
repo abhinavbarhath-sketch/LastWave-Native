@@ -98,6 +98,14 @@ data class SignalPathInput(
     val wireBits: Int = 0,
     /** AutoEQ / manual parametric EQ is changing the signal (any route). */
     val parametricEqActive: Boolean = false,
+    /** Active Bluetooth A2DP codec telemetry when routed over Bluetooth. */
+    val bluetoothCodec: BluetoothCodecInfo? = null,
+    /** Live crest factor (Peak - RMS dB) & engine underrun counter. */
+    val crestFactorDb: Float = 0f,
+    val underrunCount: Long = 0L,
+    val lossyBtGuardActive: Boolean = false,
+    /** Measured dBTP headroom under the loudness ceiling (feature 5); null = unmeasured. */
+    val truePeakHeadroomDb: Float? = null,
 )
 
 /**
@@ -150,10 +158,16 @@ data class SignalPathReport(
     val dspSummary: String = "Float32 / PCM",
     val fidelityScore: Int = 100,
     val dspScore: String = "—",
-    val resamplerActive: Boolean = false,
-    val tpdfDitherActive: Boolean = false,
-    val spatial8dActive: Boolean = false,
-    val masteringStages: List<MasteringStageStatus> = emptyList(),
+    val bluetoothCodec: BluetoothCodecInfo? = null,
+    val resamplingMismatch: Boolean = false,
+    val crestFactorDb: Float = 0f,
+    val underrunCount: Long = 0L,
+    val lossyBtGuardActive: Boolean = false,
+    val truePeakHeadroomDb: Float? = null,
+    /** Sharpest integer-path ledger: 100 minus named penalties (SRC, scaling, xruns…). */
+    val integrityScore: Int = 100,
+    val integrityGrade: String = "A",
+    val integrityPenalties: List<String> = emptyList(),
 ) {
     companion object {
         fun initial() = SignalPathReport(
@@ -298,6 +312,17 @@ fun evaluateSignalPath(i: SignalPathInput): SignalPathReport {
             R.string.signal_label_autoeq,
             R.string.signal_detail_autoeq,
             passed = false,
+        )
+    }
+
+    // 3c — True-peak headroom after loudness gain (feature 5). Negative means
+    // the gained signal can clip between samples even if no sample does.
+    i.truePeakHeadroomDb?.let { headroom ->
+        checks += PathCheck(
+            R.string.signal_label_truepeak,
+            R.string.signal_detail_truepeak,
+            listOf(String.format(java.util.Locale.ROOT, "%+.1f", headroom)),
+            passed = headroom >= 0f,
         )
     }
 
@@ -652,17 +677,28 @@ private fun finishReport(
     }
 
     val dspScore = if (i.dspBypassEnabled && !i.crossfadeMixing && i.speed == 1f) "—" else "21"
+    val resamplingMismatch = src != null &&
+        outRate > 0 &&
+        src != outRate &&
+        !isBp &&
+        !i.usbExclusiveActive &&
+        internal == null
 
-    val stages = MasteringChainPolicy.describeStages(
-        config = MasteringChainConfig(enabled = !i.dspBypassEnabled && !isBp),
-        bitPerfectActive = isBp,
-        autoEqActive = i.parametricEqActive,
-        eqActive = !i.dspBypassEnabled && !isBp,
-        spatialActive = false,
-        sourceRateHz = src,
-        outputRateHz = outRate,
-        outputBits = outBits,
+    // Sharpest ledger: every point lost names the blur that caused it.
+    val integrity = com.lastwave.app.data.quality.IntegrityLedger.evaluate(
+        com.lastwave.app.data.quality.IntegrityInput(
+            resampled = src != null && app != null && src != app,
+            clockFallbackResampled = i.clockFallbackResampled || internal?.resampled == true,
+            appVolumeScaled = i.appVolume != 1f,
+            systemVolumeScaled = !i.systemVolumeFixed &&
+                !(i.usbExclusiveActive && i.exclusiveHardwareVolume) &&
+                i.systemVolumeMax > 0 && i.systemVolume < i.systemVolumeMax,
+            dspActive = !i.dspBypassEnabled || i.crossfadeMixing || i.parametricEqActive,
+            underruns = i.underrunCount,
+            checksFailed = checks.count { !it.passed },
+        ),
     )
+
     return SignalPathReport(
         checks = checks,
         bitPerfect = isBp,
@@ -694,10 +730,15 @@ private fun finishReport(
         dspSummary = dspSum,
         fidelityScore = fidelity,
         dspScore = dspScore,
-        resamplerActive = !isBp && MasteringChainPolicy.shouldResample(src, outRate),
-        tpdfDitherActive = MasteringChainPolicy.shouldApplyTpdfDither(outBits, isBp),
-        spatial8dActive = false,
-        masteringStages = stages,
+        bluetoothCodec = i.bluetoothCodec,
+        resamplingMismatch = resamplingMismatch,
+        crestFactorDb = i.crestFactorDb,
+        underrunCount = i.underrunCount,
+        lossyBtGuardActive = i.lossyBtGuardActive,
+        truePeakHeadroomDb = i.truePeakHeadroomDb,
+        integrityScore = integrity.score,
+        integrityGrade = integrity.grade,
+        integrityPenalties = integrity.penalties,
     )
 }
 

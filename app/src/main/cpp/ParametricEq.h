@@ -50,6 +50,7 @@ public:
         kHighShelf = 2,
         kLowPass = 3,
         kHighPass = 4,
+        kNotch = 5,
     };
 
     // PCM encodings accepted by processPcm (same values as Kotlin's
@@ -70,8 +71,32 @@ public:
         const std::uint8_t* filterEnabled,
         std::size_t count) noexcept;
 
+    /**
+     * Control thread: independent Left/Right filter banks when [linkLR] is false.
+     * When [linkLR] is true, [right*] pointers are ignored and Left is mirrored to Right.
+     */
+    static void publishPerChannel(
+        bool enabled,
+        bool linkLR,
+        float preampDb,
+        const std::int32_t* leftTypes,
+        const float* leftFreqs,
+        const float* leftGains,
+        const float* leftQs,
+        const std::uint8_t* leftEnabled,
+        std::size_t leftCount,
+        const std::int32_t* rightTypes,
+        const float* rightFreqs,
+        const float* rightGains,
+        const float* rightQs,
+        const std::uint8_t* rightEnabled,
+        std::size_t rightCount) noexcept;
+
     /** True when a published, enabled configuration has at least one active filter or a preamp. */
     static bool isEngaged() noexcept;
+
+    /** Controls 16-bit requantization dither: 0 = none, 1 = TPDF, 2 = noise-shaped. */
+    static void setDitherMode(int mode) noexcept;
 
     void configure(double sampleRate, std::int32_t channels) noexcept;
     void reset() noexcept;
@@ -113,10 +138,12 @@ private:
 
     inline float tick(float input, std::size_t channel) noexcept {
         double value = static_cast<double>(input);
-        for (std::size_t i = 0; i < activeCount_; ++i) {
-            const Coefficients& c = coefficients_[i];
-            double& z1 = z1_[i][channel];
-            double& z2 = z2_[i][channel];
+        const std::size_t chIdx = (channel < kMaxChannels) ? channel : 0U;
+        const std::size_t n = activeCountCh_[chIdx];
+        for (std::size_t i = 0; i < n; ++i) {
+            const Coefficients& c = coefficientsCh_[chIdx][i];
+            double& z1 = z1_[i][chIdx];
+            double& z2 = z2_[i][chIdx];
             const double out = c.b0 * value + z1;
             z1 = c.b1 * value - c.a1 * out + z2;
             z2 = c.b2 * value - c.a2 * out;
@@ -130,14 +157,19 @@ private:
     std::uint32_t appliedRevision_{0xFFFFFFFFU};
     double appliedSampleRate_{0.0};
     bool enabled_{false};
+    bool linkLR_{true};
     double preampGain_{1.0};
     std::size_t activeCount_{0};
-    std::array<Coefficients, kMaxFilters> coefficients_{};
+    std::array<std::size_t, kMaxChannels> activeCountCh_{};
+    std::array<std::array<Coefficients, kMaxFilters>, kMaxChannels> coefficientsCh_{};
     std::array<std::array<double, kMaxChannels>, kMaxFilters> z1_{};
     std::array<std::array<double, kMaxChannels>, kMaxFilters> z2_{};
-    std::array<std::int32_t, kMaxFilters> slotSource_{
-        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    std::array<std::array<std::int32_t, kMaxFilters>, kMaxChannels> slotSourceCh_{{
+        {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+        {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+    }};
     std::uint32_t ditherState_{0x12345678U};
+    std::array<float, kMaxChannels> ditherError_{};
 };
 
 }  // namespace lastwave::audio

@@ -46,6 +46,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -83,6 +84,10 @@ import com.lastwave.app.data.local.CacheStoragePolicy
 import com.lastwave.app.data.local.AdaptiveCacheEvictor
 import com.lastwave.app.data.local.EqualizerPreferences
 import com.lastwave.app.data.local.SettingsPreferences
+import com.lastwave.app.data.local.RoamingPolicy
+import com.lastwave.app.data.local.StreamingConfigStore
+import com.lastwave.app.data.local.StreamingExpansionConfig
+import com.lastwave.app.data.local.WaterfallSource
 import com.lastwave.app.data.local.db.DownloadedTrackEntity
 import com.lastwave.app.data.music.DeferredStreamProbe
 import com.lastwave.app.data.music.InnerTubeMusicApi
@@ -93,6 +98,15 @@ import com.lastwave.app.data.music.YOUTUBE_WEB_USER_AGENT
 import com.lastwave.app.data.lossless.AddonTrackMatched
 import com.lastwave.app.data.lossless.LosslessAudioStream
 import com.lastwave.app.data.lossless.LosslessMusicApi
+import com.lastwave.app.data.quality.LockAction
+import com.lastwave.app.data.quality.LosslessLock
+import com.lastwave.app.data.quality.OutputCeiling
+import com.lastwave.app.data.quality.OutputCeilingPolicy
+import com.lastwave.app.data.quality.PreloadPolicy
+import com.lastwave.app.data.quality.QualityRuntime
+import com.lastwave.app.data.quality.QualityTiers
+import com.lastwave.app.data.quality.SpectralJudgement
+import com.lastwave.app.data.quality.SpectralTruth
 import com.lastwave.app.data.jiosaavn.JioSaavnService
 import com.lastwave.app.data.network.NetworkMonitor
 import com.lastwave.app.data.playlist.PlaylistRepository
@@ -202,6 +216,8 @@ class MusicPlayer @Inject constructor(
     private val ytMusicAuthManager: YtMusicAuthManager,
     private val loudnessPrefs: LoudnessPrefs,
     internal val previewQueueRepository: dagger.Lazy<com.lastwave.app.data.queue.PreviewQueueRepository>,
+    internal val audioDeviceProfileManager: dagger.Lazy<AudioDeviceProfileManager>,
+    private val trackDownloadManager: dagger.Lazy<com.lastwave.app.data.download.TrackDownloadManager>,
 ) {
 
     private var localListenTrack: String? = null
@@ -209,7 +225,14 @@ class MusicPlayer @Inject constructor(
     private var localListenPositionMs = 0L
     private var localListenTickMs = 0L
 
-    private class VpnYoutubeLoginRequiredException(message: String) : java.io.IOException(message)
+    internal class VpnYoutubeLoginRequiredException(message: String) : java.io.IOException(message)
+
+    /** Offline Mode is on and this track is not downloaded: retrying cannot
+     *  help until the user downloads it or leaves Offline Mode, so failure
+     *  classification treats it as proven unplayable (fast skip, no retry
+     *  loop, no keep-playing blip) instead of a transient IOException. */
+    internal class OfflineTrackNotDownloadedException :
+        java.io.IOException("Offline Mode active — track is not downloaded")
 
     val hapticsController: com.lastwave.app.playback.haptics.MusicHapticsController
         get() = musicHapticsController
@@ -350,7 +373,7 @@ class MusicPlayer @Inject constructor(
     internal val deferredNextAdds = ArrayList<DeferredNext>()
     private var ticker: Job? = null
     internal var playRequest: Job? = null
-    @Volatile private var pausedResolutionMediaId: String? = null
+    @Volatile internal var pausedResolutionMediaId: String? = null
     /**
      * Keep-alive for a stream that died mid-track: re-resolves in place with
      * backoff while the track stays buffered, instead of parking the player on
@@ -386,7 +409,42 @@ class MusicPlayer @Inject constructor(
     private data class AdaptiveQualityTarget(val network: Network, val profile: Int, val quality: Int)
     @Volatile private var adaptiveTargetQuality: AdaptiveQualityTarget? = null
     private val adaptiveController = AdaptiveQualityController()
-    private val adaptiveLoadControl = AdaptiveBufferLoadControl()
+
+    // --- Streaming/Download expansion (Track A, opt-in; defaults = baseline) ---
+    // Member-injected like TrackDownloadManager's ledger writer so the manual
+    // @Inject constructor stays untouched; every use is isInitialized-guarded.
+    @Inject
+    internal lateinit var streamingConfigStore: StreamingConfigStore
+
+    @Inject
+    internal lateinit var networkResilienceEngine: NetworkResilienceEngine
+
+    @Volatile
+    private var expansionConfigCache: StreamingExpansionConfig = StreamingExpansionConfig.FACTORY_DEFAULT
+    private val expansionSyncStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Starts mirroring the expansion config into [expansionConfigCache] once, after member injection. */
+    private fun ensureExpansionConfigSync() {
+        if (!::streamingConfigStore.isInitialized) return
+        if (expansionSyncStarted.compareAndSet(false, true)) {
+            applicationScope.launch {
+                streamingConfigStore.config.collect { expansionConfigCache = it }
+            }
+        }
+    }
+
+    @Volatile private var antiStallState: AntiStallHysteresis.State? = null
+    @Volatile private var expansionRetryCount: Int = 0
+    @Volatile private var expansionLastError: String? = null
+    @Volatile private var lastExpansionFallbackFrom: WaterfallSource? = null
+    private var lastExpansionDiagMs: Long = 0L
+
+    @Volatile private var expansionProxyClient: OkHttpClient? = null
+    @Volatile private var expansionProxyConfig: StreamingExpansionConfig? = null
+
+    @Volatile private var sharedPreloadManager: DefaultPreloadManager? = null
+    private var preloadItems: List<androidx.media3.common.MediaItem> = emptyList()
+    private var preloadSyncJob: kotlinx.coroutines.Job? = null
     private data class MeasuredBandwidth(val network: Network?, val kbps: Int, val atMs: Long)
     @Volatile private var measuredBandwidth: MeasuredBandwidth? = null
 
@@ -438,6 +496,10 @@ class MusicPlayer @Inject constructor(
     @Volatile private var swappingMediaId: String? = null
     /** True while the standby is preparing or fading in for a quality hot-swap. */
     internal var hotSwapActive = false
+    internal var hotSwapFadeJob: Job? = null
+    internal var hotSwapOutgoingPlayer: ExoPlayer? = null
+    internal var inPlaceFadeJob: Job? = null
+    internal var inPlaceFadeActive = false
     internal var hotSwapFade: HotSwapFade? = null
     internal var queueEnrichmentJob: Job? = null
     private var recommendationJob: Job? = null
@@ -502,6 +564,9 @@ class MusicPlayer @Inject constructor(
     private var inaudibleSinceMs = 0L
     private var lastAdvancingPositionMs = -1L
     private var lastMusicActiveCheckMs = 0L
+    /** First tick the playing deck was observed at exactly zero volume (0 = not zeroed). */
+    private var zeroVolumeSinceMs = 0L
+    /** Exclusive-USB silent-output watchdog cursor (see checkExclusiveUsbStall). */
     private var usbSilentSinceMs = 0L
     private var lastUsbFramesWritten = -1L
     @Volatile
@@ -583,6 +648,132 @@ class MusicPlayer @Inject constructor(
     private var cachedTickerNextTrack: PlayableTrack? = null
     internal val _state = MutableStateFlow(MusicPlayerState())
     val state: StateFlow<MusicPlayerState> = _state.asStateFlow()
+    /** Shared loudness stage so Signal Path can read its true-peak headroom. */
+    internal val loudnessStage: LoudnessStage by lazy { LoudnessStage(loudnessPrefs.settings, loudnessAlbumKey) }
+    /** Real-time 8D binaural orbit stage shared across playback decks. */
+    internal val spatial8dStage = com.lastwave.app.spatial.Spatial8dStage()
+
+    fun updateSpatial8d(
+        enabled: Boolean = spatial8dStage.config.value.enabled,
+        speedHz: Float = spatial8dStage.config.value.speedHz,
+        intensity: Float = spatial8dStage.config.value.intensity,
+        roomMix: Float = spatial8dStage.config.value.roomMix,
+        trajectoryMode: com.lastwave.app.spatial.SpatialTrajectoryMode = spatial8dStage.config.value.trajectoryMode,
+        elevationDeg: Float = spatial8dStage.config.value.elevationDeg,
+        distanceM: Float = spatial8dStage.config.value.distanceM,
+        vocalLock: Float = spatial8dStage.config.value.vocalLock,
+        bassAnchorEnabled: Boolean = spatial8dStage.config.value.bassAnchorEnabled,
+        bassCutoffHz: Float = spatial8dStage.config.value.bassCutoffHz,
+        roomPreset: com.lastwave.app.spatial.SpatialRoomPreset = spatial8dStage.config.value.roomPreset,
+        crossfeed: Float = spatial8dStage.config.value.crossfeed,
+        bpm: Float = spatial8dStage.config.value.bpm,
+        bpmSyncEnabled: Boolean = spatial8dStage.config.value.bpmSyncEnabled,
+        beatsPerOrbit: Float = spatial8dStage.config.value.beatsPerOrbit,
+        arcDeg: Float = spatial8dStage.config.value.arcDeg,
+        manualAzimuthDeg: Float = spatial8dStage.config.value.manualAzimuthDeg,
+        hrtfBackendEnabled: Boolean = spatial8dStage.config.value.hrtfBackendEnabled,
+    ) {
+        val next = com.lastwave.app.spatial.Spatial8dConfig(
+            enabled = enabled,
+            speedHz = speedHz.coerceIn(0.02f, 1.0f),
+            intensity = intensity.coerceIn(0f, 1f),
+            roomMix = roomMix.coerceIn(0f, 1f),
+            trajectoryMode = trajectoryMode,
+            elevationDeg = com.lastwave.app.spatial.SpatialTrajectory.clampElevationDeg(elevationDeg),
+            distanceM = com.lastwave.app.spatial.SpatialTrajectory.clampDistanceM(distanceM),
+            vocalLock = vocalLock.coerceIn(0f, 1f),
+            bassAnchorEnabled = bassAnchorEnabled,
+            bassCutoffHz = bassCutoffHz.coerceIn(60f, 200f),
+            roomPreset = roomPreset,
+            crossfeed = crossfeed.coerceIn(0f, 1f),
+            bpm = bpm.coerceIn(40f, 300f),
+            bpmSyncEnabled = bpmSyncEnabled,
+            beatsPerOrbit = beatsPerOrbit.coerceIn(0.25f, 16f),
+            arcDeg = arcDeg.coerceIn(10f, 180f),
+            manualAzimuthDeg = manualAzimuthDeg.coerceIn(-180f, 180f),
+            hrtfBackendEnabled = hrtfBackendEnabled,
+        )
+        spatial8dStage.setConfig(next)
+        persistSpatialConfig(
+            headTrackingEnabled = latestPlaybackSettings.spatialHeadTrackingEnabled,
+            hrtfProfileName = latestPlaybackSettings.spatialHrtfProfileName,
+            presetsJson = null,
+        )
+    }
+
+    private fun persistSpatialConfig(
+        headTrackingEnabled: Boolean,
+        hrtfProfileName: String,
+        presetsJson: String?,
+    ) {
+        val cfg = spatial8dStage.config.value
+        applicationScope.launch {
+            settingsPreferences.setSpatial8d(
+                enabled = cfg.enabled,
+                speedHz = cfg.speedHz,
+                intensity = cfg.intensity,
+                roomMix = cfg.roomMix,
+                trajectoryMode = cfg.trajectoryMode.nativeMode,
+                elevationDeg = cfg.elevationDeg,
+                distanceM = cfg.distanceM,
+                vocalLock = cfg.vocalLock,
+                bassAnchorEnabled = cfg.bassAnchorEnabled,
+                bassCutoffHz = cfg.bassCutoffHz,
+                roomPreset = cfg.roomPreset.nativePreset,
+                crossfeed = cfg.crossfeed,
+                bpm = cfg.bpm,
+                bpmSyncEnabled = cfg.bpmSyncEnabled,
+                beatsPerOrbit = cfg.beatsPerOrbit,
+                arcDeg = cfg.arcDeg,
+                manualAzimuthDeg = cfg.manualAzimuthDeg,
+                headTrackingEnabled = headTrackingEnabled,
+                hrtfBackendEnabled = cfg.hrtfBackendEnabled,
+                hrtfProfileName = hrtfProfileName,
+                presetsJson = presetsJson,
+            )
+        }
+    }
+
+    /** Persists the named-preset library JSON without touching DSP params. */
+    fun setSpatialPresetsJson(json: String) {
+        persistSpatialConfig(
+            headTrackingEnabled = latestPlaybackSettings.spatialHeadTrackingEnabled,
+            hrtfProfileName = latestPlaybackSettings.spatialHrtfProfileName,
+            presetsJson = json,
+        )
+    }
+
+    fun setSpatialHeadTrackingEnabled(enabled: Boolean) {
+        persistSpatialConfig(
+            headTrackingEnabled = enabled,
+            hrtfProfileName = latestPlaybackSettings.spatialHrtfProfileName,
+            presetsJson = null,
+        )
+    }
+
+    fun setSpatialHrtfProfileName(name: String) {
+        persistSpatialConfig(
+            headTrackingEnabled = latestPlaybackSettings.spatialHeadTrackingEnabled,
+            hrtfProfileName = name,
+            presetsJson = null,
+        )
+    }
+
+    /** Native 8D telemetry snapshot for the signal-path UI; null without native. */
+    fun spatialTelemetry(): SpatialTelemetry? = nativeAudioEngine.get().getSpatial8dTelemetry()
+
+    /** Drops any custom HRIR grid; the built-in analytical model takes over. */
+    fun clearSpatialHrtf() = nativeAudioEngine.get().clearSpatialHrtf()
+
+    /** Measured spectral verdicts by track key (feature 1); process-lifetime cache. */
+    private val spectralVerdicts = java.util.concurrent.ConcurrentHashMap<String, SpectralJudgement>()
+
+    @Volatile
+    private var cachedOutputCeiling: OutputCeiling? = null
+
+    @Volatile
+    private var cachedCeilingAtMs = 0L
+
     /** Album identity for ALBUM loudness mode: one measurement spans the album. */
     private val loudnessAlbumKey: StateFlow<String?> = _state
         .map { it.current?.album }
@@ -716,7 +907,10 @@ class MusicPlayer @Inject constructor(
     private var noisyReceiverRegistered = false
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && !isCasting) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                !isCasting &&
+                latestPlaybackSettings.pauseOnHeadphoneDisconnect
+            ) {
                 pauseTransport(animate = false, disconnectInitiated = true)
             }
         }
@@ -970,21 +1164,53 @@ class MusicPlayer @Inject constructor(
      * other way round. No factory User-Agent either, since Media3 appends it
      * after the per-request one.
      */
-    private val httpUpstreamFactory: OkHttpDataSource.Factory by lazy {
-        OkHttpDataSource.Factory(mediaHttpClient)
-            .setUserAgent(null)
-            .setContentTypePredicate(MEDIA_CONTENT_TYPES)
-            .setDefaultRequestProperties(NEUTRAL_MEDIA_HEADERS)
+    /**
+     * Media client for playback loads. The factory lambda runs per load, so an
+     * opt-in proxy/DoH/timeout profile applies live and is cached until the
+     * config changes; with proxy off this returns [mediaHttpClient] unchanged.
+     */
+    private fun effectiveStreamingHttpClient(): OkHttpClient {
+        val config = expansionConfigCache
+        if (!config.proxyEnabled || !::networkResilienceEngine.isInitialized) return mediaHttpClient
+        expansionProxyClient?.takeIf { expansionProxyConfig == config }?.let { return it }
+        return synchronized(this) {
+            expansionProxyClient?.takeIf { expansionProxyConfig == config } ?: run {
+                val built = networkResilienceEngine.buildConfiguredOkHttpClient(mediaHttpClient, config)
+                expansionProxyClient = built
+                expansionProxyConfig = config
+                built
+            }
+        }
+    }
+
+    /**
+     * Chunked-range upstream for every playback load. The seamless 403/410
+     * URL refresher stays attached unless the user explicitly disables signed
+     * URL auto-refresh; the default keeps today's behavior byte-identical.
+     */
+    private val chunkedRangeFactory: androidx.media3.datasource.DataSource.Factory by lazy {
+        androidx.media3.datasource.DataSource.Factory {
+            val httpFactory = OkHttpDataSource.Factory(effectiveStreamingHttpClient())
+                .setUserAgent(null)
+                .setContentTypePredicate(MEDIA_CONTENT_TYPES)
+                .setDefaultRequestProperties(NEUTRAL_MEDIA_HEADERS)
+            val upstream = androidx.media3.datasource.DefaultDataSource.Factory(appContext, httpFactory)
+                .createDataSource()
+            ChunkedRangeDataSource(
+                upstream,
+                refresher = if (expansionConfigCache.signedUrlAutoRefreshEnabled) {
+                    ::refreshRejectedYouTubeUrl
+                } else {
+                    null
+                },
+            )
+        }
     }
 
     internal val cacheDataSourceFactory: CacheDataSource.Factory by lazy {
-        val defaultDataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(appContext, httpUpstreamFactory)
-        val chunkedUpstreamFactory = androidx.media3.datasource.DataSource.Factory {
-            ChunkedRangeDataSource(defaultDataSourceFactory.createDataSource(), refresher = ::refreshRejectedYouTubeUrl)
-        }
         CacheDataSource.Factory()
             .setCache(mediaCache)
-            .setUpstreamDataSourceFactory(chunkedUpstreamFactory)
+            .setUpstreamDataSourceFactory(chunkedRangeFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
@@ -1272,8 +1498,13 @@ class MusicPlayer @Inject constructor(
             // when ExoPlayer already moved on.
             if (playbackState == Player.STATE_ENDED) {
                 checkpointPodcastProgress(completed = true)
+                if (!live.playWhenReady) {
+                    refresh(live)
+                    return
+                }
                 if (live.repeatMode == Player.REPEAT_MODE_ONE || _state.value.repeatMode == Player.REPEAT_MODE_ONE) {
                     onMain {
+                        if (!live.playWhenReady) return@onMain
                         runCatching {
                             reclaimUsbBeforePlay()
                             live.seekTo(live.currentMediaItemIndex, 0L)
@@ -1421,7 +1652,7 @@ class MusicPlayer @Inject constructor(
                     bufferedPositionMs = targetPlayer.bufferedPosition.coerceAtLeast(0L),
                     durationMs = effectiveDuration(targetPlayer.duration, targetPlayer, it.durationMs),
                     queue = if (currentQueue.isNotEmpty()) currentQueue else it.queue,
-                    isBuffering = true,
+                    isBuffering = targetPlayer.playWhenReady && targetPlayer.playbackState != Player.STATE_READY,
                     error = null,
                     speed = userPlaybackSpeed,
                     pitch = userPlaybackPitch,
@@ -1526,6 +1757,7 @@ class MusicPlayer @Inject constructor(
             val httpStatus = error.httpStatusCodeOrNull()
 
             if (isGenuineLocal) {
+                player.pause()
                 _state.update { it.copy(error = error.message ?: "Local file playback error (${error.errorCodeName})", isPlaying = false, isBuffering = false) }
                 scheduleUnavailableMediaSkip(failedIndex, failedMediaId, failure = error, allowAutoSkip = !playedAudibly)
                 return
@@ -1550,11 +1782,12 @@ class MusicPlayer @Inject constructor(
                 rejectedStream != null && !rejectedStream.isExpired() && failedIndex in 0 until player.mediaItemCount
             ) {
                 errorRetryCount = 1
+                val shouldResume = player.playWhenReady
                 android.util.Log.i("MusicPlayer", "Transient network glitch for '${currentTrack?.title}', retrying same stream at ${currentPos}ms")
                 reclaimUsbBeforePlay()
                 player.prepare()
                 player.seekTo(failedIndex, currentPos)
-                player.play()
+                if (shouldResume) player.play()
                 return
             }
 
@@ -1654,7 +1887,7 @@ class MusicPlayer @Inject constructor(
                                 lastSeekAtElapsedMs = SystemClock.elapsedRealtime()
                                 player.seekTo(failedIndex, currentPos)
                                 player.prepare()
-                                player.play()
+                                if (player.playWhenReady) player.play()
                                 preloadNextQueueItem(failedIndex)
                                 if (!stream.isLossless && stream.audioCodec != "DOLBY ATMOS") {
                                     scheduleQualityUpgrade(
@@ -1704,7 +1937,15 @@ class MusicPlayer @Inject constructor(
                             )
                             return@withContext
                         }
-                        _state.update { it.copy(error = error.message ?: "Playback error (${error.errorCodeName})", isBuffering = false) }
+                        // Terminal: never claim "playing" over a dead player —
+                        // the session surface reads isPlaying as playWhenReady.
+                        _state.update {
+                    it.copy(
+                        error = ErrorTaxonomy.explain(error.message ?: error.errorCodeName).plainCause,
+                        isPlaying = false,
+                        isBuffering = false,
+                    )
+                }
                         scheduleUnavailableMediaSkip(
                             failedIndex = failedIndex,
                             failedMediaId = failedMediaId,
@@ -1741,7 +1982,14 @@ class MusicPlayer @Inject constructor(
                 )
                 return
             }
-            _state.update { it.copy(error = error.message ?: "Playback error (${error.errorCodeName})", isBuffering = false) }
+            // Terminal: never claim "playing" over a dead player (see above).
+            _state.update {
+                it.copy(
+                    error = ErrorTaxonomy.explain(error.message ?: error.errorCodeName).plainCause,
+                    isPlaying = false,
+                    isBuffering = false,
+                )
+            }
             val retriesExhausted = errorRetryCount >= MAX_PLAYBACK_RETRIES
             scheduleUnavailableMediaSkip(
                 failedIndex,
@@ -1822,7 +2070,16 @@ class MusicPlayer @Inject constructor(
         handleAudioFocus: Boolean = true,
     ): ExoPlayer {
         playbackBandwidthSampling.value
-        val resolving = ResolvingDataSource.Factory(cacheDataSourceFactory) { dataSpec ->
+        ensureExpansionConfigSync()
+        // Stream-to-cache capture (opt-in flag, on by default = today's cache
+        // path). Off = chunked upstream only: no cache reads or writes. Applies
+        // to players built from now on; existing decks keep their factory.
+        val upstreamFactory = if (expansionConfigCache.streamToCacheCaptureEnabled) {
+            cacheDataSourceFactory
+        } else {
+            chunkedRangeFactory
+        }
+        val resolving = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
             val placeholder = dataSpec.uri.takeIf { it.scheme == "lastwave" }
             val resolvedPlaceholder = placeholder?.let { uri ->
                 val videoId = uri.lastPathSegment.takeIf { uri.host == "youtube" }
@@ -1884,7 +2141,9 @@ class MusicPlayer @Inject constructor(
                                     registerPreparedStream(resolved)
                                     stagePendingQuality(track.mediaIdKey(), resolved)
                                     track.videoId?.let { stagePendingQuality(it, resolved) }
-                                    val isCurrentlyPlaying = track.mediaIdKey() == _state.value.current?.mediaIdKey()
+                                    val isCurrentlyPlaying = track.mediaIdKey() == _state.value.current?.mediaIdKey() &&
+                                        playerDelegate.isInitialized() &&
+                                        player.playWhenReady
                                     if (isCurrentlyPlaying) {
                                         publishResolvedQuality(resolved, expectedMediaId = track.mediaIdKey())
                                         // The loader never waits on the addon, so a
@@ -1933,10 +2192,29 @@ class MusicPlayer @Inject constructor(
         }
         // The standby becomes the active player after every crossfade /
         // AutoMix / stream-upgrade swap and stays active for the following
-        // songs, so it uses the same resilient adaptive buffer: the old
-        // 15-30s window ran dry on network dips and stalled songs mid-way.
-        val baseLoadControl = adaptiveLoadControl.buildLoadControl()
+        // songs, so it needs the same deep buffer: the old 15-30s window ran
+        // dry on any network dip and stalled songs mid-way.
+        val baseLoadControl = if (expansionConfigCache.customLoadControlEnabled) {
+            // Opt-in custom windows; the builder keeps the same 15 s back
+            // buffer and a 48 MB target cap so the app can never OOM on it.
+            SharedMedia3LoadControl.buildLoadControl(
+                expansionConfigCache,
+                isWifi = NetworkTierClassifier.detectTier(appContext) == NetworkTier.WIFI,
+            )
+        } else {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 45_000,
+                    /* maxBufferMs = */ 120_000,
+                    /* bufferForPlaybackMs = */ 250,
+                    /* bufferForPlaybackAfterRebufferMs = */ 1_500,
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .setBackBuffer(15_000, true)
+                .build()
+        }
         var builtSink: NativeProcessingAudioSink? = null
+        var builtPlayerRef: ExoPlayer? = null
         // One haptics analyser per player sink. It is fed from
         // NativeProcessingAudioSink.handleBuffer: Media3 1.2.1 drops custom
         // AudioProcessors on its float output path, so a DefaultAudioSink tap
@@ -1991,11 +2269,12 @@ class MusicPlayer @Inject constructor(
                     // The crossfade standby must not share the DAC. Its
                     // volume is 0, and a second configure() retunes the clock
                     // to the next track (44.1 PCM written into a 96 kHz alt).
-                    exclusiveUsb = if (handleAudioFocus) exclusiveUsbOutput else null,
                     // Both decks: after an overlap swap the standby is the one
                     // playing. applyDacRoutingFor lets only the live deck claim it.
+                    exclusiveUsb = if (handleAudioFocus) exclusiveUsbOutput else null,
                     internalDirect = internalDirectOutput,
-                    loudness = LoudnessStage(loudnessPrefs.settings, loudnessAlbumKey),
+                    loudness = loudnessStage,
+                    spatial8d = spatial8dStage.createProcessor(),
                 ).also { createdSink ->
                     createdSink.setUsbVolumeMode(
                         forceSoftware = exclusiveUsbOutput.isForceSoftwareVolume(),
@@ -2022,7 +2301,13 @@ class MusicPlayer @Inject constructor(
                         // Only the active player may publish sample rate and
                         // re-settle bit-perfect/system volume, otherwise the
                         // next track's rate lands on the current track's pill.
-                        if (handleAudioFocus && (activePlayer == null || (playerDelegate.isInitialized() && activePlayer === playerDelegate.value))) {
+                        val live = activePlayer
+                        val isLiveDeck = if (live == null) {
+                            handleAudioFocus
+                        } else {
+                            builtPlayerRef != null && live === builtPlayerRef
+                        }
+                        if (isLiveDeck) {
                             onDecodedPcmFormatConfigured(rateHz)
                         }
                     }
@@ -2049,9 +2334,15 @@ class MusicPlayer @Inject constructor(
                             ?: fallbackDepth
                     }
                     val isSpatial = isSpatialAudioCodec(_state.value.audioCodec)
+                    val live = activePlayer
+                    val isLiveDeck = when {
+                        live == null -> handleAudioFocus
+                        builtPlayerRef != null -> builtPlayerRef === live
+                        else -> handleAudioFocus
+                    }
                     createdSink.setBitPerfectRequested(!isSpatial && bitPerfectEnabled)
-                    createdSink.syncExclusiveUsb(handleAudioFocus && exclusiveUsbWanted())
-                    createdSink.syncInternalDirect(handleAudioFocus && !isSpatial && internalDirectWanted())
+                    createdSink.syncExclusiveUsb(isLiveDeck && exclusiveUsbWanted())
+                    createdSink.syncInternalDirect(isLiveDeck && !isSpatial && internalDirectWanted())
                     audioSinks.add(createdSink)
                     runCatching {
                         routedDacDeviceId?.let { id -> findOutputDevice(id)?.let(createdSink::setPreferredDevice) }
@@ -2100,13 +2391,14 @@ class MusicPlayer @Inject constructor(
             setMediaCodecSelector(accurateAudioMediaCodecSelector)
         }
 
-        return ExoPlayer.Builder(appContext, renderersFactory)
+        val builtPlayer = ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(createAudioMediaSourceFactory(resolving))
             .setLoadControl(baseLoadControl)
             // Decode from a sync point but discard audio before the requested time.
             // Addon DASH segments are 10 s, so CLOSEST_SYNC could land seconds early.
             .setSeekParameters(SeekParameters.EXACT)
             .build().apply {
+                builtPlayerRef = this
                 musicHapticsController.registerPlayerTaps(this, hapticTaps)
                 // Feed ReplayGain container tags into loudness normalization.
                 // Additive listener: never touches playback, 0 dB without tags.
@@ -2138,7 +2430,9 @@ class MusicPlayer @Inject constructor(
                         decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
                     ) {
                         // Crossfade standby or background players must NEVER publish format or rate to active state.
-                        if (!handleAudioFocus || (activePlayer != null && this@apply !== activePlayer)) return
+                        val live = activePlayer
+                        val isLiveDeck = if (live == null) handleAudioFocus else this@apply === live
+                        if (!isLiveDeck) return
                         // Only the live player feeds the process-wide AudioFX gain: the standby's
                         // next-track tags used to replace the playing track's correction.
                         runCatching { effects.setReplayGainFromFormat(format) }
@@ -2264,9 +2558,103 @@ class MusicPlayer @Inject constructor(
                         musicHapticsController.onAudioSessionIdChanged(audioSessionId)
                     }
                 })
-            }.also { playerInstance ->
-                builtSink?.let { s -> playerToSink[playerInstance] = s }
             }
+        builtSink?.let { s -> playerToSink[builtPlayer] = s }
+        setupSharedPreload(builtPlayer, renderersFactory, baseLoadControl, resolving, handleAudioFocus)
+        return builtPlayer
+    }
+
+    /**
+     * Opt-in Next-N prefetch (default count 0 = today's behavior: no preload
+     * manager exists). The manager shares this deck's renderers factory,
+     * load control, cache, media-source factory and playback looper — the
+     * same components the player itself uses — so preloaded bytes land in
+     * the same cache the player reads, and placeholder items resolve (and
+     * stage prepared streams) ahead of the playhead. Main deck only: the
+     * AutoMix secondary deck (handleAudioFocus=false) never preloads.
+     * Applies when a player is built; toggling the count needs a rebuild.
+     */
+    private fun setupSharedPreload(
+        player: ExoPlayer,
+        renderersFactory: androidx.media3.exoplayer.RenderersFactory,
+        loadControl: androidx.media3.exoplayer.LoadControl,
+        resolving: androidx.media3.datasource.DataSource.Factory,
+        handleAudioFocus: Boolean,
+    ) {
+        // Secondary decks must not touch the main deck's manager (built after
+        // it when AutoMix initializes its dual deck).
+        if (!handleAudioFocus) return
+        preloadSyncJob?.cancel()
+        preloadSyncJob = null
+        sharedPreloadManager?.release()
+        sharedPreloadManager = null
+        preloadItems = emptyList()
+        val windowCount = expansionConfigCache.preloadNextNCount
+        if (windowCount <= 0) return
+        val manager = runCatching {
+            DefaultPreloadManager.Builder(
+                appContext,
+                SlidingWindowPreloadControl(windowCount) { _state.value.currentIndex },
+            )
+                .setRenderersFactory(renderersFactory)
+                .setLoadControl(loadControl)
+                .setCache(mediaCache)
+                .setMediaSourceFactory(createAudioMediaSourceFactory(resolving))
+                .setPreloadLooper(player.applicationLooper)
+                .setBandwidthMeter(
+                    androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(appContext),
+                )
+                .build()
+        }.getOrElse { error ->
+            android.util.Log.w("MusicPlayer", "[EXPANSION] preload manager unavailable; continuing without", error)
+            return
+        }
+        sharedPreloadManager = manager
+        preloadSyncJob = applicationScope.launch {
+            _state
+                .map { state -> state.currentIndex to state.queue.map { it.mediaIdKey() } }
+                .distinctUntilChanged()
+                .collect { (index, _) ->
+                    if (sharedPreloadManager !== manager) return@collect
+                    syncPreloadQueue(manager, _state.value.queue, index)
+                }
+        }
+    }
+
+    private fun syncPreloadQueue(
+        manager: DefaultPreloadManager,
+        queue: List<PlayableTrack>,
+        currentIndex: Int,
+    ) {
+        val items = queue.map { it.toMediaItem() }
+        if (preloadItems.isNotEmpty()) {
+            runCatching { manager.removeMediaItems(preloadItems) }
+        }
+        preloadItems = items
+        if (items.isNotEmpty()) {
+            runCatching {
+                manager.addMediaItems(items, items.indices.toList())
+                manager.setCurrentPlayingIndex(currentIndex.coerceIn(items.indices))
+            }
+        }
+        if (expansionConfigCache.prefetchMetadataAndLyrics) {
+            prewarmUpcomingArtwork(queue, currentIndex)
+        }
+    }
+
+    /** Warms the artwork cache for upcoming tracks; skipped on roaming cache-only links. */
+    private fun prewarmUpcomingArtwork(queue: List<PlayableTrack>, currentIndex: Int) {
+        if (expansionRoamingCachedOnly()) return
+        val count = expansionConfigCache.preloadNextNCount
+        if (count <= 0) return
+        queue.drop(currentIndex + 1).take(count).forEach { track ->
+            val url = track.artworkUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+            runCatching {
+                appContext.imageLoader.enqueue(
+                    ImageRequest.Builder(appContext).data(url).build(),
+                )
+            }
+        }
     }
 
     private fun onDecodedPcmFormatConfigured(rateHz: Int) {
@@ -2330,6 +2718,7 @@ class MusicPlayer @Inject constructor(
 
     @MainThread
     fun release() {
+        stopHotSwapFadeAndRestore()
         onTransportAction()
         abandonMediaAudioFocus()
         if (noisyReceiverRegistered) {
@@ -2403,6 +2792,8 @@ class MusicPlayer @Inject constructor(
         autoMixCoord.analysisInput = ::autoMixAnalysisInput
         autoMixCoord.deckSink = { deck -> playerToSink[deck]?.autoMixTaps }
         setupSpatializerListener()
+        // Initialize per-device audio profile auto-switching with the player.
+        runCatching { audioDeviceProfileManager.get() }
         // Offload SharedPreferences disk read and session JSON decode off the main thread
         // to avoid MainThreadStallException (LASTWAVE-ANDROID-CA) on large queues.
         runCatching { restorePlaybackSessionAsync() }.onFailure { error ->
@@ -2436,42 +2827,41 @@ class MusicPlayer @Inject constructor(
                             _state.update { it.copy(positionMs = playhead) }
                         }
                     }
-                    if (!isCasting && exclusiveUsbOutput.isActive()) {
+                    val sleepEval = SleepTimerPolicy.evaluate(sleepTimerDeadlineMs, SystemClock.elapsedRealtime())
+                    val sleepRemaining = sleepEval.remainingMs
+                    if (sleepEval.shouldStop) {
+                        sleepTimerDeadlineMs = null
+                        sleepTimerStep = 0
+                        stopAndClear(clearSession = false)
+                    } else if (!isCasting && exclusiveUsbOutput.isActive()) {
                         // Never touch ExoPlayer here. Its playback thread holds
                         // the player lock inside the blocking USB write, so a
                         // currentPosition read froze the seek bar after the
                         // first buffer and left drift on "measuringâ€¦".
                         publishExclusiveDrift()
+                        if (_state.value.sleepTimerRemainingMs != sleepRemaining) {
+                            _state.update { it.copy(sleepTimerRemainingMs = sleepRemaining) }
+                        }
                         checkExclusiveUsbStall(SystemClock.elapsedRealtime(), usbAlive)
                         cadenceMs = if (exclusiveUsbOutput.isPaused()) 250L else 60L
                     } else if (isCasting) {
-                        val remaining = sleepTimerDeadlineMs?.minus(SystemClock.elapsedRealtime())
-                        if (remaining != null && remaining <= 0) {
-                            sleepTimerDeadlineMs = null
-                            sleepTimerStep = 0
-                            pause()
+                        if (_state.value.sleepTimerRemainingMs != sleepRemaining) {
+                            _state.update { it.copy(sleepTimerRemainingMs = sleepRemaining) }
                         }
-                        _state.update { it.copy(sleepTimerRemainingMs = remaining?.coerceAtLeast(0)) }
                         cadenceMs = 500L
                     } else if (_state.value.current != null && playerDelegate.isInitialized()) {
-                        val remaining = sleepTimerDeadlineMs?.minus(SystemClock.elapsedRealtime())
-                        if (remaining != null && remaining <= 0) {
-                            sleepTimerDeadlineMs = null
-                            sleepTimerStep = 0
-                            pause()
-                        }
+
                         if (outgoingPlayer != null) {
                             updateCrossfade(player.currentPosition.coerceAtLeast(0L))
                             cadenceMs = 50L
                         }
                         if (!isCurrentMediaMatch(player, _state.value.current) && !player.isPlaying) {
-                            _state.update { it.copy(sleepTimerRemainingMs = remaining?.coerceAtLeast(0)) }
+                            _state.update { it.copy(sleepTimerRemainingMs = sleepRemaining) }
                             cadenceMs = 60L
                         } else {
                             val dur = effectiveDuration(player.duration, player, _state.value.durationMs)
                             val pos = _state.value.positionMs
                             val buf = player.bufferedPosition.coerceAtLeast(0)
-                            val sleepRemaining = remaining?.coerceAtLeast(0)
                             maybeAdaptQualityForBuffer(player, pos, buf)
 
                             val upcomingIdx = player.nextMediaItemIndex
@@ -2741,6 +3131,9 @@ class MusicPlayer @Inject constructor(
                             }
                             }
                         }
+                    } else if (_state.value.sleepTimerRemainingMs != sleepRemaining) {
+                        _state.update { it.copy(sleepTimerRemainingMs = sleepRemaining) }
+                        cadenceMs = 500L
                     }
                 } catch (cancellation: kotlinx.coroutines.CancellationException) {
                     throw cancellation
@@ -2794,6 +3187,30 @@ class MusicPlayer @Inject constructor(
                     cancelActiveUpgrade()
                 }
                 musicHapticsController.updateConfig(settings.musicHapticsConfig)
+                spatial8dStage.setConfig(
+                    com.lastwave.app.spatial.Spatial8dConfig(
+                        enabled = settings.spatial8dEnabled,
+                        speedHz = settings.spatial8dSpeedHz,
+                        intensity = settings.spatial8dIntensity,
+                        roomMix = settings.spatial8dRoomMix,
+                        trajectoryMode = com.lastwave.app.spatial.SpatialTrajectoryMode.fromNativeMode(settings.spatial8dTrajectoryMode),
+                        elevationDeg = settings.spatial8dElevationDeg,
+                        distanceM = settings.spatial8dDistanceM,
+                        vocalLock = settings.spatial8dVocalLock,
+                        bassAnchorEnabled = settings.spatial8dBassAnchorEnabled,
+                        bassCutoffHz = settings.spatial8dBassCutoffHz,
+                        roomPreset = com.lastwave.app.spatial.SpatialRoomPreset.fromNativePreset(settings.spatial8dRoomPreset),
+                        crossfeed = settings.spatial8dCrossfeed,
+                        bpm = settings.spatial8dBpm,
+                        bpmSyncEnabled = settings.spatial8dBpmSyncEnabled,
+                        beatsPerOrbit = settings.spatial8dBeatsPerOrbit,
+                        arcDeg = settings.spatial8dArcDeg,
+                        manualAzimuthDeg = settings.spatial8dManualAzimuthDeg,
+                        hrtfBackendEnabled = settings.spatialHrtfBackendEnabled,
+                    ).also { cfg ->
+                        SpatialEngineBridge.activeBridge?.applyConfig(cfg)
+                    }
+                )
                 crossfadeEnabled = settings.crossfadeEnabled
                 if (autoplaySimilarEnabled && !settings.autoplaySimilarEnabled) {
                     withContext(Dispatchers.Main.immediate) {
@@ -2850,6 +3267,9 @@ class MusicPlayer @Inject constructor(
                 }
                 if (playerDelegate.isInitialized()) {
                     onMain {
+                        // Audio focus and noisy-disconnect stay owned solely by
+                        // PlaybackAudioFocus + noisyReceiver (never ExoPlayer's
+                        // internal managers, which conflict on the same AudioManager).
                         // Any settings write (even the volume) lands here: an AutoMix arm/blend has its own gates.
                         val autoMixActive = autoMixCoordinator.get().isEnabled
                         if (bitPerfectEnabled || (!crossfadeEnabled && (!autoMixActive || _state.value.isCrossfading))) {
@@ -3196,6 +3616,8 @@ class MusicPlayer @Inject constructor(
         preloadJob?.cancel()
         onMain {
             if (generation != playRequestGeneration.get()) return@onMain
+            pausedResolutionMediaId = null
+            stopHotSwapFadeAndRestore()
             ensureForegroundService()
             cancelCrossfade()
             losslessBypassMediaIds.clear()
@@ -3226,7 +3648,7 @@ class MusicPlayer @Inject constructor(
                 currentIndex = effectiveIndex,
                 sourceLabel = sourceLabel,
                 isEndlessQueue = endlessDiscover || radioQueueActive,
-                isBuffering = true,
+                isBuffering = playWhenReady,
                 isPlaying = playWhenReady,
                 positionMs = startPositionMs.coerceAtLeast(0L),
                 // Seed duration so the main-player seek bar has a denominator
@@ -3317,6 +3739,7 @@ class MusicPlayer @Inject constructor(
                 if (error is VpnYoutubeLoginRequiredException) {
                     withContext(Dispatchers.Main.immediate) {
                         if (generation == playRequestGeneration.get()) {
+                            if (playerDelegate.isInitialized()) player.pause()
                             _state.update {
                                 it.copy(
                                     isPlaying = false,
@@ -3380,6 +3803,7 @@ class MusicPlayer @Inject constructor(
                         val provenDead = isExplicitlyUnplayableFailure(error) || isUnsupportedMediaFailure(error)
                         if (!provenDead && attempts < MIN_UNAVAILABLE_ATTEMPTS_BEFORE_SKIP) {
                             val isOffline = isNetworkException(error)
+                            if (playerDelegate.isInitialized()) player.pause()
                             _state.update {
                                 it.copy(
                                     isPlaying = false,
@@ -3416,12 +3840,13 @@ class MusicPlayer @Inject constructor(
                                 preserveExistingQueueOrder = true,
                             )
                         } else {
-                            val isOffline = isNetworkException(error)
+                            val isOffline = isNetworkException(error) || latestPlaybackSettings.offlineModeEnabled
                             val userMessage = if (isOffline) {
-                                "Track not available offline"
+                                ErrorTaxonomy.explain(error.message, isOfflineMode = true).plainCause
                             } else {
-                                error.message ?: "Unable to resolve audio"
+                                ErrorTaxonomy.explain(error.message ?: "Unable to resolve audio").plainCause
                             }
+                            if (playerDelegate.isInitialized()) player.pause()
                             _state.update {
                                 it.copy(
                                     isPlaying = false,
@@ -3494,6 +3919,7 @@ class MusicPlayer @Inject constructor(
         }
         val wasEnded = player.playbackState == Player.STATE_ENDED
         val wasEmpty = player.mediaItemCount == 0
+        val wasPlayWhenReady = player.playWhenReady
         val currentIndex = player.currentMediaItemIndex
         val playOrder = currentPlayOrder()
         val queued = playOrder.asSequence().drop(playOrder.indexOf(currentIndex) + 1)
@@ -3521,7 +3947,7 @@ class MusicPlayer @Inject constructor(
         refresh(player)
         enrichUpcomingQueue(currentIndex.coerceAtLeast(0))
         if (anchor == currentIndex) preloadNextTrack(index, player.getMediaItemAt(index).toPlayableTrack())
-        if (wasEmpty || wasEnded) {
+        if (PlaybackTransportPolicy.shouldAutoPlayOnQueueAppend(wasEmpty, wasEnded, wasPlayWhenReady)) {
             reclaimUsbBeforePlay()
             player.seekToDefaultPosition(index)
             player.prepare()
@@ -3538,6 +3964,7 @@ class MusicPlayer @Inject constructor(
         } else {
             val wasEnded = player.playbackState == Player.STATE_ENDED
             val wasEmpty = player.mediaItemCount == 0
+            val wasPlayWhenReady = player.playWhenReady
             val previousCount = player.mediaItemCount
             player.addMediaItem(enriched.toMediaItem())
             // Under shuffle the append lands at a random permutation
@@ -3550,7 +3977,7 @@ class MusicPlayer @Inject constructor(
             if (nextIndex == player.mediaItemCount - 1) {
                 preloadNextTrack(nextIndex, player.getMediaItemAt(nextIndex).toPlayableTrack())
             }
-            if (wasEmpty || (wasEnded && currentIndex >= previousCount - 1)) {
+            if (PlaybackTransportPolicy.shouldAutoPlayOnQueueAppend(wasEmpty, wasEnded && currentIndex >= previousCount - 1, wasPlayWhenReady)) {
                 reclaimUsbBeforePlay()
                 player.seekToDefaultPosition(previousCount)
                 player.prepare()
@@ -3577,12 +4004,13 @@ class MusicPlayer @Inject constructor(
         } else {
             val wasEmpty = player.mediaItemCount == 0
             val wasEnded = player.playbackState == Player.STATE_ENDED
+            val wasPlayWhenReady = player.playWhenReady
             val previousCount = player.mediaItemCount
             player.addMediaItems(fresh.map(PlayableTrack::toMediaItem))
             refresh(player)
             val currentIndex = player.currentMediaItemIndex
             enrichUpcomingQueue(currentIndex.coerceAtLeast(0))
-            if (wasEmpty || (wasEnded && currentIndex >= previousCount - 1)) {
+            if (PlaybackTransportPolicy.shouldAutoPlayOnQueueAppend(wasEmpty, wasEnded && currentIndex >= previousCount - 1, wasPlayWhenReady)) {
                 reclaimUsbBeforePlay()
                 player.seekToDefaultPosition(previousCount)
                 player.prepare()
@@ -3897,13 +4325,19 @@ class MusicPlayer @Inject constructor(
                 pauseForAudioFocus(autoRestore = false)
                 abandonMediaAudioFocus()
             }
-            AudioFocusAction.PauseTransiently -> pauseForAudioFocus(autoRestore = true)
-            AudioFocusAction.Duck -> {
-                applyFocusGain(0.2f)
-                // DoP carries DSD marker bytes; PCM scaling would corrupt its payload.
-                if (exclusiveUsbOutput.isDsdActive()) {
-                    playbackFocus.markRequiresReacquire()
+            AudioFocusAction.PauseTransiently -> {
+                if (latestPlaybackSettings.audioFocusPolicy == 0) {
                     pauseForAudioFocus(autoRestore = true)
+                }
+            }
+            AudioFocusAction.Duck -> {
+                if (latestPlaybackSettings.audioFocusPolicy == 0) {
+                    applyFocusGain(0.2f)
+                    // DoP carries DSD marker bytes; PCM scaling would corrupt its payload.
+                    if (exclusiveUsbOutput.isDsdActive()) {
+                        playbackFocus.markRequiresReacquire()
+                        pauseForAudioFocus(autoRestore = true)
+                    }
                 }
             }
             AudioFocusAction.KeepPlaying -> Unit
@@ -3933,6 +4367,28 @@ class MusicPlayer @Inject constructor(
         if (playerDelegate.isInitialized() && player.playWhenReady) return
         android.util.Log.i("MusicPlayer", "Audio focus regained â€” resuming interrupted playback")
         resume()
+    }
+
+    internal fun stopHotSwapFadeAndRestore() {
+        hotSwapFadeJob?.cancel()
+        hotSwapFadeJob = null
+        inPlaceFadeJob?.cancel()
+        inPlaceFadeJob = null
+        inPlaceFadeActive = false
+        val staleOutgoing = hotSwapOutgoingPlayer
+        hotSwapOutgoingPlayer = null
+        if (staleOutgoing != null && staleOutgoing !== activePlayer) {
+            runCatching {
+                staleOutgoing.pause()
+                staleOutgoing.stop()
+                staleOutgoing.clearMediaItems()
+            }
+        }
+        hotSwapActive = false
+        if (playerDelegate.isInitialized() && !isCasting) {
+            runCatching { player.volume = appVolume }
+        }
+        runCatching { autoMixCoordinator.get().setBaseVolume(appVolume) }
     }
 
     fun setAppVolume(volume: Float) = onMain {
@@ -3987,16 +4443,33 @@ class MusicPlayer @Inject constructor(
             return@onMain
         }
         val holdingUsb = exclusiveUsbOutput.isActive() && !exclusiveUsbOutput.isPaused()
-        val isPlayerActive = playerDelegate.isInitialized() &&
+        val isPlayerActive = !isCasting && playerDelegate.isInitialized() &&
             player.playbackState != Player.STATE_IDLE &&
             player.playbackState != Player.STATE_ENDED &&
             player.playerError == null &&
             _state.value.error == null &&
             (player.isPlaying || player.playWhenReady)
-        val playing = (_state.value.isPlaying && _state.value.error == null) ||
-            isPlayerActive ||
-            holdingUsb
-        if (playing) pause() else resume()
+        val recoveryActive = playbackRecoveryJob?.isActive == true
+        val playRequestActive = playRequest?.isActive == true
+        val snapshot = _state.value
+        val action = PlaybackTransportPolicy.resolveToggleAction(
+            isCasting = isCasting,
+            stateIsPlaying = snapshot.isPlaying,
+            stateIsBuffering = snapshot.isBuffering,
+            hasError = snapshot.error != null,
+            playRequestActive = playRequestActive,
+            recoveryJobActive = recoveryActive,
+            isPlayerActive = isPlayerActive,
+            holdingUsb = holdingUsb,
+        )
+        if (action == TransportToggleAction.PAUSE) {
+            pause()
+        } else {
+            if (recoveryActive && snapshot.isBuffering) {
+                recoveryRetryNow = true
+            }
+            resume()
+        }
     }
 
     @MainThread
@@ -4045,7 +4518,8 @@ class MusicPlayer @Inject constructor(
         playheadWallMs = now
         exclusiveUsbOutput.noteSeek(target * 1_000L)
         player.seekTo(target)
-        _state.update { it.copy(positionMs = target, isBuffering = true) }
+        val bufferingNow = playerDelegate.isInitialized() && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+        _state.update { it.copy(positionMs = target, isBuffering = bufferingNow) }
         checkpointPodcastProgress()
     }
 
@@ -4232,6 +4706,8 @@ class MusicPlayer @Inject constructor(
 
 
     fun seekToQueueItem(index: Int) = onMain {
+        pausedResolutionMediaId = null
+        stopHotSwapFadeAndRestore()
         onTransportAction()
         if (zeroVolumePlaybackObserver.shouldBlockPlayAction()) return@onMain
         if (isCasting) {
@@ -4263,6 +4739,8 @@ class MusicPlayer @Inject constructor(
         }
     }
     fun previous() = onMain {
+        pausedResolutionMediaId = null
+        stopHotSwapFadeAndRestore()
         onTransportAction()
         if (zeroVolumePlaybackObserver.shouldBlockPlayAction()) return@onMain
         if (isCasting) {
@@ -4330,6 +4808,8 @@ class MusicPlayer @Inject constructor(
     }
 
     fun next() = onMain {
+        pausedResolutionMediaId = null
+        stopHotSwapFadeAndRestore()
         onTransportAction()
         if (zeroVolumePlaybackObserver.shouldBlockPlayAction()) return@onMain
         if (isCasting) {
@@ -4673,10 +5153,10 @@ class MusicPlayer @Inject constructor(
     fun setSleepTimerMinutes(minutes: Int) = onMain {
         if (minutes < 0) return@onMain
         sleepTimerStep = SLEEP_TIMER_MINUTES.indexOf(minutes).coerceAtLeast(0)
-        sleepTimerDeadlineMs = minutes.takeIf { it > 0 }
-            ?.let { SystemClock.elapsedRealtime() + it * 60_000L }
+        val now = SystemClock.elapsedRealtime()
+        sleepTimerDeadlineMs = SleepTimerPolicy.deadlineForMinutes(minutes, now)
         _state.update {
-            it.copy(sleepTimerRemainingMs = sleepTimerDeadlineMs?.minus(SystemClock.elapsedRealtime()))
+            it.copy(sleepTimerRemainingMs = sleepTimerDeadlineMs?.minus(now))
         }
     }
     fun clearUpcoming() = onMain {
@@ -4706,11 +5186,19 @@ class MusicPlayer @Inject constructor(
      *   time the app opens.
      */
     fun stopAndClear(clearSession: Boolean = true) = onMain {
+        stopHotSwapFadeAndRestore()
+        pausedResolutionMediaId = null
+        recoveryRetryNow = false
         onTransportAction()
         // Captured before the player is torn down: afterwards it reports 0.
-        val stoppedAtMs = runCatching {
-            if (playerDelegate.isInitialized() && player.mediaItemCount > 0) player.currentPosition else null
-        }.getOrNull()?.takeIf { it > 0L } ?: _state.value.positionMs
+        // Skip ExoPlayer reads while exclusive USB or Cast owns the playhead.
+        val stoppedAtMs = if (!isCasting && !exclusiveUsbOutput.isActive() &&
+            playerDelegate.isInitialized() && player.mediaItemCount > 0
+        ) {
+            runCatching { player.currentPosition }.getOrNull()?.takeIf { it > 0L }
+        } else {
+            null
+        } ?: _state.value.positionMs
         if (isCasting) castPlayback?.disconnect()
         cancelCrossfade()
         resolutionRequests.values.forEach { it.second.cancel() }
@@ -4725,6 +5213,25 @@ class MusicPlayer @Inject constructor(
         sleepTimerStep = 0
         // Save the podcast resume position before the queue is torn down.
         checkpointPodcastProgress()
+        if (exclusiveUsbOutput.isActive()) {
+            // Wake any blocked USB write before stopping ExoPlayer's playback thread.
+            exclusiveUsbOutput.setPaused(true)
+        }
+        outgoingPlayer?.let { o ->
+            runCatching {
+                o.pause()
+                o.stop()
+                o.clearMediaItems()
+            }
+        }
+        outgoingPlayer = null
+        currentStandby()?.let { s ->
+            runCatching {
+                s.pause()
+                s.stop()
+                s.clearMediaItems()
+            }
+        }
         abandonMediaAudioFocus()
         val hasPlayer = activePlayer != null || playerDelegate.isInitialized()
         if (hasPlayer) {
@@ -4753,7 +5260,14 @@ class MusicPlayer @Inject constructor(
             // Keep the song where it stopped, for resume() and for the saved
             // session that restores it after the process is gone.
             resumeAfterStopPositionMs = stoppedAtMs.coerceAtLeast(0L)
-            _state.update { it.copy(isPlaying = false, isBuffering = false, positionMs = stoppedAtMs.coerceAtLeast(0L)) }
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    positionMs = stoppedAtMs.coerceAtLeast(0L),
+                    sleepTimerRemainingMs = null,
+                )
+            }
             persistPlaybackSession()
         }
         if (clearSession) resumeAfterStopPositionMs = null
@@ -4825,10 +5339,6 @@ class MusicPlayer @Inject constructor(
             persistPlaybackSession()
         }
     }
-    fun setMasteringConfig(config: MasteringChainConfig) {
-        nativeAudioEngine.get().setMasteringConfig(config, bitPerfectEnabled || exclusiveUsbOutput.isActive())
-    }
-
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = onMain {
         if (fromIndex == toIndex) return@onMain
         val snapshot = _state.value
@@ -4847,9 +5357,35 @@ class MusicPlayer @Inject constructor(
         }
         if (fromIndex in 0 until player.mediaItemCount && toIndex in 0 until player.mediaItemCount) {
             player.moveMediaItem(fromIndex, toIndex)
+            refresh(player)
+            persistPlaybackSession()
         }
     }
     fun clearError() = _state.update { it.copy(error = null) }
+
+    suspend fun saveQueueAsPlaylist(title: String): com.lastwave.app.data.playlist.SavedPlaylist? {
+        val snapshot = _state.value.queue
+        if (snapshot.isEmpty()) return null
+        val cleanTitle = title.trim().ifBlank { "Saved Queue" }
+        val converted = snapshot.map { t ->
+            com.lastwave.app.data.generate.GeneratedTrack(
+                name = t.title,
+                artist = t.artist,
+                artworkUrl = t.artworkUrl,
+                url = t.videoId?.let { "https://music.youtube.com/watch?v=$it" }
+                    ?: t.playbackUrl.orEmpty(),
+                album = t.album,
+                trackNumber = t.trackNumber,
+                durationMs = t.durationMs,
+            )
+        }
+        return playlistRepository.save(
+            title = cleanTitle,
+            subtitle = "Saved queue (${converted.size} tracks)",
+            mode = "custom",
+            tracks = converted,
+        )
+    }
     fun retry() = onMain {
         val snapshot = _state.value
         val currentTrack = snapshot.current ?: return@onMain
@@ -5102,34 +5638,38 @@ class MusicPlayer @Inject constructor(
             val preloadScope = this
             // These are read and written only on Main. A higher-quality, ready
             // result can replace the fallback while the item is still upcoming.
-            var expectedMediaId = nextTrack.mediaIdKey()
+            val expectedByIndex = HashMap<Int, String>()
             var prefixJob: Job? = null
             val publishedAny = java.util.concurrent.atomic.AtomicBoolean(false)
 
-            suspend fun publish(stream: ResolvedStream): Boolean = withContext(Dispatchers.Main.immediate) {
-                if (playRequestGeneration.get() != generation) return@withContext false
-                val publishedId = publishNextPreparedStream(nextIndex, expectedMediaId, stream)
-                    ?: return@withContext false
-                publishedAny.set(true)
-                expectedMediaId = publishedId
-                val isLocal = stream.cacheKey.startsWith("local:") || stream.cacheKey.startsWith("offline:")
-                if (isLocal) {
-                    prefixJob?.cancel()
-                    return@withContext true
-                }
-                if (prefixJob == null) warmUpcomingSearches(nextIndex)
-                prefixJob?.cancel()
-                val publishedUri = player.getMediaItemAt(nextIndex).localConfiguration?.uri
-                prefixJob = preloadScope.launch {
-                    delay(NEXT_TRACK_PREFETCH_DELAY_MS)
-                    if (stream.mimeType == MimeTypes.APPLICATION_MPD) {
-                        publishedUri?.let { warmDashPrefix(it, generation) }
-                    } else {
-                        warmStreamPrefix(stream, generation)
+            suspend fun publishAt(index: Int, track: PlayableTrack, stream: ResolvedStream): Boolean =
+                withContext(Dispatchers.Main.immediate) {
+                    if (playRequestGeneration.get() != generation) return@withContext false
+                    val expected = expectedByIndex[index] ?: track.mediaIdKey()
+                    val publishedId = publishNextPreparedStream(index, expected, stream)
+                        ?: return@withContext false
+                    publishedAny.set(true)
+                    expectedByIndex[index] = publishedId
+                    val isLocal = stream.cacheKey.startsWith("local:") || stream.cacheKey.startsWith("offline:")
+                    if (isLocal) {
+                        prefixJob?.cancel()
+                        return@withContext true
                     }
+                    if (prefixJob == null) warmUpcomingSearches(index)
+                    prefixJob?.cancel()
+                    val publishedUri = player.getMediaItemAt(index).localConfiguration?.uri
+                    prefixJob = preloadScope.launch {
+                        delay(NEXT_TRACK_PREFETCH_DELAY_MS)
+                        if (stream.mimeType == MimeTypes.APPLICATION_MPD) {
+                            publishedUri?.let { warmDashPrefix(it, generation) }
+                        } else {
+                            warmStreamPrefix(stream, generation)
+                        }
+                    }
+                    true
                 }
-                true
-            }
+
+            suspend fun publish(stream: ResolvedStream): Boolean = publishAt(nextIndex, nextTrack, stream)
 
             val online = networkMonitor.isCurrentlyConnected()
             // Resolve offline/downloaded tracks before touching network resolvers
@@ -5147,7 +5687,8 @@ class MusicPlayer @Inject constructor(
             val misc = latestPlaybackSettings
             val quality = selectedStreamingQuality(misc)
             val wantProvider = (misc.preferLosslessStreaming || misc.jioSaavnEnabled) &&
-                quality != LosslessMusicApi.QUALITY_YOUTUBE && (!losslessMusicApi.isCoolingDown || misc.jioSaavnEnabled)
+                quality != LosslessMusicApi.QUALITY_YOUTUBE &&
+                (!losslessMusicApi.isCoolingDown || misc.jioSaavnEnabled)
             val direct = misc.hiResStart == HiResStart.DIRECT
             val providerJob = if (wantProvider) launch {
                 val candidate = withTimeoutOrNull(LOSSLESS_BACKGROUND_BUDGET_MS) {
@@ -5181,6 +5722,66 @@ class MusicPlayer @Inject constructor(
             ytJob.join()
             if (!publishedAny.get()) {
                 resolveLocalDownloadedAudioStream(nextTrack, deepScan = true)?.let { publish(it) }
+            }
+
+            // Context-depth preload (feature 7): after the immediate next
+            // track is published, fully resolve the following 2-3 queue
+            // items too — sequentially, on this same job — but only when
+            // the connection is unmetered and the policy earns the depth.
+            if (QualityRuntime.current.deepPreload && publishedAny.get()) {
+                val aheadItems = withContext(Dispatchers.Main.immediate) {
+                    val timeline = player.currentTimeline
+                    if (timeline.isEmpty) {
+                        emptyList()
+                    } else {
+                        buildList {
+                            var idx = nextIndex
+                            var steps = 0
+                            while (size < 2 && steps++ < 6) {
+                                idx = timeline.getNextWindowIndex(
+                                    idx, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled,
+                                )
+                                if (idx == C.INDEX_UNSET || idx == player.currentMediaItemIndex) break
+                                val item = player.getMediaItemAt(idx)
+                                if (item.localConfiguration?.uri?.scheme != "lastwave") continue
+                                add(idx to item.toPlayableTrack())
+                            }
+                        }
+                    }
+                }
+                if (aheadItems.isNotEmpty()) {
+                    val route = networkMonitor.activeRoute.value
+                    val plan = PreloadPolicy.plan(
+                        queueAhead = aheadItems.size + 1,
+                        requestedTier = quality,
+                        outputCeilingTier = currentOutputCeilingTier(),
+                        isUnmetered = networkMonitor.isUnmetered(),
+                        isCharging = isChargingNow(),
+                        batterySaver = powerManager?.isPowerSaveMode == true,
+                        measuredKbps = adaptiveBandwidthKbps(route),
+                    )
+                    val maxAhead = (plan.depth - 1).coerceIn(0, aheadItems.size)
+                    for (k in 0 until maxAhead) {
+                        if (playRequestGeneration.get() != generation) return@launch
+                        val (aheadIndex, aheadTrack) = aheadItems[k]
+                        if (aheadTrack.playbackUrl != null || aheadTrack.title.isBlank()) continue
+                        val aheadStream = (if (wantProvider) {
+                            withTimeoutOrNull(LOSSLESS_BACKGROUND_BUDGET_MS) {
+                                runCatching {
+                                    resolveLosslessTrackAudioStream(
+                                        track = aheadTrack,
+                                        misc = misc,
+                                        excludedLosslessUrls = emptySet(),
+                                        expectedDurationSeconds = aheadTrack.durationMs
+                                            ?.takeIf { it > 0 }?.div(1_000)?.toInt(),
+                                        requestedQuality = plan.targetTier,
+                                    )
+                                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                            }
+                        } else null) ?: resolvePreloadYoutube(aheadTrack, plan.targetTier)
+                        if (aheadStream != null) publishAt(aheadIndex, aheadTrack, aheadStream)
+                    }
+                }
             }
         }
     }
@@ -5457,7 +6058,7 @@ class MusicPlayer @Inject constructor(
                 val previousCount = player.mediaItemCount
                 appendToQueueEnd(fresh.map(PlayableTrack::toMediaItem))
                 refresh(player)
-                if (player.playbackState == Player.STATE_ENDED) {
+                if (player.playbackState == Player.STATE_ENDED && player.playWhenReady) {
                     val nextToPlay = previousCount.coerceIn(0, player.mediaItemCount - 1)
                     resolveAndPlayQueueItem(nextToPlay)
                 }
@@ -5722,7 +6323,7 @@ class MusicPlayer @Inject constructor(
                             _state.update { it.copy(isEndlessQueue = true) }
                             enrichUpcomingQueue(player.currentMediaItemIndex)
 
-                            if (player.playbackState == Player.STATE_ENDED || resumePlaybackImmediately) {
+                            if (player.playWhenReady && (player.playbackState == Player.STATE_ENDED || resumePlaybackImmediately)) {
                                 val nextToPlay = previousCount.coerceIn(0, player.mediaItemCount - 1)
                                 android.util.Log.i("MusicPlayer", "Queue expired/started: auto-resuming endless playback at index $nextToPlay")
                                 resolveAndPlayQueueItem(nextToPlay)
@@ -5870,7 +6471,7 @@ class MusicPlayer @Inject constructor(
                         _state.update { it.copy(isEndlessQueue = true) }
                         enrichUpcomingQueue(player.currentMediaItemIndex)
 
-                        if (player.playbackState == Player.STATE_ENDED) {
+                        if (player.playbackState == Player.STATE_ENDED && player.playWhenReady) {
                             val nextToPlay = previousCount.coerceIn(0, player.mediaItemCount - 1)
                             android.util.Log.i("MusicPlayer", "End of queue reached: auto-resuming infinite playback at index $nextToPlay")
                             resolveAndPlayQueueItem(nextToPlay)
@@ -5907,11 +6508,13 @@ class MusicPlayer @Inject constructor(
         if (isCasting) return
         if (!playerDelegate.isInitialized()) return
         if (player.mediaItemCount == 0) return
-        // An explicit user action or error-recovery path already owns the
-        // next transition â€” never steal it. This keeps manual next(),
-        // queue-taps and unavailable-skips authoritative.
-        if (playRequest?.isActive == true) return
-        if (unavailableSkipJob?.isActive == true) return
+        if (!PlaybackTransportPolicy.shouldHandleNaturalTrackEnd(
+                playWhenReady = player.playWhenReady,
+                playbackState = player.playbackState,
+                hasActivePlayRequest = playRequest?.isActive == true,
+                hasActiveSkipJob = unavailableSkipJob?.isActive == true,
+            )
+        ) return
         val currentIndex = player.currentMediaItemIndex
         if (currentIndex == C.INDEX_UNSET || currentIndex !in 0 until player.mediaItemCount) return
         val currentMediaItem = player.currentMediaItem
@@ -6002,11 +6605,31 @@ class MusicPlayer @Inject constructor(
                     return
                 }
                 _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                player.pause()
                 persistPlaybackSession()
                 return
             }
         }
-        if (nextIndex == currentIndex || nextIndex !in 0 until player.mediaItemCount) return
+        if (nextIndex == currentIndex) {
+            // Single-item queue on repeat-all: getNextWindowIndex wraps to the
+            // current item itself, which used to return here without replaying
+            // (#754: loop-all appeared to do nothing at the queue end, while
+            // loop-one — manually replayed above — looped forever). Replay the
+            // current item exactly like the repeat-one branches; when the
+            // deck's own repeat handling already looped, this path never runs.
+            val repeatAll = player.repeatMode == Player.REPEAT_MODE_ALL ||
+                _state.value.repeatMode == Player.REPEAT_MODE_ALL
+            if (!repeatAll) return
+            runCatching {
+                player.seekTo(currentIndex, 0L)
+                player.prepare()
+                player.play()
+            }
+            resetPlayhead(0L, mediaId)
+            _state.update { it.copy(positionMs = 0L, isPlaying = true) }
+            return
+        }
+        if (nextIndex !in 0 until player.mediaItemCount) return
         // Never land on a track already proven unavailable in this session.
         var guard = 0
         while (guard++ < player.mediaItemCount) {
@@ -6022,6 +6645,7 @@ class MusicPlayer @Inject constructor(
         }
         if (nextIndex == C.INDEX_UNSET || nextIndex !in 0 until player.mediaItemCount) {
             _state.update { it.copy(isPlaying = false, isBuffering = false) }
+            player.pause()
             persistPlaybackSession()
             return
         }
@@ -6106,6 +6730,57 @@ class MusicPlayer @Inject constructor(
     @MainThread
     private fun updateRenderStallWatchdog(nowMs: Long) {
         val snapshot = _state.value
+        val isBlendingNow = autoMixCoordinator.get().isBlending ||
+            autoMixCoordinator.get().telemetry.value.isBlendingActive
+        if (playerDelegate.isInitialized() &&
+            PlaybackTransportPolicy.shouldRestoreMutedPlayerVolume(
+                isCasting = isCasting,
+                isPlaying = player.isPlaying,
+                hotSwapActive = hotSwapActive,
+                inPlaceFadeActive = inPlaceFadeActive,
+                isCrossfading = outgoingPlayer != null || snapshot.isCrossfading,
+                isAutoMixBlending = isBlendingNow,
+                appVolume = appVolume,
+                playerVolume = runCatching { player.volume }.getOrDefault(appVolume),
+            )
+        ) {
+            android.util.Log.w("MusicPlayer", "Restoring stranded player volume (${player.volume} -> $appVolume)")
+            runCatching { player.volume = appVolume }
+        }
+        // Last-resort heal for a deck stranded at exactly zero volume: the
+        // flag-based guard above stays blocked while any transition flag is
+        // stuck true after an interrupted fade, leaving the timeline silently
+        // advancing (and external transport inaudible). Keyed on actually
+        // running fade jobs, sustained zero only — a legitimate blend start
+        // holds the incoming deck at zero for a few frames and is untouched.
+        if (playerDelegate.isInitialized()) {
+            val liveVolume = runCatching { player.volume }.getOrDefault(appVolume)
+            if (liveVolume == 0f) {
+                if (zeroVolumeSinceMs == 0L) zeroVolumeSinceMs = nowMs
+            } else {
+                zeroVolumeSinceMs = 0L
+            }
+            val fadeJobActive = pauseFade != null ||
+                hotSwapFade != null ||
+                hotSwapFadeJob?.isActive == true ||
+                inPlaceFadeJob?.isActive == true
+            if (PlaybackTransportPolicy.shouldRestoreZeroedPlayerVolume(
+                    isCasting = isCasting,
+                    isPlaying = player.isPlaying,
+                    fadeJobActive = fadeJobActive,
+                    appVolume = appVolume,
+                    playerVolume = liveVolume,
+                    sustainedZeroMs = if (zeroVolumeSinceMs == 0L) 0L else nowMs - zeroVolumeSinceMs,
+                )
+            ) {
+                android.util.Log.w(
+                    "MusicPlayer",
+                    "Restoring zeroed player volume after ${nowMs - zeroVolumeSinceMs}ms at zero (-> $appVolume)",
+                )
+                zeroVolumeSinceMs = 0L
+                runCatching { player.volume = appVolume }
+            }
+        }
         val stalledWindow = player.currentMediaItemIndex
         val mediaId = player.currentMediaItem?.mediaId
         val windowOk = !isCasting &&
@@ -6117,7 +6792,7 @@ class MusicPlayer @Inject constructor(
             playRequest?.isActive != true &&
             unavailableSkipJob?.isActive != true &&
             outgoingPlayer == null &&
-            !autoMixCoordinator.get().telemetry.value.isBlendingActive &&
+            !isBlendingNow &&
             player.playbackState != Player.STATE_BUFFERING &&
             !snapshot.isBuffering &&
             lastSeekTargetMs < 0L &&
@@ -6162,9 +6837,12 @@ class MusicPlayer @Inject constructor(
         // was most of the main thread's playback work. 1 s is plenty for a 10 s timeout.
         if (nowMs - lastMusicActiveCheckMs < MUSIC_ACTIVE_CHECK_INTERVAL_MS) return
         lastMusicActiveCheckMs = nowMs
+        val activeSink = playerToSink[player]
         val directOutputBypass =
             (exclusiveUsbOutput.isActive() && exclusiveUsbOutput.isStreamingAudio()) ||
             internalDirectOutput.isActive()
+        // isMusicActive is a binder call; refresh it off the ticker thread
+        // (1 s gate above) instead of blocking the 60 ms cadence on it.
         if (!directOutputBypass && musicActiveRefreshInFlight.compareAndSet(false, true)) {
             val am = audioManager
             applicationScope.launch(Dispatchers.IO) {
@@ -6177,10 +6855,27 @@ class MusicPlayer @Inject constructor(
                 }
             }
         }
-        val musicActive = directOutputBypass || cachedMusicActive
-        if (posNow == lastAdvancingPositionMs || musicActive) {
+        val usbActive = exclusiveUsbOutput.isActive()
+        val internalActive = internalDirectOutput.isActive()
+        val internalAlive = !internalActive || internalDirectOutput.isAlive()
+        val systemMusicActive = directOutputBypass || cachedMusicActive
+        val sinkWriteStalled = activeSink?.isWriteStalled(nowMs, SINK_WRITE_STALL_TIMEOUT_MS) == true
+        val sinkDigitalSilence = activeSink?.isDigitalSilenceStalled(nowMs, SILENT_PCM_TIMEOUT_MS) == true
+        val durNow = effectiveDuration(player.duration, player, snapshot.durationMs)
+        val inaudible = PlaybackTransportPolicy.isMidTrackOutputInaudible(
+            usbExclusiveActive = usbActive,
+            internalDirectActive = internalActive,
+            internalDirectAlive = internalAlive,
+            systemMusicActive = systemMusicActive,
+            sinkWriteStalled = sinkWriteStalled,
+            sinkDigitalSilenceMidTrack = sinkDigitalSilence,
+            appVolume = appVolume,
+            positionMs = posNow,
+            durationMs = durNow,
+        )
+        if (posNow == lastAdvancingPositionMs || !inaudible) {
             lastAdvancingPositionMs = posNow
-            if (musicActive) {
+            if (!inaudible) {
                 silentRecoveries.remove(mediaId)
                 inaudibleSinceMs = 0L
             }
@@ -6278,6 +6973,8 @@ class MusicPlayer @Inject constructor(
         if (windowResolved && attempt == 1) {
             resetRenderWatchdog()
             // A seek keeps a wedged AudioTrack; stop() releases the sink so prepare() opens a fresh one.
+            runCatching { player.volume = appVolume }
+            runCatching { playerToSink[player]?.recoverFromSilentStall(dropInternalDirect = true) }
             runCatching {
                 player.stop()
                 player.seekTo(positionMs)
@@ -6869,12 +7566,22 @@ class MusicPlayer @Inject constructor(
 
         val cleanTitle = cleanTrackTitle(title)
         val cleanArtist = cleanTrackArtist(artist)
+        val miscDownloadSnapshot = runCatching { settingsPreferences.settings.first() }.getOrNull()
         val downloadFolder = runCatching {
-            com.lastwave.app.data.local.sanitizeDownloadFolderName(settingsPreferences.settings.first().downloadFolder)
+            com.lastwave.app.data.local.sanitizeDownloadFolderName(
+                miscDownloadSnapshot?.downloadFolder ?: com.lastwave.app.data.local.DEFAULT_DOWNLOAD_FOLDER,
+            )
         }.getOrDefault(com.lastwave.app.data.local.DEFAULT_DOWNLOAD_FOLDER)
-        val downloadDirs = listOf(downloadFolder, com.lastwave.app.data.local.DEFAULT_DOWNLOAD_FOLDER)
-            .distinct()
-            .map { File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), it) }
+        val folderNames = listOf(downloadFolder, com.lastwave.app.data.local.DEFAULT_DOWNLOAD_FOLDER).distinct()
+        val downloadsPublicRoot = runCatching {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        }.getOrNull()
+        val downloadDirs = (
+            folderNames.map { File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), it) } +
+                listOfNotNull(downloadsPublicRoot).flatMap { dlRoot ->
+                    folderNames.map { File(dlRoot, "$it/Music") }
+                }
+            ).distinctBy { it.absolutePath }
         val appMusicDir = appContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
 
         // 2. Query Room database with multiple fallbacks
@@ -6888,15 +7595,12 @@ class MusicPlayer @Inject constructor(
                     ?: dao.findByTitleAndArtist(title, artist)
                     ?: (if (cleanKey != key) dao.findByTrackKey(cleanKey) else null)
                     ?: (if (cleanTitle != title || cleanArtist != artist) dao.findByTitleAndArtist(cleanTitle, cleanArtist) else null)
-                    ?: (if (!deepScan) null else dao.getAllList().firstOrNull { entity ->
-                        val eTitle = entity.title.trim()
-                        val eArtist = entity.artist.trim()
-                        eTitle.equals(title, ignoreCase = true) && eArtist.equals(artist, ignoreCase = true) ||
-                            cleanTrackTitle(eTitle).equals(cleanTitle, ignoreCase = true) &&
-                            (cleanTrackArtist(eArtist).equals(cleanArtist, ignoreCase = true) ||
-                             eArtist.contains(cleanArtist, ignoreCase = true) ||
-                             cleanArtist.contains(eArtist, ignoreCase = true))
-                    })
+                    ?: (if (!deepScan) null else com.lastwave.app.data.download.findMatchingDownloadedTrack(
+                        entities = dao.getAllList(),
+                        title = title,
+                        artist = artist,
+                        videoId = track.videoId,
+                    ))
             }.getOrNull()
         }
 
@@ -6917,10 +7621,32 @@ class MusicPlayer @Inject constructor(
                     knownDurationMs = downloaded.durationMs.takeIf { it > 0L },
                 )
                 if (resolved != null) {
+                    val issue = AudioHeaderInspector.diagnoseAudioFile(
+                        context = appContext,
+                        targetUrl = candidate,
+                        expectedLossless = downloaded.isLossless,
+                        expectedDurationMs = downloaded.durationMs,
+                    )
+                    if (issue != AudioIntegrityIssue.NONE) {
+                        applicationScope.launch(Dispatchers.IO) {
+                            runCatching { trackDownloadManager.get().autoRepairIfNeeded(downloaded) }
+                        }
+                        if (issue == AudioIntegrityIssue.EMPTY_OR_MISSING ||
+                            issue == AudioIntegrityIssue.HTML_OR_TEXT_ERROR ||
+                            issue == AudioIntegrityIssue.CONTAINER_CORRUPT
+                        ) {
+                            continue
+                        }
+                    }
                     if (candidate != downloaded.filePath && candidate.startsWith("/")) {
                         runCatching { dao?.insert(downloaded.copy(filePath = candidate)) }
                     }
                     return resolved
+                }
+            }
+            if (!deepScan) {
+                applicationScope.launch(Dispatchers.IO) {
+                    runCatching { trackDownloadManager.get().autoRepairIfNeeded(downloaded) }
                 }
             }
             if (deepScan) {
@@ -6947,8 +7673,9 @@ class MusicPlayer @Inject constructor(
         // files was blocking playback even when the YouTube URL was cached.
         if (!deepScan) return null
 
-        // 4. Fallback: Search physical download directories (Music/<folder> + legacy Music/LastWave)
-        val candidateExtensions = listOf("flac", "m4a", "mp3", "opus", "ogg", "webm", "wav")
+        // 4. Fallback: Search physical download directories (Music/<folder> + legacy Music/LastWave
+        //    + Downloads/<folder>/Music) and persisted custom SAF tree.
+        val candidateExtensions = listOf("flac", "m4a", "mp3", "opus", "ogg", "webm", "wav", "aac")
         val candidateBases = listOf(
             "$artist - $title",
             "$cleanArtist - $cleanTitle",
@@ -6958,20 +7685,86 @@ class MusicPlayer @Inject constructor(
         ).map { sanitizeFilename(it) }.distinct()
 
         val searchDirs = (downloadDirs.filter { it.exists() } + listOfNotNull(appMusicDir?.takeIf { it.exists() })).distinctBy { it.absolutePath }
-        // Index each dir once (organized subfolders can hold many files).
+        val indexedFiles = mutableListOf<File>()
         val indexedByName = mutableMapOf<String, File>()
         val scanContext = currentCoroutineContext()
         for (dir in searchDirs) {
             dir.walkTopDown().maxDepth(6).forEach { f ->
                 scanContext.ensureActive()
-                if (f.isFile && f.length() > 0) indexedByName.getOrPut(f.name) { f }
+                if (f.isFile && f.length() >= com.lastwave.app.data.download.TrackDownloadManager.MIN_VALID_AUDIO_BYTES) {
+                    indexedFiles.add(f)
+                    indexedByName.getOrPut(f.name) { f }
+                }
             }
         }
-        for (base in candidateBases) {
-            for (ext in candidateExtensions) {
-                val candidateFile = indexedByName["$base.$ext"] ?: continue
+        val normTitle = com.lastwave.app.data.download.normalizeTrackMatchText(cleanTitle)
+        val normArtists = com.lastwave.app.data.download.primaryArtistCandidates(artist)
+        val targetVideoId = track.videoId?.trim()?.takeIf { it.length == 11 }
+        val matchedFile: File? = candidateBases.firstNotNullOfOrNull { base ->
+            candidateExtensions.firstNotNullOfOrNull { ext -> indexedByName["$base.$ext"] }
+        } ?: indexedFiles.firstOrNull { f ->
+            val ext = f.extension.lowercase()
+            if (ext !in candidateExtensions) return@firstOrNull false
+            val fileId = com.lastwave.app.data.download.TrackDownloadManager.extractSongId(f.nameWithoutExtension)
+            if (targetVideoId != null && fileId == targetVideoId) return@firstOrNull true
+            val (parsedArtist, parsedTitle) = com.lastwave.app.data.download.TrackDownloadManager.parseArtistAndTitleFromFilename(f.nameWithoutExtension, fileId)
+            com.lastwave.app.data.download.normalizeTrackMatchText(parsedTitle) == normTitle &&
+                (parsedArtist == "Unknown Artist" || com.lastwave.app.data.download.primaryArtistCandidates(parsedArtist).any { ea ->
+                    normArtists.any { ta -> ea == ta || ea.contains(ta) || ta.contains(ea) }
+                })
+        }
+
+        if (matchedFile != null) {
+            val ext = matchedFile.extension.lowercase()
+            val resolved = checkAndBuildLocalStream(
+                targetUrl = matchedFile.absolutePath,
+                displayTitle = title,
+                displayArtist = artist,
+                knownDurationMs = track.durationMs ?: findKnownDuration(track),
+            )
+            if (resolved != null) {
+                runCatching {
+                    dao?.insert(
+                        DownloadedTrackEntity(
+                            trackKey = "${cleanArtist.lowercase()}_${cleanTitle.lowercase()}",
+                            title = title,
+                            artist = artist,
+                            album = track.album.orEmpty(),
+                            artworkUrl = track.artworkUrl,
+                            filePath = matchedFile.absolutePath,
+                            fileSizeBytes = matchedFile.length(),
+                            formatBadge = ext.uppercase(),
+                            isLossless = ext.equals("flac", ignoreCase = true) || ext.equals("wav", ignoreCase = true),
+                            downloadedAtMillis = matchedFile.lastModified(),
+                        )
+                    )
+                }
+                return resolved
+            }
+        }
+
+        val safTreeUri = com.lastwave.app.data.download.SafTreeFiles.parseTreeUri(miscDownloadSnapshot?.downloadTreeUri)
+        if (safTreeUri != null && com.lastwave.app.data.download.SafTreeFiles.hasPersistedAccess(appContext, safTreeUri.toString())) {
+            val safEntry = com.lastwave.app.data.download.SafTreeFiles.walkAudioFiles(
+                context = appContext,
+                treeUri = safTreeUri,
+                extensions = candidateExtensions.toSet(),
+                minBytes = com.lastwave.app.data.download.TrackDownloadManager.MIN_VALID_AUDIO_BYTES,
+            ).firstOrNull { entry ->
+                val baseName = entry.name.substringBeforeLast('.')
+                val fileId = com.lastwave.app.data.download.TrackDownloadManager.extractSongId(baseName)
+                if (targetVideoId != null && fileId == targetVideoId) return@firstOrNull true
+                val (parsedArtist, parsedTitle) = com.lastwave.app.data.download.TrackDownloadManager.parseArtistAndTitleFromFilename(baseName, fileId)
+                com.lastwave.app.data.download.normalizeTrackMatchText(parsedTitle) == normTitle &&
+                    (parsedArtist == "Unknown Artist" || com.lastwave.app.data.download.primaryArtistCandidates(parsedArtist).any { ea ->
+                        normArtists.any { ta -> ea == ta || ea.contains(ta) || ta.contains(ea) }
+                    })
+            }
+            if (safEntry != null) {
+                val ext = safEntry.name.substringAfterLast('.', "").lowercase()
+                val uriStr = safEntry.uri.toString()
                 val resolved = checkAndBuildLocalStream(
-                    targetUrl = candidateFile.absolutePath,
+                    targetUrl = uriStr,
                     displayTitle = title,
                     displayArtist = artist,
                     knownDurationMs = track.durationMs ?: findKnownDuration(track),
@@ -6985,11 +7778,12 @@ class MusicPlayer @Inject constructor(
                                 artist = artist,
                                 album = track.album.orEmpty(),
                                 artworkUrl = track.artworkUrl,
-                                filePath = candidateFile.absolutePath,
-                                fileSizeBytes = candidateFile.length(),
+                                filePath = uriStr,
+                                mediaStoreUri = uriStr,
+                                fileSizeBytes = safEntry.sizeBytes,
                                 formatBadge = ext.uppercase(),
-                                isLossless = ext.equals("flac", ignoreCase = true),
-                                downloadedAtMillis = candidateFile.lastModified(),
+                                isLossless = ext.equals("flac", ignoreCase = true) || ext.equals("wav", ignoreCase = true),
+                                downloadedAtMillis = safEntry.lastModifiedMs.takeIf { it > 0 } ?: System.currentTimeMillis(),
                             )
                         )
                     }
@@ -7194,6 +7988,12 @@ class MusicPlayer @Inject constructor(
         if (allowLocalDownloads) {
             resolveLocalDownloadedAudioStream(track, deepScan = false)?.let { return@coroutineScope it }
         }
+        if (miscSnapshot.offlineModeEnabled) {
+            if (allowLocalDownloads) {
+                resolveLocalDownloadedAudioStream(track, deepScan = true)?.let { return@coroutineScope it }
+            }
+            throw OfflineTrackNotDownloadedException()
+        }
         val wantProvider = allowLossless && (miscSnapshot.preferLosslessStreaming || miscSnapshot.jioSaavnEnabled) &&
             requestedQuality != LosslessMusicApi.QUALITY_YOUTUBE &&
             losslessBudget != LosslessBudget.Disabled
@@ -7221,7 +8021,9 @@ class MusicPlayer @Inject constructor(
         val provider = if (wantProvider && (preparedProvider != null || !losslessMusicApi.isCoolingDown || miscSnapshot.jioSaavnEnabled)) {
             val resolveScope = if (canPromote) applicationScope else this
             resolveScope.async(Dispatchers.IO + addonMatched, start = CoroutineStart.LAZY) {
-                preparedProvider ?: try {
+                // Roaming cache-only (opt-in): an already-prepared local stream
+                // still wins above, but no new network resolve starts here.
+                preparedProvider ?: if (expansionRoamingCachedOnly()) null else try {
                     resolveLosslessTrackAudioStream(
                         track = track,
                         misc = miscSnapshot,
@@ -7274,6 +8076,8 @@ class MusicPlayer @Inject constructor(
                 val cached = prepared?.takeIf { it.youtubeCandidate != null }
                 val stream = if (cached != null && vpnYoutubeLoginRequiredExceptionOrNull() == null) {
                     cached
+                } else if (expansionRoamingCachedOnly()) {
+                    throw java.io.IOException("Roaming cache-only: track is not downloaded")
                 } else {
                     kotlinx.coroutines.withTimeout(STARTUP_FALLBACK_KEEPALIVE_MS) {
                         resolveYoutubeTrackAudioStream(track, videoId, claimPlayback, requestedQuality)
@@ -7337,6 +8141,7 @@ class MusicPlayer @Inject constructor(
                         name,
                         "tier=${streamQualityTier(winner)} codec=${winner.audioCodec} kbps=${winner.bitrateKbps} requested=$requestedQuality",
                     )
+                    recordExpansionWaterfall(name, providerAttempted = provider != null)
                 }
             }
         } finally {
@@ -7361,10 +8166,65 @@ class MusicPlayer @Inject constructor(
     internal fun selectedStreamingQuality(misc: MiscSettings): Int {
         val route = networkMonitor.activeRoute.value
         val profile = streamingProfile(misc, route)
-        if (!isAdaptive(misc, route)) return profile
-        return adaptiveTargetFor(route, profile)
-            ?: StreamingQualityPolicy.forBandwidth(profile, adaptiveBandwidthKbps(route), currentQuality = null)
+        val chosen = if (!isAdaptive(misc, route)) {
+            profile
+        } else {
+            adaptiveTargetFor(route, profile)
+                ?: StreamingQualityPolicy.forBandwidth(profile, adaptiveBandwidthKbps(route), currentQuality = null)
+        }
+        // Feature 3: never pull a tier the current output cannot carry (hi-res
+        // FLAC into an SBC link is ~90% wasted bytes, re-encoded anyway).
+        return if (QualityRuntime.current.outputCeiling) {
+            currentOutputCeiling().cappedTier(chosen)
+        } else {
+            chosen
+        }
     }
+
+    /** Output transport ceiling (feature 3), cached 5 s: BT codec polls are binder calls. */
+    private fun currentOutputCeiling(): OutputCeiling {
+        val now = SystemClock.elapsedRealtime()
+        cachedOutputCeiling?.takeIf { now - cachedCeilingAtMs < 5_000L }?.let { return it }
+        val btCodec = runCatching { BluetoothCodecHelper.readActiveCodec(appContext) }.getOrNull()
+        val btActive = btCodec != null ||
+            runCatching { BluetoothCodecHelper.isBluetoothOutputActive(appContext) }.getOrDefault(false)
+        val outputs = runCatching {
+            (appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.toList()
+        }.getOrNull().orEmpty()
+        val isUsb = exclusiveUsbOutput.isActive() || usbDacMonitor.state.value.dac != null ||
+            outputs.any {
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+            }
+        val isWired = outputs.any {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+                it.type == AudioDeviceInfo.TYPE_LINE_DIGITAL ||
+                it.type == AudioDeviceInfo.TYPE_AUX_LINE
+        }
+        val ceiling = OutputCeilingPolicy.resolve(
+            isUsbDac = isUsb,
+            isWired = isWired,
+            bluetoothCodecName = btCodec?.codecName,
+            bluetoothBitrateLabel = btCodec?.bitrateLabel,
+            bluetoothSampleRateHz = btCodec?.sampleRateHz?.takeIf { it > 0 },
+            isBluetoothActive = btActive,
+        )
+        cachedOutputCeiling = ceiling
+        cachedCeilingAtMs = now
+        return ceiling
+    }
+
+    private fun currentOutputCeilingTier(): Int? =
+        if (QualityRuntime.current.outputCeiling) currentOutputCeiling().ceilingTier else null
+
+    private fun isChargingNow(): Boolean = runCatching {
+        val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+        bm?.isCharging == true
+    }.getOrDefault(false)
 
     private fun adaptiveTargetFor(route: NetworkMonitor.ActiveRoute, profile: Int): Int? =
         adaptiveTargetQuality?.takeIf { it.network == route.network && it.profile == profile }?.quality
@@ -7378,16 +8238,6 @@ class MusicPlayer @Inject constructor(
     @MainThread
     private fun considerAdaptiveNetworkQuality(route: NetworkMonitor.ActiveRoute, routeChanged: Boolean) {
         if (routeChanged) enforceProfileOnUpcoming()
-        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        val batterySaver = powerManager?.isPowerSaveMode == true
-        val netProfile = AdaptiveProfileSelector.selectProfile(
-            isConnected = route.network != null,
-            isCellular = route.isCellular,
-            isUnmetered = route.isUnmetered,
-            bandwidthKbps = adaptiveBandwidthKbps(route),
-            batterySaver = batterySaver,
-        )
-        adaptiveLoadControl.updateProfile(AdaptiveProfileSelector.bufferProfileFor(netProfile))
         val network = route.network ?: return
         val settings = latestPlaybackSettings
         if (isAdaptive(settings, route)) {
@@ -7458,6 +8308,18 @@ class MusicPlayer @Inject constructor(
             return
         }
         val currentTier = streamQualityTier(currentStream)
+        // Opt-in anti-stall stepping + diagnostics feed (both no-op by default).
+        // A stepped-down tier goes through the same hot-swap request path as
+        // an adaptive downshift below.
+        val antiStallTier = sampleExpansionAntiStall(route, requestedQuality, currentTier, currentStream, now)
+        updateExpansionDiagnostics(route, track, positionMs, bufferedPositionMs)
+        if (antiStallTier != null &&
+            StreamingQualityPolicy.rank(antiStallTier) < StreamingQualityPolicy.rank(currentTier)
+        ) {
+            enforceProfileOnUpcoming()
+            requestQuality(antiStallTier)
+            return
+        }
         // One promotion per track and target: a track with no better source
         // must not re-run the provider search on every tick or cooldown.
         fun attempted(quality: Int) = activeUpgradeMediaId == item.mediaId && activeUpgradeTargetQuality == quality
@@ -7502,6 +8364,163 @@ class MusicPlayer @Inject constructor(
             atmosSupported = isSpatialAudioSupportedOnDevice(),
         )
 
+    /**
+     * Opt-in expansion caps over the already-composed tier (user selection,
+     * per-playlist policy, spectral truth). Factory defaults disable every
+     * cap, so [baseTier] passes through unchanged. The route ceiling keeps
+     * the bit-perfect purity invariant inside the engine: with USB-exclusive
+     * bit-perfect active and the ceiling itself off there is no cap at all.
+     */
+    private fun expansionQualityCap(baseTier: Int, track: PlayableTrack): Int {
+        if (!::streamingConfigStore.isInitialized) return baseTier
+        ensureExpansionConfigSync()
+        val config = expansionConfigCache
+        if (!config.networkTierProfilesEnabled && !config.routeQualityCeilingEnabled &&
+            !config.antiStallSteppingEnabled && !config.flagSuspectedLossyTranscodes
+        ) {
+            return baseTier
+        }
+        val networkTierCap = if (config.networkTierProfilesEnabled) {
+            val selected = selectedStreamingQuality(latestPlaybackSettings)
+            NetworkTierClassifier.resolveDecision(
+                tier = NetworkTierClassifier.detectTier(appContext),
+                config = config,
+                fallbackWifiQuality = selected,
+                fallbackCellularQuality = selected,
+            ).qualityTier
+        } else {
+            null
+        }
+        val routeCeiling = if (config.routeQualityCeilingEnabled && ::networkResilienceEngine.isInitialized) {
+            networkResilienceEngine.resolveRouteCeiling(
+                route = networkResilienceEngine.detectActiveRoute(),
+                config = config,
+                isBitPerfectActive = bitPerfectEnabled || exclusiveUsbOutput.isActive(),
+            )
+        } else {
+            null
+        }
+        val antiStallTier = if (config.antiStallSteppingEnabled) antiStallState?.currentTier else null
+        var capped = ExpansionQualityCaps.apply(baseTier, networkTierCap, routeCeiling, antiStallTier)
+        if (config.flagSuspectedLossyTranscodes) {
+            // Heuristic flag only labels/caps; it never deletes or blocks a file.
+            spectralVerdicts[track.mediaIdKey()]?.let { verdict ->
+                capped = QualityTiers.capTo(capped, verdict.effectiveTier)
+            }
+        }
+        return capped
+    }
+
+    /** True only for the opt-in roaming rule: profiles on + CACHED_ONLY policy + roaming link. */
+    private fun expansionRoamingCachedOnly(): Boolean {
+        if (!::streamingConfigStore.isInitialized) return false
+        val config = expansionConfigCache
+        if (!config.networkTierProfilesEnabled || config.roamingPolicy != RoamingPolicy.CACHED_ONLY) {
+            return false
+        }
+        return NetworkTierClassifier.detectTier(appContext) == NetworkTier.ROAMING
+    }
+
+    /**
+     * Records the winning source of the existing startup race for the
+     * diagnostics panel and the (Milestone 5) fallback pill. Execution order
+     * deliberately stays with the tuned local/provider/YouTube race — a
+     * sequential waterfall would regress cold-start latency — so this only
+     * observes and reports when the opt-in chain is enabled.
+     */
+    private fun recordExpansionWaterfall(name: String, providerAttempted: Boolean) {
+        val source = when (name) {
+            "local" -> WaterfallSource.LOCAL_DOWNLOAD
+            "youtube" -> WaterfallSource.YOUTUBE_OPUS
+            else -> WaterfallSource.PRIMARY_FLAC_ADDON
+        }
+        lastExpansionFallbackFrom =
+            if (name == "youtube" && providerAttempted) WaterfallSource.PRIMARY_FLAC_ADDON else null
+        if (!expansionConfigCache.waterfallEnabled || !::networkResilienceEngine.isInitialized) return
+        val fellBackFrom = lastExpansionFallbackFrom
+        networkResilienceEngine.updateDiagnostics { snapshot ->
+            snapshot.copy(
+                activeSource = source,
+                fellBackFrom = fellBackFrom,
+                lastError = if (fellBackFrom != null) {
+                    "Provider unavailable — fell back to YouTube"
+                } else {
+                    snapshot.lastError
+                },
+            )
+        }
+    }
+
+    /**
+     * Feeds one measured-throughput sample into the opt-in anti-stall
+     * hysteresis (starve/recovery windows from config: no flapping by
+     * construction). Returns the stepped-down tier only on the tick it steps.
+     * The adaptive-buffer tick never runs under bit-perfect/USB-exclusive
+     * output, so the purity invariant holds without extra checks here.
+     */
+    private fun sampleExpansionAntiStall(
+        route: NetworkMonitor.ActiveRoute,
+        requestedQuality: Int,
+        currentTier: Int,
+        currentStream: ResolvedStream,
+        nowMs: Long,
+    ): Int? {
+        if (!::streamingConfigStore.isInitialized) return null
+        ensureExpansionConfigSync()
+        val config = expansionConfigCache
+        if (!config.antiStallSteppingEnabled) {
+            antiStallState = null
+            return null
+        }
+        val measuredKbps = adaptiveBandwidthKbps(route) ?: return null
+        val machine = AntiStallHysteresis(
+            starveWindowMs = config.antiStallStarveWindowSec * 1000L,
+            recoveryWindowMs = config.antiStallRecoveryWindowSec * 1000L,
+        )
+        val previous = antiStallState
+        val baseState = if (previous == null) {
+            AntiStallHysteresis.State(currentTier = requestedQuality, maxAllowedTier = requestedQuality)
+        } else {
+            previous.copy(
+                maxAllowedTier = requestedQuality,
+                currentTier = StreamingQualityPolicy.capTo(previous.currentTier, requestedQuality),
+            )
+        }
+        val requiredKbps = currentStream.bitrateKbps?.toDouble()?.takeIf { it > 0.0 }
+            ?: QualityTiers.typicalBitrateKbps(currentTier).toDouble()
+        val next = machine.onThroughputSample(baseState, measuredKbps.toDouble(), requiredKbps, nowMs)
+        antiStallState = next
+        return next.currentTier.takeIf {
+            StreamingQualityPolicy.rank(it) < StreamingQualityPolicy.rank(baseState.currentTier)
+        }
+    }
+
+    /** Throttled (1 s) push of live player/network state into the diagnostics snapshot. */
+    private fun updateExpansionDiagnostics(
+        route: NetworkMonitor.ActiveRoute,
+        track: PlayableTrack,
+        positionMs: Long,
+        bufferedPositionMs: Long,
+    ) {
+        if (!::networkResilienceEngine.isInitialized) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastExpansionDiagMs < 1_000L) return
+        lastExpansionDiagMs = now
+        val ema = antiStallState?.emaThroughputKbps?.toInt()
+        val measured = adaptiveBandwidthKbps(route)
+        networkResilienceEngine.updateDiagnostics { snapshot ->
+            snapshot.copy(
+                trackTitle = track.title,
+                throughputEmaKbps = ema ?: measured ?: snapshot.throughputEmaKbps,
+                bufferAheadMs = (bufferedPositionMs - positionMs).coerceAtLeast(0L),
+                recentRetryCount = expansionRetryCount,
+                lastError = expansionLastError ?: snapshot.lastError,
+                activeRoute = networkResilienceEngine.detectActiveRoute(),
+                networkTier = NetworkTierClassifier.detectTier(appContext),
+            )
+        }
+    }
+
     private suspend fun resolveLosslessTrackAudioStream(
         track: PlayableTrack,
         misc: MiscSettings,
@@ -7510,7 +8529,21 @@ class MusicPlayer @Inject constructor(
         requestedQuality: Int? = null,
     ): ResolvedStream? {
         val atmosSupported = isSpatialAudioSupportedOnDevice()
-        val effectiveQuality = effectiveLosslessQuality(misc, requestedQuality)
+        val baseEffectiveQuality = effectiveLosslessQuality(misc, requestedQuality)
+        // Per-playlist policy (feature 18) first, then measured spectral
+        // truth (feature 1): a fake hi-res verdict steps this tier down
+        // before any bytes are pulled.
+        val playlistCapped = QualityRuntime.current.policyFor(track.contextPlaylistId)
+            ?.let { it.applyTo(baseEffectiveQuality) } ?: baseEffectiveQuality
+        val spectralCapped = if (QualityRuntime.current.spectralTruthStreaming) {
+            spectralVerdicts[track.mediaIdKey()]
+                ?.let { QualityTiers.capTo(playlistCapped, it.effectiveTier) } ?: playlistCapped
+        } else {
+            playlistCapped
+        }
+        // Opt-in expansion caps (network tier / route ceiling / anti-stall /
+        // suspected-lossy heuristic) compose last and only ever lower.
+        val effectiveQuality = expansionQualityCap(spectralCapped, track)
         suspend fun resolveNativeSaavn(): ResolvedStream? {
             if (!misc.jioSaavnEnabled || effectiveQuality == LosslessMusicApi.QUALITY_YOUTUBE) return null
             val saavn = jioSaavnService.resolveStream(
@@ -7580,6 +8613,21 @@ class MusicPlayer @Inject constructor(
             )
         }
         if (stream == null && effectiveQuality != LosslessMusicApi.QUALITY_YOUTUBE) {
+            // Lossless Lock (Sharpest #4): with the lock on, a lossless request
+            // never silently degrades to a lossy fallback — hold instead.
+            val lock = LosslessLock.decide(
+                lockOn = QualityRuntime.current.losslessLock,
+                requestedTier = effectiveQuality,
+                resolvedTier = LosslessMusicApi.QUALITY_YOUTUBE,
+                retriesExhausted = true,
+            )
+            if (lock == LockAction.PLAY_AMBER || lock == LockAction.HOLD_AND_RERESOLVE) {
+                android.util.Log.i(
+                    "MusicPlayer",
+                    "[LOSSLESS-LOCK] no lossless source for '${track.title}'; holding instead of lossy fallback",
+                )
+                return null
+            }
             resolveNativeSaavn()?.let { return it }
         }
         stream = stream ?: return null
@@ -7782,7 +8830,7 @@ class MusicPlayer @Inject constructor(
             }
         }
 
-        return ResolvedStream(
+        val resolvedStream = ResolvedStream(
             url = playUrl,
             mimeType = mimeType,
             bitrateKbps = stream.bitrateKbps,
@@ -7800,6 +8848,118 @@ class MusicPlayer @Inject constructor(
                 ?: (System.currentTimeMillis() + 2 * 60 * 60 * 1000L),
             sourceName = stream.sourceName,
         )
+        probeSpectralStreamAsync(
+            track = track,
+            claimedTier = stream.formatId,
+            isLosslessContainer = isLossless,
+            url = playUrl,
+            mimeType = mimeType,
+            headers = emptyMap(),
+        )
+        return resolvedStream
+    }
+
+    /** Quality audition plan for the playing track (feature 17), or null at the top tier. */
+    fun auditionPlan(): com.lastwave.app.data.quality.AuditionPlan? {
+        val item = player.currentMediaItem ?: return null
+        if (item.localConfiguration?.customCacheKey?.let(preparedStreams::get) == null) return null
+        return com.lastwave.app.data.quality.Audition.plan(selectedStreamingQuality(latestPlaybackSettings))
+    }
+
+    /** Switches the playing track to the audition's one-tier-up stream, same position. */
+    fun startQualityAudition(): Boolean {
+        val item = player.currentMediaItem ?: return false
+        val stream = item.localConfiguration?.customCacheKey?.let(preparedStreams::get) ?: return false
+        val plan = com.lastwave.app.data.quality.Audition.plan(selectedStreamingQuality(latestPlaybackSettings))
+            ?: return false
+        return runCatching {
+            scheduleQualityUpgrade(
+                track = item.toPlayableTrack(),
+                expectedMediaId = item.mediaId,
+                generation = playRequestGeneration.get(),
+                currentStream = stream,
+                requestedQualityOverride = plan.compareTier,
+            )
+        }.getOrDefault(false)
+    }
+
+    /** Returns the playing track to the user's selected quality after an audition. */
+    fun stopQualityAudition() {
+        val item = player.currentMediaItem ?: return
+        val stream = item.localConfiguration?.customCacheKey?.let(preparedStreams::get) ?: return
+        runCatching {
+            scheduleQualityUpgrade(
+                track = item.toPlayableTrack(),
+                expectedMediaId = item.mediaId,
+                generation = playRequestGeneration.get(),
+                currentStream = stream,
+            )
+        }
+    }
+
+    /**
+     * Background spectral-truth probe (feature 1): decodes a few seconds of
+     * the resolved stream off the playback path, caches the verdict, badges
+     * the playing track honestly, and — while the track is young — steps
+     * playback down when a claimed hi-res stream measures upsampled.
+     * DASH manifests have no single media file to decode and are skipped.
+     */
+    private fun probeSpectralStreamAsync(
+        track: PlayableTrack,
+        claimedTier: Int,
+        isLosslessContainer: Boolean,
+        url: String,
+        mimeType: String,
+        headers: Map<String, String>,
+    ) {
+        if (!QualityRuntime.current.spectralTruthStreaming || !isLosslessContainer) return
+        val key = track.mediaIdKey()
+        if (spectralVerdicts.containsKey(key)) return
+        if (url.isBlank() || url.startsWith("data:") ||
+            url.contains(".mpd", ignoreCase = true) ||
+            mimeType == MimeTypes.APPLICATION_MPD ||
+            mimeType.contains("mpegurl", ignoreCase = true)
+        ) return
+        applicationScope.launch(Dispatchers.IO) {
+            val decoded = PcmProbe.decodeForSpectralCheck(appContext, url, headers) ?: return@launch
+            val report = SpectralCutoffAnalyzer.analyzeMonoPcm(decoded.samples, decoded.sampleRateHz)
+                ?: return@launch
+            val judgement = SpectralTruth.judgeReport(
+                claimedTier = claimedTier,
+                isLosslessContainer = true,
+                estimatedCutoffHz = report.estimatedCutoffHz,
+                isLikelyUpsampledTranscode = report.isLikelyUpsampledTranscode,
+                claimedSampleRateHz = decoded.sampleRateHz,
+                effectiveBits = report.effectiveBits,
+            )
+            spectralVerdicts[key] = judgement
+            val badgeText = judgement.badge?.takeIf {
+                judgement.steppedDown ||
+                    judgement.verdict == com.lastwave.app.data.quality.SpectralVerdict.LOSSY_SOURCE
+            }
+            if (badgeText.isNullOrBlank() && !judgement.steppedDown) return@launch
+            withContext(Dispatchers.Main.immediate) {
+                val item = player.currentMediaItem ?: return@withContext
+                if (item.toPlayableTrack().mediaIdKey() != key) return@withContext
+                if (!badgeText.isNullOrBlank()) {
+                    _state.update { it.copy(spectralBadge = badgeText, spectralBadgeKey = key) }
+                }
+                if (judgement.steppedDown && player.currentPosition in 0..60_000L) {
+                    val currentStream = item.localConfiguration?.customCacheKey?.let(preparedStreams::get)
+                    if (currentStream != null) {
+                        runCatching {
+                            scheduleQualityUpgrade(
+                                track = track,
+                                expectedMediaId = item.mediaId,
+                                generation = playRequestGeneration.get(),
+                                currentStream = currentStream,
+                                requestedQualityOverride = judgement.effectiveTier,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     internal suspend fun resolveYoutubeTrackAudioStream(
@@ -8765,39 +9925,77 @@ class MusicPlayer @Inject constructor(
                     stagePendingQuality(updatedMediaItem.mediaId, swapCandidate)
                     stagePendingQuality(track.mediaIdKey(), swapCandidate)
                     track.videoId?.let { stagePendingQuality(it, swapCandidate) }
-                    val prevVolume = runCatching { player.volume }.getOrDefault(1f)
-                    // The output reopens for the new stream; a ramp makes that a dip, not a click.
-                    for (i in HOT_SWAP_INPLACE_FADE_STEPS - 1 downTo 0) {
-                        player.volume = prevVolume * i / HOT_SWAP_INPLACE_FADE_STEPS
-                        delay(HOT_SWAP_INPLACE_FADE_STEP_MS)
-                    }
-                    if (generation != playRequestGeneration.get() || player.currentMediaItemIndex != currentIndex) {
-                        player.volume = prevVolume
-                        switchOutcome = "aborted"
-                        return@withContext
-                    }
-                    replaceMediaItemPreservingShuffle(currentIndex, updatedMediaItem)
-                    lastSeekTargetMs = swapTargetMs
-                    lastSeekAtElapsedMs = SystemClock.elapsedRealtime()
-                    player.seekTo(currentIndex, swapTargetMs)
-                    player.prepare()
-                    if (playWhenReady) {
-                        reclaimUsbBeforePlay()
-                        player.play()
-                    }
-                    applicationScope.launch(Dispatchers.Main.immediate) {
-                        withTimeoutOrNull(HOT_SWAP_READY_TIMEOUT_MS) {
-                            while (swappedPlayer.playbackState == Player.STATE_BUFFERING) delay(20L)
-                        }
-                        runCatching { swappedPlayer.setSeekParameters(SeekParameters.EXACT) }
-                        delay(30L)
-                        for (i in 1..HOT_SWAP_INPLACE_FADE_STEPS) {
-                            if (generation != playRequestGeneration.get()) break
-                            runCatching { player.volume = prevVolume * i / HOT_SWAP_INPLACE_FADE_STEPS }
+                    inPlaceFadeJob?.cancel()
+                    inPlaceFadeJob = null
+                    inPlaceFadeActive = true
+                    var fadeUpLaunched = false
+                    try {
+                        val targetVolume = appVolume
+                        // The output reopens for the new stream; a ramp makes that a dip, not a click.
+                        for (i in HOT_SWAP_INPLACE_FADE_STEPS - 1 downTo 0) {
+                            player.volume = targetVolume * i / HOT_SWAP_INPLACE_FADE_STEPS
                             delay(HOT_SWAP_INPLACE_FADE_STEP_MS)
                         }
-                        if (generation == playRequestGeneration.get()) {
-                            runCatching { player.volume = prevVolume }
+                        if (generation != playRequestGeneration.get() || player.currentMediaItemIndex != currentIndex) {
+                            player.volume = appVolume
+                            switchOutcome = "aborted"
+                            return@withContext
+                        }
+                        val shouldPlayNow = player.playWhenReady
+                        replaceMediaItemPreservingShuffle(currentIndex, updatedMediaItem)
+                        lastSeekTargetMs = swapTargetMs
+                        lastSeekAtElapsedMs = SystemClock.elapsedRealtime()
+                        player.seekTo(currentIndex, swapTargetMs)
+                        player.prepare()
+                        if (shouldPlayNow && player.playWhenReady) {
+                            player.play()
+                        }
+                        fadeUpLaunched = true
+                        inPlaceFadeJob = applicationScope.launch(Dispatchers.Main.immediate) {
+                            val selfFadeJob = coroutineContext[Job]
+                            try {
+                                withTimeoutOrNull(HOT_SWAP_READY_TIMEOUT_MS) {
+                                    while (player === swappedPlayer &&
+                                        swappedPlayer.playbackState == Player.STATE_BUFFERING &&
+                                        generation == playRequestGeneration.get()
+                                    ) {
+                                        delay(20L)
+                                    }
+                                }
+                                runCatching { swappedPlayer.setSeekParameters(SeekParameters.EXACT) }
+                                delay(30L)
+                                val rampTarget = appVolume
+                                for (i in 1..HOT_SWAP_INPLACE_FADE_STEPS) {
+                                    if (player !== swappedPlayer ||
+                                        generation != playRequestGeneration.get() ||
+                                        !player.playWhenReady
+                                    ) {
+                                        break
+                                    }
+                                    runCatching { player.volume = rampTarget * i / HOT_SWAP_INPLACE_FADE_STEPS }
+                                    delay(HOT_SWAP_INPLACE_FADE_STEP_MS)
+                                }
+                            } finally {
+                                if (inPlaceFadeJob === selfFadeJob) {
+                                    inPlaceFadeJob = null
+                                    inPlaceFadeActive = false
+                                }
+                                if (playerDelegate.isInitialized() && !isCasting && player === swappedPlayer &&
+                                    !hotSwapActive && !inPlaceFadeActive && outgoingPlayer == null &&
+                                    !autoMixCoordinator.get().isBlending
+                                ) {
+                                    runCatching { player.volume = appVolume }
+                                }
+                            }
+                        }
+                    } finally {
+                        if (!fadeUpLaunched) {
+                            inPlaceFadeActive = false
+                            if (playerDelegate.isInitialized() && !isCasting && player === swappedPlayer &&
+                                !hotSwapActive && outgoingPlayer == null && !autoMixCoordinator.get().isBlending
+                            ) {
+                                runCatching { player.volume = appVolume }
+                            }
                         }
                     }
 
@@ -9450,6 +10648,8 @@ class MusicPlayer @Inject constructor(
                         error
                     }
                     lastFailure = failure
+                    expansionRetryCount += 1
+                    expansionLastError = failure.message
                     if (attempt == 0 && failure is java.io.IOException) {
                         delay(PLAYBACK_RETRY_BASE_DELAY_MS + Random.nextLong(PLAYBACK_RETRY_JITTER_MS + 1L))
                     } else {
@@ -10029,6 +11229,9 @@ class MusicPlayer @Inject constructor(
                 ?: current?.let { findPreparedStreamFor(it, it.videoId, it.mediaIdKey() in losslessBypassMediaIds) }
         } else null
 
+        val isPlayingLocalCopyNow = (player.currentMediaItem?.localConfiguration?.uri?.scheme in setOf("file", "content")) ||
+            current?.isLocalTrack() == true ||
+            (streamForCurrent?.cacheKey?.let { it.startsWith("local:") || it.startsWith("offline:") } == true)
         val next = MusicPlayerState(
             current = current,
             queue = queue,
@@ -10054,6 +11257,7 @@ class MusicPlayer @Inject constructor(
             } ?: streamForCurrent?.let(::streamQualityTier) ?: previous.playingQualityTier.takeIf { sameTrack },
             sleepTimerRemainingMs = sleepTimerDeadlineMs?.minus(SystemClock.elapsedRealtime())?.coerceAtLeast(0),
             error = if (isPlayingState) null else previous.error,
+            isPlayingLocalCopy = isPlayingLocalCopyNow,
         )
         // automix telemetry is written from another thread, take it from the
         // current value instead of `previous` so we don't write back a stale one
@@ -10250,6 +11454,8 @@ class MusicPlayer @Inject constructor(
          *  second or two). User-muted-to-zero still counts as active, so
          *  this never fires on a deliberately silent phone. */
         const val INAUDIBLE_TIMEOUT_MS = 10_000L
+        const val SINK_WRITE_STALL_TIMEOUT_MS = 4_000L
+        const val SILENT_PCM_TIMEOUT_MS = 10_000L
         const val MUSIC_ACTIVE_CHECK_INTERVAL_MS = 1_000L
         /** Renderer-reset, then re-resolve. Beyond that the error/unavailable
          *  machinery owns the window â€” never loop recovery forever. */
@@ -10342,6 +11548,7 @@ internal fun PlayableTrack.toMediaItem(resolved: MusicPlayer.ResolvedStream? = n
                         resolved?.sourceName?.takeIf { it.isNotBlank() }?.let { putString("sourceName", it) }
                         putString("mediaType", mediaType.name)
                         showId?.takeIf { it.isNotBlank() }?.let { putString("showId", it) }
+                        contextPlaylistId?.takeIf { it.isNotBlank() }?.let { putString("contextPlaylistId", it) }
                     }
                 )
                 .build(),
@@ -10434,10 +11641,11 @@ internal fun MediaItem.toPlayableTrack(): PlayableTrack {
         mediaType = mediaType,
         showId = mediaMetadata.extras?.getString("showId"),
         trackNumber = mediaMetadata.trackNumber ?: mediaMetadata.extras?.getInt("trackNumber")?.takeIf { it > 0 },
+        contextPlaylistId = mediaMetadata.extras?.getString("contextPlaylistId"),
     )
 }
 
-fun GeneratedTrack.toPlayableTrack(): PlayableTrack {
+fun GeneratedTrack.toPlayableTrack(contextPlaylistId: String? = null): PlayableTrack {
     if (com.lastwave.app.data.generate.isLocalAudioPath(url)) {
         // Local songs: imported file, played straight from app storage.
         return PlayableTrack(
@@ -10449,6 +11657,7 @@ fun GeneratedTrack.toPlayableTrack(): PlayableTrack {
             playbackMimeType = com.lastwave.app.data.generate.LocalAudioFormats.mimeFor(url),
             durationMs = durationMs,
             trackNumber = trackNumber,
+            contextPlaylistId = contextPlaylistId,
         )
     }
     val videoId = youtubeVideoIdOrNull()
@@ -10458,6 +11667,7 @@ fun GeneratedTrack.toPlayableTrack(): PlayableTrack {
         album = album,
         artworkUrl = artworkUrl ?: videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" },
         videoId = videoId,
+        contextPlaylistId = contextPlaylistId,
     )
 }
 

@@ -270,7 +270,14 @@ class YtMusicSyncManager @Inject constructor(
             adoptedExisting = adopted != null
             mapping = YtPlaylistMapping(remoteId, playlist.title)
             allMappings[playlist.id] = mapping
-            preferences.setMappings(allMappings)
+            // Adopting a pre-existing remote must not persist yet: the new
+            // mapping's baseline is empty, so if this pass then throws, the
+            // next pass treats LastWave as authoritative and deletes every
+            // remote-only song from the user's own YouTube playlist. The
+            // baseline is recorded at the end of a successful pass; until
+            // then the unlinked remote is simply re-found next time. A
+            // freshly created (empty) remote is safe to persist now.
+            if (!adoptedExisting) preferences.setMappings(allMappings)
             mutatedRemote = true
         } else if (remoteId != null && mapping?.remoteTitle != playlist.title && playlist.title.isNotBlank()) {
             innerTube.renameRemotePlaylist(remoteId, playlist.title)
@@ -400,7 +407,10 @@ class YtMusicSyncManager @Inject constructor(
 
         // Pull account-side additions/removals into the local copy. Unmatched
         // local tracks are preserved because they have no reliable video ID.
-        if (finalVideoIds != desiredVideoIds) {
+        // Compare as sets: a list compare fires on intentional local
+        // duplicates alone (finalVideoIds is distinct), and the pull-back's
+        // distinctSongs() then silently deletes those duplicates.
+        if (finalVideoIds.toSet() != desiredVideoIds.toSet()) {
             val remoteMetadata = checkNotNull(innerTube.fetchPlaylist(remoteId)) {
                 "Could not read YouTube Music track metadata"
             }.tracks
@@ -425,15 +435,12 @@ class YtMusicSyncManager @Inject constructor(
                         // An imported file is never a duplicate of its YouTube copy.
                         if (track.isLocalFile() || track.key !in resolvedKeys) add(track)
                     } else if (videoId in finalSet && seenVideoIds.add(videoId)) {
-                        // The merge resolved this row's id: stamp it so the
-                        // persisted copy plays directly instead of searching.
-                        add(
-                            if (track.youtubeVideoIdOrNull() == null) {
-                                track.copy(url = "https://music.youtube.com/watch?v=$videoId")
-                            } else {
-                                track
-                            },
-                        )
+                        // Do NOT stamp a fuzzy-resolved id onto the row: next
+                        // pass it would count as an exact (pushable) identity
+                        // and the search guess would be uploaded to the
+                        // user's YouTube playlist, defeating the push guard
+                        // above. Explicit ids already sit on the track.
+                        add(track)
                     }
                 }
                 val represented = resolvedVideoIds.filterNotNull().toSet()
@@ -468,8 +475,13 @@ class YtMusicSyncManager @Inject constructor(
         for (orphanId in orphans) {
             val removed = mappings.remove(orphanId) ?: continue
             if (removed.deleteRemoteWithLocal) {
-                runCatching { innerTube.deleteRemotePlaylist(removed.remotePlaylistId) }
-                    .onFailure { Log.w(TAG, "Orphan remote delete failed (${removed.remotePlaylistId})", it) }
+                try {
+                    innerTube.deleteRemotePlaylist(removed.remotePlaylistId)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "Orphan remote delete failed (${removed.remotePlaylistId})", error)
+                }
             }
         }
         preferences.setMappings(mappings)

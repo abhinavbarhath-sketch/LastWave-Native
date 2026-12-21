@@ -19,10 +19,10 @@ on:
         default: false
 
 env:
-  CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.USE_BLACKSMITH == 'true' && '32' || '4' }}
-  GRADLE_MAX_WORKERS: ${{ vars.USE_BLACKSMITH == 'true' && '32' || '4' }}
-  GRADLE_HEAP: ${{ vars.USE_BLACKSMITH == 'true' && '-Xmx10g' || '-Xmx6g' }}
-  KOTLIN_HEAP: ${{ vars.USE_BLACKSMITH == 'true' && '-Xmx4g' || '-Xmx3g' }}
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.USE_BLACKSMITH != 'false' && '32' || '4' }}
+  GRADLE_MAX_WORKERS: ${{ vars.USE_BLACKSMITH != 'false' && '32' || '4' }}
+  GRADLE_HEAP: ${{ vars.USE_BLACKSMITH != 'false' && '-Xmx10g' || '-Xmx6g' }}
+  KOTLIN_HEAP: ${{ vars.USE_BLACKSMITH != 'false' && '-Xmx4g' || '-Xmx3g' }}
   NINJA_STATUS: "[%f/%t %es] "
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 500M
@@ -148,9 +148,14 @@ jobs:
           --tests 'com.lastwave.app.data.backup.BackupScrobblerCredentialsTest'
           --tests 'com.lastwave.app.ui.settings.SettingsClearAllDataTest'
           --tests 'com.lastwave.app.ui.wrapped.components.WrappedPaletteHueTest'
-          --tests 'com.lastwave.app.data.download.DownloadQualityAndFlacCheckTest'
-          --tests 'com.lastwave.app.playback.spatial.SpatialStudioTest'
+          --tests 'com.lastwave.app.data.music.YouTubePlaybackRequestTest'
+          --tests 'com.lastwave.app.data.wrapped.WrappedReleaseYearResolverTest'
+          --tests 'com.lastwave.app.ui.settings.FuzzyMatcherTest'
+          --tests 'com.lastwave.app.playback.AudioEnhancementMathTest'
+          --tests 'com.lastwave.app.playback.AudioAdvancedMathTest'
+          --tests 'com.lastwave.app.playback.TrustAndDailyDriverTest'
           --tests 'com.lastwave.app.util.*'
+          --tests 'com.lastwave.app.playback.auto.CarLyricLineTest'
           :core:testDebugUnitTest --tests 'com.lastwave.core.*'
           -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g"
           -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC"
@@ -305,6 +310,7 @@ jobs:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
       RELEASE_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
+      UPDATE_GITHUB_REPO: ${{ github.repository }}
 
     steps:
       - name: Checkout code
@@ -350,6 +356,38 @@ jobs:
       - name: Grant Gradle execute permission
         run: chmod +x gradlew
 
+      - name: Compute monotonic version code
+        id: version_code
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          text = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          m = re.search(r"^\s*versionCode\s*=\s*(\d+)", text, re.M)
+          base_code = int(m.group(1)) if m else 0
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          raw = subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/releases?per_page=100"],
+              text=True,
+          )
+          max_code = 0
+          for rel in json.loads(raw):
+              body = rel.get("body") or ""
+              cm = re.search(r"(?i)version\s*code\s*[:=]\s*`?(\d+)`?", body)
+              if cm:
+                  max_code = max(max_code, int(cm.group(1)))
+
+          version_code = max(base_code, max_code + 1) if max_code else base_code
+          print(f"version_code={version_code}")
+          print(f"base_version_code={base_code}")
+          print(f"max_release_version_code={max_code}")
+          PY
+
       - name: Build Release APK
         env:
           ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
@@ -360,6 +398,7 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
         run: >-
           ./gradlew :app:assembleRelease
+          -PforkVersionCode="${{ steps.version_code.outputs.version_code }}"
           -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g"
           -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC"
           --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --profile --stacktrace

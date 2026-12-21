@@ -36,8 +36,41 @@ object ParametricEqNative {
         }.onFailure { Log.w(TAG, "publish failed", it) }
     }
 
+    fun publishPerChannel(
+        enabled: Boolean,
+        linkLR: Boolean,
+        preampDb: Float,
+        left: List<NativeFilter>,
+        right: List<NativeFilter>,
+    ) {
+        if (!isAvailable) return
+        runCatching {
+            nativePublishPerChannel(
+                enabled = enabled,
+                linkLR = linkLR,
+                preampDb = preampDb,
+                lTypes = IntArray(left.size) { left[it].type },
+                lFreqs = FloatArray(left.size) { left[it].frequencyHz },
+                lGains = FloatArray(left.size) { left[it].gainDb },
+                lQs = FloatArray(left.size) { left[it].q },
+                lEnabled = BooleanArray(left.size) { left[it].enabled },
+                rTypes = IntArray(right.size) { right[it].type },
+                rFreqs = FloatArray(right.size) { right[it].frequencyHz },
+                rGains = FloatArray(right.size) { right[it].gainDb },
+                rQs = FloatArray(right.size) { right[it].q },
+                rEnabled = BooleanArray(right.size) { right[it].enabled },
+            )
+        }.onFailure { Log.w(TAG, "publishPerChannel failed", it) }
+    }
+
     /** True when an enabled configuration actually changes the signal. */
     fun isEngaged(): Boolean = isAvailable && runCatching { nativeIsEngaged() }.getOrDefault(false)
+
+    /** Sets 16-bit Direct PCM dither mode: 0 = None, 1 = TPDF, 2 = Noise-Shaped. */
+    fun setDitherMode(mode: Int) {
+        if (!isAvailable) return
+        runCatching { nativeSetDitherMode(mode.coerceIn(0, 2)) }
+    }
 
     data class NativeFilter(
         val type: Int,
@@ -65,7 +98,23 @@ object ParametricEqNative {
         qs: FloatArray,
         filterEnabled: BooleanArray,
     )
+    @JvmStatic external fun nativePublishPerChannel(
+        enabled: Boolean,
+        linkLR: Boolean,
+        preampDb: Float,
+        lTypes: IntArray,
+        lFreqs: FloatArray,
+        lGains: FloatArray,
+        lQs: FloatArray,
+        lEnabled: BooleanArray,
+        rTypes: IntArray,
+        rFreqs: FloatArray,
+        rGains: FloatArray,
+        rQs: FloatArray,
+        rEnabled: BooleanArray,
+    )
     @JvmStatic external fun nativeIsEngaged(): Boolean
+    @JvmStatic external fun nativeSetDitherMode(mode: Int)
     @JvmStatic external fun nativeCreate(): Long
     @JvmStatic external fun nativeDestroy(handle: Long)
     @JvmStatic external fun nativeConfigure(handle: Long, sampleRate: Int, channels: Int)

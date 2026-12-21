@@ -413,6 +413,7 @@ class DualDeckTransportCoordinator @Inject constructor(
         // The hand-over itself replays MusicPlayer's transition callbacks.
         if (swapping) return
         finishTempoGlide()
+        transportPaused = false
         val active = session
         if (active == null) {
             resetPlan()

@@ -315,6 +315,7 @@ internal fun LocalTrackListRow(
         onClick = onClick,
         onLongClick = onLongClick,
         modifier = modifier,
+        badgeArtist = track.artist.takeIf { it.isNotBlank() && !selectionActive },
         queueTrack = if (selectionActive) null else ({ track.toPlayableTrack() }),
         leading = {
             Box(modifier = Modifier.size(52.dp)) {

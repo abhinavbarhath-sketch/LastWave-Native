@@ -608,6 +608,8 @@ internal fun MiniPlayer(
             .graphicsLayer {
                 translationX = dragX.value
                 translationY = dragY.value.coerceAtLeast(0f)
+                scaleX = 1f
+                scaleY = 1f
                 val xProgress = abs(dragX.value) / (swipeThresholds.actionDistancePx * 4f)
                 val yProgress = dragY.value.coerceAtLeast(0f) / (swipeThresholds.dismissDistancePx * 4f)
                 alpha = (1f - xProgress - yProgress).coerceIn(0.55f, 1f)
@@ -642,7 +644,7 @@ internal fun MiniPlayer(
                             .collapseVerticalPadding(6.dp, 2.5.dp, compactProgress),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.collapseSquare(56.dp, 40.dp, compactProgress)) {
+    Box(Modifier.collapseSquare(56.dp, 40.dp, compactProgress)) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -686,7 +688,7 @@ internal fun MiniPlayer(
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(46.dp).collapseScale(0.85f, compactProgress),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+    Box(contentAlignment = Alignment.Center) {
                                 if (state.isBuffering) {
                                     ExpressiveInlineLoadingIndicator(
                                         size = 24.dp,
@@ -756,7 +758,7 @@ internal fun MiniPlayer(
                 ) {
                     // Keep the classic non-glass pill compact; the larger 80dp
                     // variant made the restored Material You tray feel oversized.
-                    Box(
+    Box(
                         modifier = Modifier
                             .collapseSquare(54.dp, 40.dp, compactProgress)
                             .graphicsLayer {
@@ -804,7 +806,7 @@ internal fun MiniPlayer(
                     }
 
                     // Solid vibrant play/pause button matching the theme primary color
-                    Box(
+    Box(
                         modifier = Modifier.size(42.dp).collapseScale(0.9f, compactProgress),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -815,7 +817,7 @@ internal fun MiniPlayer(
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+    Box(contentAlignment = Alignment.Center) {
                                 if (state.isBuffering) {
                                     ExpressiveInlineLoadingIndicator(
                                         size = 20.dp,
@@ -892,7 +894,7 @@ internal fun MiniPlayerProgress(progressState: StateFlow<PlaybackProgressState>)
     ) {
         // Scale an already measured layer instead of changing its width and
         // forcing the mini-player through measure/layout on every ticker tick.
-        Box(
+    Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -992,7 +994,7 @@ fun PlayingWaveBars(
     }
 
     if (containerColor == Color.Transparent) {
-        Box(
+    Box(
             modifier = modifier.defaultMinSize(minWidth = 24.dp, minHeight = 18.dp),
             contentAlignment = Alignment.Center,
         ) {

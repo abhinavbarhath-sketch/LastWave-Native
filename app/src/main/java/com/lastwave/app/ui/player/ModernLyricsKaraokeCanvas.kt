@@ -50,7 +50,11 @@ internal fun KaraokeVocal(
     val playerForeground = LocalPlayerForeground.current
     // The bundled Latin font's fallback does not honour bold in Hindi/CJK/Arabic.
     val resolvedStyle = remember(style, vocal.text, themeSpec) {
-        if (themeSpec?.fontFamily == null && vocal.text.hasNonLatinScript()) style.copy(fontFamily = FontFamily.Default) else style
+        if (themeSpec?.fontFamily == null && vocal.text.hasNonLatinScript()) {
+            style.copy(fontFamily = FontFamily.Default)
+        } else {
+            style
+        }
     }
     val direction = if (vocal.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     CompositionLocalProvider(LocalLayoutDirection provides direction) {

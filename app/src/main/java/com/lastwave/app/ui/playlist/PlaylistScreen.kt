@@ -52,6 +52,8 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
@@ -69,7 +71,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -645,6 +646,7 @@ fun PlaylistScreen(
                                     onDownload = { viewModel.downloadPlaylist(playlist.id) },
                                     onDelete = { viewModel.requestDelete(playlist.id) },
                                     onMakeLocal = { viewModel.makeLocal(playlist.id) },
+                                    onAddToNetherFlow = { viewModel.exportToNetherFlow(playlist.id) },
                                     onPlay = {
                                         musicPlayer.playQueue(
                                             playlist.tracks.map(GeneratedTrack::toPlayableTrack),
@@ -736,6 +738,8 @@ fun PlaylistScreen(
             onSaveM3u = { viewModel.exportSave(id, ExportFormat.M3U) },
             onShareCsv = { viewModel.exportShare(id, ExportFormat.CSV) },
             onShareM3u = { viewModel.exportShare(id, ExportFormat.M3U) },
+            onCopyNetherFlowLink = { viewModel.copyNetherFlowLink(id) },
+            onSendNetherFlow = { viewModel.exportToNetherFlow(id) },
             onSaveM3u8 = {
                 viewModel.prepareM3u8Export(id)?.let { filename ->
                     if (!com.lastwave.app.ui.common.launchSafely(m3u8ExportLauncher, filename, context)) {

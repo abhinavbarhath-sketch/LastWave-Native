@@ -617,6 +617,8 @@ internal fun MusicPlayer.resolveAndPlayQueueItem(index: Int, heldPositionMs: Lon
             playPendingQueueItem(index, _state.value)
             return
         }
+        pausedResolutionMediaId = null
+        stopHotSwapFadeAndRestore()
         cancelCrossfade()
         ensureForegroundService()
         val generation = playRequestGeneration.incrementAndGet()
@@ -834,6 +836,7 @@ internal fun MusicPlayer.resolveAndPlayQueueItem(index: Int, heldPositionMs: Lon
                                 error = error.message ?: "Unable to resolve audio",
                             )
                         }
+                        if (playerDelegate.isInitialized()) player.pause()
                         scheduleUnavailableMediaSkip(index, expectedMediaId, generation, error, allowAutoSkip = true, exhausted = true)
                     }
                 }

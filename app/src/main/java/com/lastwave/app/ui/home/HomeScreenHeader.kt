@@ -210,15 +210,8 @@ internal fun LiveListenTimer(viewModel: HomeViewModel) {
 }
 
 internal fun formatTimer(totalSeconds: Long): String {
-    // This is an ESTIMATED LIFETIME total (scrobble count × an average
-    // track length — see HomeRepository.HomeStats.timerBaseSeconds), not a
-    // session/session-elapsed timer, so it legitimately runs into weeks or
-    // months for anyone with a large scrobble history — 18,838 scrobbles
-    // at ~3.5 min average really is ~46 days of total listening. The raw
-    // "DD:HH:MM:SS" digits made that read as a broken/runaway counter
-    // instead of what it actually is; spelling out the units (matching how
-    // the rest of the app writes durations elsewhere) makes the same
-    // number immediately legible as "45 days" instead of a wall of colons.
+    // This combines provider supplied lifetime duration, when available,
+    // with the current session timer.
     if (totalSeconds <= 0) return "--"
     val d = totalSeconds / 86400
     val h = (totalSeconds % 86400) / 3600

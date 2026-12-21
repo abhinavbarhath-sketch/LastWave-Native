@@ -216,6 +216,7 @@ fun FeedScreen(
             .toList()
     }
     val discoveryTracks by viewModel.discoveryTracks.collectAsStateWithLifecycle()
+    val favoritePlaylists by viewModel.favoritePlaylists.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -891,6 +892,7 @@ fun FeedScreen(
                                     onLongClick = { miniTrayTrack = trackTray(track, "Music", viewModel::playTrack) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 1.5.dp),
+                                    badgeArtist = track.artist,
                                     queueTrack = { track.toPlayableTrack() },
                                     leading = {
                                         ArtworkImage(
@@ -1005,6 +1007,22 @@ fun FeedScreen(
                                                 else -> viewModel.handleQuickTileClick(tile)
                                             }
                                         },
+                                    )
+                                }
+                            }
+                        }
+
+                        // Opt-in Favorite Playlists (Issue #426): only renders when
+                        // enabled in Extra UI settings with pinned ids (VM-gated),
+                        // and honors the Home Sections hidden list like every section.
+                        if (showSynthetic && favoritePlaylists.isNotEmpty() &&
+                            isSectionVisible(HomeSection.FAVORITE_PLAYLISTS)
+                        ) {
+                            feedSectionItem(key = "favorite_playlists", contentType = "favorite_playlists") {
+                                HomeContainerSection(shape = RoundedCornerShape(28.dp)) {
+                                    FavoritePlaylistsSection(
+                                        playlists = favoritePlaylists,
+                                        onOpenPlaylist = onOpenFeedPlaylist,
                                     )
                                 }
                             }

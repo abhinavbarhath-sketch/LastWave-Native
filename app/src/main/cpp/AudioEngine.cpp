@@ -36,6 +36,14 @@ soxr_t asSoxr(void* handle) noexcept {
     return static_cast<soxr_t>(handle);
 }
 
+unsigned long buildSoxrRecipe(int qualityTier, int phaseMode) noexcept {
+    const unsigned long quality = (qualityTier == 1) ? SOXR_VHQ : SOXR_HQ;
+    unsigned long phase = SOXR_LINEAR_PHASE;
+    if (phaseMode == 1) phase = SOXR_INTERMEDIATE_PHASE;
+    else if (phaseMode == 2) phase = SOXR_MINIMUM_PHASE;
+    return quality | phase;
+}
+
 }  // namespace
 
 AudioEngine::~AudioEngine() {
@@ -433,6 +441,33 @@ void AudioEngine::setEqualizer(
     mediaDsp_.setEqualizer(enabled, gainsDb, gainCount);
 }
 
+void AudioEngine::setResamplerConfig(int qualityTier, int phaseMode) noexcept {
+    const int safeQuality = std::clamp(qualityTier, 0, 1);
+    const int safePhase = std::clamp(phaseMode, 0, 2);
+    const int prevQ = resamplerQualityTier_.exchange(safeQuality, std::memory_order_acq_rel);
+    const int prevP = resamplerPhaseMode_.exchange(safePhase, std::memory_order_acq_rel);
+    if (prevQ == safeQuality && prevP == safePhase) return;
+    {
+        std::lock_guard<std::mutex> producerLock(producerMutex_);
+        if (resampler_ != nullptr) {
+            const std::int32_t rate = resamplerInputRate_;
+            soxr_delete(asSoxr(resampler_));
+            resampler_ = nullptr;
+            resamplerInputRate_ = 0;
+            resamplerFlushing_ = false;
+            if (rate > 0) (void) configureResamplerLocked(rate);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> processorLock(mediaProcessorMutex_);
+        if (mediaResampler_ != nullptr) {
+            soxr_delete(asSoxr(mediaResampler_));
+            mediaResampler_ = nullptr;
+            (void) configureMediaResamplerLocked();
+        }
+    }
+}
+
 bool AudioEngine::configureMediaProcessor(
     std::int32_t inputSampleRate,
     std::int32_t outputSampleRate,
@@ -586,10 +621,12 @@ bool AudioEngine::configureMediaResamplerLocked() {
     if (mediaInputSampleRate_ == mediaOutputSampleRate_) return true;
     soxr_error_t error = nullptr;
     const soxr_io_spec_t ioSpec = soxr_io_spec(SOXR_FLOAT32_I, SOXR_FLOAT32_I);
-    // HQ is transparent for playback while avoiding the large CPU spikes of
-    // VHQ on low-end ARM cores. VHQ's extra offline-grade precision is not
-    // worth real-time underruns on mobile hardware.
-    const soxr_quality_spec_t qualitySpec = soxr_quality_spec(SOXR_HQ, 0);
+    // HQ is default; VHQ / custom phase configurable from user settings.
+    const soxr_quality_spec_t qualitySpec = soxr_quality_spec(
+        buildSoxrRecipe(
+            resamplerQualityTier_.load(std::memory_order_acquire),
+            resamplerPhaseMode_.load(std::memory_order_acquire)),
+        0);
     const soxr_runtime_spec_t runtimeSpec = soxr_runtime_spec(1);
     mediaResampler_ = soxr_create(
         static_cast<double>(mediaInputSampleRate_),
@@ -846,7 +883,11 @@ bool AudioEngine::configureResamplerLocked(std::int32_t inputSampleRate) {
 
     soxr_error_t error = nullptr;
     const soxr_io_spec_t ioSpec = soxr_io_spec(SOXR_FLOAT32_I, SOXR_FLOAT32_I);
-    const soxr_quality_spec_t qualitySpec = soxr_quality_spec(SOXR_HQ, 0);
+    const soxr_quality_spec_t qualitySpec = soxr_quality_spec(
+        buildSoxrRecipe(
+            resamplerQualityTier_.load(std::memory_order_acquire),
+            resamplerPhaseMode_.load(std::memory_order_acquire)),
+        0);
     const soxr_runtime_spec_t runtimeSpec = soxr_runtime_spec(1);
     resampler_ = soxr_create(
         static_cast<double>(inputSampleRate),

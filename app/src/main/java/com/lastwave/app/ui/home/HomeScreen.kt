@@ -191,6 +191,7 @@ fun HomeScreen(
             ExpressiveHeader(
                 title = stringResource(R.string.nav_stats),
                 actions = {
+                    val routeNav = hiltViewModel<com.lastwave.app.ui.navigation.AppRouteNavBridge>().routeNavigator
                     HeaderActionIcon(Icons.Rounded.Search, "Search", onOpenSearch)
                     IconButton(onClick = onOpenSettings) {
                         ProfileAvatar(avatarUrl = avatarUrl, modifier = Modifier.size(38.dp))

@@ -387,7 +387,7 @@ internal fun MusicPlayer.applyDacRoutingFor(sourceRateHz: Int?, streamCodec: Str
         val liveSink = activePlayer?.let { playerToSink[it] }
         audioSinks.forEach { sink ->
             sink.setBitPerfectRequested(!isSpatial && bitPerfectEnabled)
-            sink.syncExclusiveUsb(exclusiveWanted)
+            sink.syncExclusiveUsb(exclusiveWanted && sink === liveSink)
             sink.syncInternalDirect(internalWanted && sink === liveSink)
         }
         val exclusive = exclusiveUsbOutput.isActive()
@@ -695,6 +695,10 @@ internal fun MusicPlayer.updateSignalPath() {
                     }
             }
         }
+        val btCodec = BluetoothCodecHelper.readActiveCodec(appContext)
+        val telBuf = FloatArray(NativeAudioEngine.TELEMETRY_FLOAT_COUNT)
+        val hasTel = runCatching { nativeAudioEngine.get().getAudioTelemetry(telBuf) }.getOrDefault(false)
+        val xruns = runCatching { nativeAudioEngine.get().underrunCount }.getOrDefault(0L)
         _signalPath.value = evaluateSignalPath(
             SignalPathInput(
                 internalDirect = internalSession,
@@ -744,6 +748,11 @@ internal fun MusicPlayer.updateSignalPath() {
                 exclusiveFailureReason = exclusiveUsbOutput.lastFailureReason.takeIf { !exclusive },
                 clockFallbackResampled = clockFallback,
                 wireBits = exclusiveUsbOutput.activeWireBits(),
+                bluetoothCodec = btCodec,
+                crestFactorDb = if (hasTel) telBuf[5] else 0f,
+                underrunCount = xruns,
+                lossyBtGuardActive = btCodec?.isLossyTransport == true && latestPlaybackSettings.lossyBluetoothProtection,
+                truePeakHeadroomDb = loudnessStage.lastTruePeakHeadroomDb,
             ),
         )
     }

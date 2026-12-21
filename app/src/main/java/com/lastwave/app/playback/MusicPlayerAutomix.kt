@@ -153,6 +153,7 @@ import kotlin.random.Random
      */
     @MainThread
 internal fun MusicPlayer.cancelCrossfade(endAutoMix: Boolean = true) {
+        stopHotSwapFadeAndRestore()
         pauseFade?.end()
         if (endAutoMix) {
             autoMixCoordinator.get().endTransition()
@@ -272,11 +273,18 @@ internal fun MusicPlayer.updateCrossfade(positionMs: Long): Boolean {
             return false
         }
         outgoingPlayer?.let { outgoing ->
+            if (outgoing.playbackState == Player.STATE_ENDED ||
+                outgoing.playerError != null ||
+                player.playerError != null
+            ) {
+                cancelCrossfade()
+                return false
+            }
             // Drive the blend off the incoming (active) player position so a
             // pause parks the fade instead of counting down underneath it.
             val incomingPos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
             val progress = (incomingPos.toFloat() / overlapDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
-            if (progress >= 1f || outgoing.playerError != null) {
+            if (progress >= 1f) {
                 cancelCrossfade()
             } else {
                 // Perceptual fade: outgoing ramps down, incoming ramps up.
@@ -284,10 +292,11 @@ internal fun MusicPlayer.updateCrossfade(positionMs: Long): Boolean {
                 // the window, which sounded like two songs mixed together.
                 _state.update { if (!it.isCrossfading) it.copy(isCrossfading = true) else it }
                 val rawIn = CrossfadeCurve.incomingGain(progress)
-                val rawOut = if (outgoing.playbackState == Player.STATE_ENDED) 0f else CrossfadeCurve.outgoingGain(progress)
+                val rawOut = CrossfadeCurve.outgoingGain(progress)
                 val trim = CrossfadeCurve.headroom(rawIn, rawOut)
-                val inGain = (rawIn * trim).coerceIn(0f, 1f)
-                val outGain = (rawOut * trim).coerceIn(0f, 1f)
+                val targetVol = appVolume
+                val inGain = (rawIn * trim * targetVol).coerceIn(0f, 1f)
+                val outGain = (rawOut * trim * targetVol).coerceIn(0f, 1f)
 
                 player.volume = inGain
                 outgoing.volume = outGain
@@ -450,7 +459,7 @@ internal fun MusicPlayer.handOffCrossfade(standby: ExoPlayer, overlapMs: Long) {
         standby.repeatMode = outgoing.repeatMode
         standby.playbackParameters = outgoing.playbackParameters
         overlapDurationMs = overlapMs
-        outgoing.volume = 1f
+        outgoing.volume = appVolume
         standby.volume = 0f
         outgoing.removeListener(listener)
         outgoing.setAudioAttributes(outgoing.audioAttributes, false)
@@ -494,12 +503,14 @@ internal fun MusicPlayer.updateBitPerfectState() {
         val primaryOk = runCatching {
             val engine = nativeAudioEngine.get()
             engine.setBitPerfect(effectiveBitPerfect)
+            engine.setSpatial8dSourceSpatial(isSpatial)
             engine.isAvailable && engine.isBitPerfectActive() == effectiveBitPerfect
         }.getOrDefault(false)
         audioEffectsEngine.setBitPerfectActive(effectiveBitPerfect)
         val secondaryOk = secondaryNativeEngine?.let { engine ->
             runCatching {
                 engine.setBitPerfect(effectiveBitPerfect)
+                engine.setSpatial8dSourceSpatial(isSpatial)
                 engine.isAvailable && engine.isBitPerfectActive() == effectiveBitPerfect
             }.getOrDefault(false)
         } ?: true
@@ -546,6 +557,9 @@ internal fun MusicPlayer.updateSystemEffectsState() {
             engines.forEach { engine ->
                 runCatching { engine.setEqualizer(false, zeros) }
                 runCatching { engine.setStudioMasterClarity(false) }
+                // 8D must go flat with the rest of the in-app DSP; pushed
+                // before the flag flips so the setter's own gate lets it through.
+                runCatching { engine.setSpatial8d(0, 0f, 0.15f, 0.80f, 0.35f, 0) }
                 engine.systemFlattened = true
             }
         } else {
@@ -563,6 +577,29 @@ internal fun MusicPlayer.updateSystemEffectsState() {
                         runCatching { engine.setStudioMasterClarity(misc.isStudioMasterClarityEnabled) }
                         runCatching { engine.setClarityPreset(ClarityPresets.fromIndex(misc.clarityPreset)) }
                         runCatching { engine.setClarityAtmosBypass(misc.clarityAtmosBypass) }
+                        // Collectors only fire on change, so re-push 8D here
+                        // like the other pref-driven DSP on unflatten.
+                        runCatching {
+                            engine.setSpatial8dEx(
+                                mode = if (misc.spatial8dEnabled) misc.spatial8dTrajectoryMode else 0,
+                                azimuthDeg = misc.spatial8dManualAzimuthDeg,
+                                speedHz = misc.spatial8dSpeedHz,
+                                intensity = misc.spatial8dIntensity,
+                                roomMix = misc.spatial8dRoomMix,
+                                backend = if (misc.spatialHrtfBackendEnabled) 1 else 0,
+                                elevationDeg = misc.spatial8dElevationDeg,
+                                distanceM = misc.spatial8dDistanceM,
+                                vocalLock = misc.spatial8dVocalLock,
+                                bassAnchor = misc.spatial8dBassAnchorEnabled,
+                                bassCutoffHz = misc.spatial8dBassCutoffHz,
+                                roomPreset = misc.spatial8dRoomPreset,
+                                crossfeed = misc.spatial8dCrossfeed,
+                                bpm = misc.spatial8dBpm,
+                                bpmSync = misc.spatial8dBpmSyncEnabled,
+                                beatsPerOrbit = misc.spatial8dBeatsPerOrbit,
+                                arcDeg = misc.spatial8dArcDeg,
+                            )
+                        }
                     }
                 }
             }

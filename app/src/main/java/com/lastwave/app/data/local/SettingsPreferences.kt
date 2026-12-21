@@ -200,11 +200,18 @@ enum class DsdOutputMode(val id: String, val title: String, val subtitle: String
 const val CELLULAR_QUALITY_AUTO = 0
 const val DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME = -2
 
-/** Sentinel stored in Download quality to pick the highest quality available from configured sources. */
-const val DOWNLOAD_QUALITY_BEST_AVAILABLE = -4
-
 /** Sentinel stored in Auto-save Liked quality to match whatever quality tier is currently playing. */
 const val DOWNLOAD_QUALITY_MATCH_PLAYING = -3
+
+enum class DownloadProvider(val id: String, val title: String, val subtitle: String) {
+    AUTO("auto", "Automatic", "Best available provider, then YouTube Music fallback"),
+    LOSSLESS("lossless", "Lossless providers", "Lossless/addon providers only"),
+    YOUTUBE("youtube", "YouTube Music", "YouTube Music audio streams only");
+
+    companion object {
+        fun fromId(id: String?): DownloadProvider = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
 
 /** Concrete quality tiers valid for downloads and auto-save overrides. */
 internal val AUTO_SAVE_QUALITY_OVERRIDES = setOf(-1, 4, 5, 6, 7, 27, 28)
@@ -242,12 +249,86 @@ data class MiscSettings(
     val cellularStreamingQuality: Int = 5,
     /** Preferred quality preset for downloads (27: 24/192, 7: 24/96, 6: 16/44.1, 5: 320k, -1: YouTube Music). */
     val downloadQuality: Int = 27,
+    /** Provider family used when creating or replacing an offline file. */
+    val downloadProvider: DownloadProvider = DownloadProvider.AUTO,
     /** Optional studio-clarity curve. On by default; Bit-Perfect disables it. */
     val isStudioMasterClarityEnabled: Boolean = true,
     /** Clarity output preset index (0 Reference, 1 Speaker, 2 Headphone, 3 DAC). */
     val clarityPreset: Int = 0,
     /** When true, the clarity chain bypasses on multichannel/spatial sources. */
     val clarityAtmosBypass: Boolean = false,
+    /** Opt-in BS2B binaural headphone crossfeed. Off by default for speakers/OEM spatializers. */
+    val crossfeedEnabled: Boolean = false,
+    /** Crossfeed strength 0.0 (mild) .. 1.0 (warm). */
+    val crossfeedIntensity: Float = 0.5f,
+    /** Real-time 8D binaural orbit on music playback. */
+    val spatial8dEnabled: Boolean = false,
+    val spatial8dSpeedHz: Float = 0.15f,
+    val spatial8dIntensity: Float = 0.80f,
+    val spatial8dRoomMix: Float = 0.20f,
+    /** 8D trajectory native mode: 1 circle, 2 manual, 3 figure-8, 4 pendulum. */
+    val spatial8dTrajectoryMode: Int = 1,
+    val spatial8dElevationDeg: Float = 0f,
+    val spatial8dDistanceM: Float = 1.5f,
+    val spatial8dVocalLock: Float = 0.30f,
+    val spatial8dBassAnchorEnabled: Boolean = true,
+    val spatial8dBassCutoffHz: Float = 120f,
+    /** 0 Studio, 1 Hall, 2 Open Air. */
+    val spatial8dRoomPreset: Int = 0,
+    val spatial8dCrossfeed: Float = 0f,
+    val spatial8dBpm: Float = 120f,
+    val spatial8dBpmSyncEnabled: Boolean = false,
+    val spatial8dBeatsPerOrbit: Float = 4f,
+    val spatial8dArcDeg: Float = 90f,
+    val spatial8dManualAzimuthDeg: Float = 0f,
+    val spatialHeadTrackingEnabled: Boolean = false,
+    val spatialHrtfBackendEnabled: Boolean = false,
+    val spatialHrtfProfileName: String = "",
+    /** JSON array of named 8D presets (see SpatialPresets). */
+    val spatial8dPresetsJson: String = "",
+    /** Mid/Side stereo soundstage width 0.50 .. 1.50 (1.0 = untouched). */
+    val stereoWidth: Float = 1.0f,
+    /** Fine L/R channel balance in dB (-6.0 .. +6.0). Positive attenuates Left; negative attenuates Right. */
+    val channelBalanceDb: Float = 0.0f,
+    /** Gentle dynamic range compression + +3 dB makeup for late-night listening. */
+    val nightModeEnabled: Boolean = false,
+    /** Automatically save and switch EQ/DSP presets per connected audio output device. */
+    val autoPerDeviceAudioProfiles: Boolean = true,
+    /** Automatically scan & repair blank, fake-lossless, truncated, or corrupt downloads. */
+    val autoRepairCorruptDownloads: Boolean = true,
+    /** Fine pre-amp software attenuation/boost trim (-12..+6 dB) to smooth coarse volume steps. */
+    val preampTrimDb: Float = 0.0f,
+    /** One-knob spectral tilt (-4..+4 dB around 700 Hz). */
+    val toneTiltDb: Float = 0.0f,
+    /** Dedicated sub-bass shelf below 60 Hz (-6..+6 dB). */
+    val toneSubBassDb: Float = 0.0f,
+    /** ISO-226 Fletcher-Munson equal-loudness contour for low-volume listening. */
+    val equalLoudnessEnabled: Boolean = false,
+    val equalLoudnessAmount: Float = 0.5f,
+    /** Gentle even-order harmonic tube warmth (0.0..1.0). */
+    val tubeWarmth: Float = 0.0f,
+    /** Crossfeed topology: 0 = BS2B Chu Moy, 1 = Jan Meier, 2 = Speaker ITD 300 us. */
+    val crossfeedTopology: Int = 0,
+    /** Channel routing: 0 = Stereo, 1 = Mono, 2 = Left Only, 3 = Right Only, 4 = L/R Swap. */
+    val channelMode: Int = 0,
+    /** Absolute polarity phase inversion (180 degrees). */
+    val polarityInvert: Boolean = false,
+    /** 16-bit Direct PCM dither mode: 0 = None, 1 = TPDF, 2 = Noise-Shaped. */
+    val ditherMode: Int = 1,
+    /** libsoxr resampler quality: 0 = HQ, 1 = VHQ. */
+    val resamplerQuality: Int = 0,
+    /** libsoxr resampler phase: 0 = Linear, 1 = Intermediate, 2 = Minimum Phase. */
+    val resamplerPhase: Int = 0,
+    /** Auto-protect lossy Bluetooth codecs against inter-sample encoding clipping. */
+    val lossyBluetoothProtection: Boolean = true,
+    /** Block remote streaming when enabled; play only locally saved/downloaded files. */
+    val offlineModeEnabled: Boolean = false,
+    /** Automatically pause playback when wired headphones disconnect or Bluetooth drops. */
+    val pauseOnHeadphoneDisconnect: Boolean = true,
+    /** Automatically resume playback when a Bluetooth audio device reconnects. */
+    val resumeOnBluetoothReconnect: Boolean = false,
+    /** Android audio-focus handling: 0 = Standard (Pause on interruption), 1 = Allow Mix (Ignore transient focus loss). */
+    val audioFocusPolicy: Int = 0,
     /** When true, completely bypasses DSP, EQ, tone effects, and software volume ducking for bit-exact audio. */
     val isBitPerfectEnabled: Boolean = false,
     /** Output mode for 1-bit DSD files (DSF / DFF): Native (DoP) or Convert to PCM. */
@@ -324,18 +405,6 @@ data class MiscSettings(
     val translationLanguage: String = "",
     /** When true (default), downloads fetch and save synced lyrics (.lrc companion files and embedded tags). */
     val downloadLyrics: Boolean = true,
-    /** When true, runs an offline FLAC STREAMINFO & spectral roll-off check after a FLAC download finishes. */
-    val autoCheckFlacQuality: Boolean = true,
-    /** When true (opt-in, OFF by default), checks for lossless upgrades on lower-quality downloads. */
-    val autoUpgradeLosslessDownloads: Boolean = false,
-    /** Opt-in 8D/binaural spatializer configuration (OFF by default). */
-    val spatialEnabled: Boolean = false,
-    val spatialTrajectoryMode: Int = 1,
-    val spatialSpeedHz: Float = 0.12f,
-    val spatialHeadTrackingEnabled: Boolean = false,
-    val spatialBassMonoHz: Int = 120,
-    val spatialAutoPhaseGuard: Boolean = true,
-    val spatialCustomSofaName: String? = null,
     /** When true, automatically downloads played songs that are in Liked Songs. */
     val autoSaveLikedOnPlay: Boolean = false,
     /** Quality preset for auto-saved Liked Songs (-3 matches playing quality, else concrete tier). */
@@ -502,7 +571,8 @@ enum class HomeSection(val id: String, val titleRes: Int, val subtitleRes: Int) 
     ALBUMS("albums_in_rotation", com.lastwave.app.R.string.home_section_albums_title, com.lastwave.app.R.string.home_section_albums_sub),
     CHARTS("trending_charts", com.lastwave.app.R.string.home_section_charts_title, com.lastwave.app.R.string.home_section_charts_sub),
     NEW_RELEASES("new_releases", com.lastwave.app.R.string.home_section_releases_title, com.lastwave.app.R.string.home_section_releases_sub),
-    PODCASTS("podcast_shelf", com.lastwave.app.R.string.home_section_podcasts_title, com.lastwave.app.R.string.home_section_podcasts_sub);
+    PODCASTS("podcast_shelf", com.lastwave.app.R.string.home_section_podcasts_title, com.lastwave.app.R.string.home_section_podcasts_sub),
+    FAVORITE_PLAYLISTS("favorite_playlists", com.lastwave.app.R.string.home_section_favorite_playlists_title, com.lastwave.app.R.string.home_section_favorite_playlists_sub);
 
     companion object {
         fun fromId(id: String?): HomeSection? =
@@ -532,13 +602,13 @@ const val DEFAULT_DOWNLOAD_FOLDER = "LastWave"
 
 /** Sanitize a user-entered download folder to a safe single path segment:
  *  no separators, no traversal, max 40 chars, fallback to default. */
-fun sanitizeDownloadFolderName(raw: String?): String {
+fun sanitizeDownloadFolderName(raw: String?, fallback: String = DEFAULT_DOWNLOAD_FOLDER): String {
     var name = raw?.trim().orEmpty()
     // Prevent path traversal: keep only the last segment.
     name = name.split('/', '\\').lastOrNull()?.trim().orEmpty()
     name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().trim('.', '_').trim()
     if (name.length > 40) name = name.take(40).trim()
-    if (name.isBlank() || name == "." || name == "..") return DEFAULT_DOWNLOAD_FOLDER
+    if (name.isBlank() || name == "." || name == "..") return fallback
     return name
 }
 
@@ -557,7 +627,9 @@ class SettingsPreferences @Inject constructor(
     private val dataStore: DataStore<Preferences>,
     @ApplicationContext private val appContext: Context,
 ) {
-    private object Keys {
+    // Internal, not private: the migration unit test seeds a legacy key
+    // through the DataStore directly (SettingsPreferencesSpatial8dTest).
+    internal object Keys {
         val DYNAMIC_NOW_PLAYING = booleanPreferencesKey("lw_dynamic_now_playing")
         val USE_CUSTOM_FONT = booleanPreferencesKey("lw_use_custom_font")
         val APP_FONT = stringPreferencesKey("lw_app_font")
@@ -572,6 +644,7 @@ class SettingsPreferences @Inject constructor(
         val WIFI_STREAMING_QUALITY = intPreferencesKey("lw_wifi_streaming_quality")
         val CELLULAR_STREAMING_QUALITY = intPreferencesKey("lw_cellular_streaming_quality")
         val DOWNLOAD_QUALITY = intPreferencesKey("lw_download_quality")
+        val DOWNLOAD_PROVIDER = stringPreferencesKey("lw_download_provider")
         val MUSIC_ENHANCER = booleanPreferencesKey("lw_music_enhancer")
         val CLARITY_PRESET = intPreferencesKey("lw_clarity_preset")
         val CLARITY_ATMOS_BYPASS = booleanPreferencesKey("lw_clarity_atmos_bypass")
@@ -663,15 +736,51 @@ class SettingsPreferences @Inject constructor(
         val MUSIC_HAPTICS_BATTERY_SAVER = booleanPreferencesKey("lw_music_haptics_battery_saver")
         val USE_LEGACY_TRACK_MENU = booleanPreferencesKey("lw_use_legacy_track_menu")
         val USE_MENU_BLUR = booleanPreferencesKey("lw_use_menu_blur")
-        val AUTO_CHECK_FLAC_QUALITY = booleanPreferencesKey("lw_auto_check_flac_quality")
-        val AUTO_UPGRADE_LOSSLESS_DOWNLOADS = booleanPreferencesKey("lw_auto_upgrade_lossless_downloads")
-        val SPATIAL_ENABLED = booleanPreferencesKey("lw_spatial_enabled")
-        val SPATIAL_TRAJECTORY_MODE = intPreferencesKey("lw_spatial_trajectory_mode")
-        val SPATIAL_SPEED_HZ = floatPreferencesKey("lw_spatial_speed_hz")
-        val SPATIAL_HEAD_TRACKING = booleanPreferencesKey("lw_spatial_head_tracking")
-        val SPATIAL_BASS_MONO_HZ = intPreferencesKey("lw_spatial_bass_mono_hz")
-        val SPATIAL_AUTO_PHASE_GUARD = booleanPreferencesKey("lw_spatial_auto_phase_guard")
-        val SPATIAL_CUSTOM_SOFA_NAME = stringPreferencesKey("lw_spatial_custom_sofa_name")
+        val CROSSFEED_ENABLED = booleanPreferencesKey("lw_crossfeed_enabled")
+        val CROSSFEED_INTENSITY = floatPreferencesKey("lw_crossfeed_intensity")
+        val SPATIAL_8D_ENABLED = booleanPreferencesKey("lw_spatial_8d_enabled")
+        val SPATIAL_8D_SPEED_HZ = floatPreferencesKey("lw_spatial_8d_speed_hz")
+        val SPATIAL_8D_INTENSITY = floatPreferencesKey("lw_spatial_8d_intensity")
+        val SPATIAL_8D_ROOM_MIX = floatPreferencesKey("lw_spatial_8d_room_mix")
+        val SPATIAL_8D_TRAJECTORY_MODE = intPreferencesKey("lw_spatial_8d_trajectory_mode")
+        val SPATIAL_8D_ELEVATION_DEG = floatPreferencesKey("lw_spatial_8d_elevation_deg")
+        val SPATIAL_8D_DISTANCE_M = floatPreferencesKey("lw_spatial_8d_distance_m")
+        val SPATIAL_8D_VOCAL_LOCK = floatPreferencesKey("lw_spatial_8d_vocal_lock")
+        val SPATIAL_8D_BASS_ANCHOR_ENABLED = booleanPreferencesKey("lw_spatial_8d_bass_anchor_enabled")
+        val SPATIAL_8D_BASS_CUTOFF_HZ = floatPreferencesKey("lw_spatial_8d_bass_cutoff_hz")
+        val SPATIAL_8D_ROOM_PRESET = intPreferencesKey("lw_spatial_8d_room_preset")
+        val SPATIAL_8D_CROSSFEED = floatPreferencesKey("lw_spatial_8d_crossfeed")
+        val SPATIAL_8D_BPM = floatPreferencesKey("lw_spatial_8d_bpm")
+        val SPATIAL_8D_BPM_SYNC_ENABLED = booleanPreferencesKey("lw_spatial_8d_bpm_sync_enabled")
+        val SPATIAL_8D_BEATS_PER_ORBIT = floatPreferencesKey("lw_spatial_8d_beats_per_orbit")
+        val SPATIAL_8D_ARC_DEG = floatPreferencesKey("lw_spatial_8d_arc_deg")
+        val SPATIAL_8D_MANUAL_AZIMUTH_DEG = floatPreferencesKey("lw_spatial_8d_manual_azimuth_deg")
+        val SPATIAL_HEAD_TRACKING_ENABLED = booleanPreferencesKey("lw_spatial_head_tracking_enabled")
+        val SPATIAL_HRTF_BACKEND_ENABLED = booleanPreferencesKey("lw_spatial_hrtf_backend_enabled")
+        val SPATIAL_HRTF_PROFILE_NAME = stringPreferencesKey("lw_spatial_hrtf_profile_name")
+        val SPATIAL_8D_PRESETS_JSON = stringPreferencesKey("lw_spatial_8d_presets_json")
+        val STEREO_WIDTH = floatPreferencesKey("lw_stereo_width")
+        val CHANNEL_BALANCE_DB = floatPreferencesKey("lw_channel_balance_db")
+        val NIGHT_MODE_ENABLED = booleanPreferencesKey("lw_night_mode_enabled")
+        val AUTO_PER_DEVICE_PROFILES = booleanPreferencesKey("lw_auto_per_device_audio_profiles")
+        val AUTO_REPAIR_CORRUPT_DOWNLOADS = booleanPreferencesKey("lw_auto_repair_corrupt_downloads")
+        val PREAMP_TRIM_DB = floatPreferencesKey("lw_preamp_trim_db")
+        val TONE_TILT_DB = floatPreferencesKey("lw_tone_tilt_db")
+        val TONE_SUB_BASS_DB = floatPreferencesKey("lw_tone_sub_bass_db")
+        val EQUAL_LOUDNESS_ENABLED = booleanPreferencesKey("lw_equal_loudness_enabled")
+        val EQUAL_LOUDNESS_AMOUNT = floatPreferencesKey("lw_equal_loudness_amount")
+        val TUBE_WARMTH = floatPreferencesKey("lw_tube_warmth")
+        val CROSSFEED_TOPOLOGY = intPreferencesKey("lw_crossfeed_topology")
+        val CHANNEL_MODE = intPreferencesKey("lw_channel_mode")
+        val POLARITY_INVERT = booleanPreferencesKey("lw_polarity_invert")
+        val DITHER_MODE = intPreferencesKey("lw_dither_mode")
+        val RESAMPLER_QUALITY = intPreferencesKey("lw_resampler_quality")
+        val RESAMPLER_PHASE = intPreferencesKey("lw_resampler_phase")
+        val LOSSY_BT_PROTECTION = booleanPreferencesKey("lw_lossy_bt_protection")
+        val OFFLINE_MODE = booleanPreferencesKey("lw_offline_mode_enabled")
+        val PAUSE_ON_DISCONNECT = booleanPreferencesKey("lw_pause_on_disconnect")
+        val RESUME_ON_BT_RECONNECT = booleanPreferencesKey("lw_resume_on_bt_reconnect")
+        val AUDIO_FOCUS_POLICY = intPreferencesKey("lw_audio_focus_policy")
     }
 
     val settings: Flow<MiscSettings> = dataStore.data
@@ -723,6 +832,7 @@ class SettingsPreferences @Inject constructor(
                     ?: p.readSafely(Keys.LOSSLESS_QUALITY)?.let(::normalizeStreamingQuality)
                     ?: 5,
                 downloadQuality = p.readSafely(Keys.DOWNLOAD_QUALITY)?.takeIf { it in DOWNLOAD_QUALITIES } ?: 27,
+                downloadProvider = DownloadProvider.fromId(p.readSafely(Keys.DOWNLOAD_PROVIDER)),
                 systemEffectsMode = p.readSafely(Keys.SYSTEM_EFFECTS_MODE) ?: false,
                 buttonNowPlayingEnabled = p.readSafely(Keys.BUTTON_NOW_PLAYING_ENABLED) ?: false,
                 miniPlayerTimelineEnabled = p.readSafely(Keys.MINI_PLAYER_TIMELINE_ENABLED) ?: false,
@@ -771,15 +881,6 @@ class SettingsPreferences @Inject constructor(
                     sanitizeLyricsButtonsAutoHideSeconds(p.readSafely(Keys.LYRICS_BUTTONS_AUTO_HIDE_SECONDS)),
                 translationLanguage = p.readSafely(Keys.TRANSLATION_LANGUAGE)?.trim().orEmpty(),
                 downloadLyrics = p.readSafely(Keys.DOWNLOAD_LYRICS) ?: true,
-                autoCheckFlacQuality = p.readSafely(Keys.AUTO_CHECK_FLAC_QUALITY) ?: true,
-                autoUpgradeLosslessDownloads = p.readSafely(Keys.AUTO_UPGRADE_LOSSLESS_DOWNLOADS) ?: false,
-                spatialEnabled = p.readSafely(Keys.SPATIAL_ENABLED) ?: false,
-                spatialTrajectoryMode = p.readSafely(Keys.SPATIAL_TRAJECTORY_MODE) ?: 1,
-                spatialSpeedHz = (p.readSafely(Keys.SPATIAL_SPEED_HZ) ?: 0.12f).coerceIn(0.03f, 0.45f),
-                spatialHeadTrackingEnabled = p.readSafely(Keys.SPATIAL_HEAD_TRACKING) ?: false,
-                spatialBassMonoHz = p.readSafely(Keys.SPATIAL_BASS_MONO_HZ) ?: 120,
-                spatialAutoPhaseGuard = p.readSafely(Keys.SPATIAL_AUTO_PHASE_GUARD) ?: true,
-                spatialCustomSofaName = p.readSafely(Keys.SPATIAL_CUSTOM_SOFA_NAME)?.takeIf { it.isNotBlank() },
                 autoSaveLikedOnPlay = p.readSafely(Keys.AUTO_SAVE_LIKED_ON_PLAY) ?: false,
                 autoSaveLikedQuality = p.readSafely(Keys.AUTO_SAVE_LIKED_QUALITY)
                     ?.takeIf { it in AUTO_SAVE_QUALITIES } ?: DOWNLOAD_QUALITY_MATCH_PLAYING,
@@ -829,6 +930,51 @@ class SettingsPreferences @Inject constructor(
                 musicHapticsPauseOnBatterySaver = p.readSafely(Keys.MUSIC_HAPTICS_BATTERY_SAVER) ?: true,
                 useLegacyTrackMenu = p.readSafely(Keys.USE_LEGACY_TRACK_MENU) ?: false,
                 useMenuBlur = p.readSafely(Keys.USE_MENU_BLUR) ?: true,
+                crossfeedEnabled = p.readSafely(Keys.CROSSFEED_ENABLED) ?: false,
+                crossfeedIntensity = (p.readSafely(Keys.CROSSFEED_INTENSITY) ?: 0.5f).coerceIn(0f, 1f),
+                spatial8dEnabled = p.readSafely(Keys.SPATIAL_8D_ENABLED) ?: false,
+                spatial8dSpeedHz = (p.readSafely(Keys.SPATIAL_8D_SPEED_HZ) ?: 0.15f).coerceIn(0.02f, 0.80f),
+                spatial8dIntensity = (p.readSafely(Keys.SPATIAL_8D_INTENSITY) ?: 0.80f).coerceIn(0f, 1f),
+                spatial8dRoomMix = (p.readSafely(Keys.SPATIAL_8D_ROOM_MIX) ?: 0.20f).coerceIn(0f, 1f),
+                spatial8dTrajectoryMode = (p.readSafely(Keys.SPATIAL_8D_TRAJECTORY_MODE) ?: 1).coerceIn(1, 4),
+                spatial8dElevationDeg = (p.readSafely(Keys.SPATIAL_8D_ELEVATION_DEG) ?: 0f).coerceIn(-45f, 90f),
+                spatial8dDistanceM = (p.readSafely(Keys.SPATIAL_8D_DISTANCE_M) ?: 1.5f).coerceIn(0.5f, 10f),
+                spatial8dVocalLock = (p.readSafely(Keys.SPATIAL_8D_VOCAL_LOCK) ?: 0.30f).coerceIn(0f, 1f),
+                spatial8dBassAnchorEnabled = p.readSafely(Keys.SPATIAL_8D_BASS_ANCHOR_ENABLED) ?: true,
+                spatial8dBassCutoffHz = (p.readSafely(Keys.SPATIAL_8D_BASS_CUTOFF_HZ) ?: 120f).coerceIn(60f, 200f),
+                spatial8dRoomPreset = (p.readSafely(Keys.SPATIAL_8D_ROOM_PRESET) ?: 0).coerceIn(0, 2),
+                spatial8dCrossfeed = (p.readSafely(Keys.SPATIAL_8D_CROSSFEED) ?: 0f).coerceIn(0f, 1f),
+                spatial8dBpm = (p.readSafely(Keys.SPATIAL_8D_BPM) ?: 120f).coerceIn(40f, 300f),
+                spatial8dBpmSyncEnabled = p.readSafely(Keys.SPATIAL_8D_BPM_SYNC_ENABLED) ?: false,
+                spatial8dBeatsPerOrbit = (p.readSafely(Keys.SPATIAL_8D_BEATS_PER_ORBIT) ?: 4f).coerceIn(0.25f, 16f),
+                spatial8dArcDeg = (p.readSafely(Keys.SPATIAL_8D_ARC_DEG) ?: 90f).coerceIn(10f, 180f),
+                spatial8dManualAzimuthDeg = (p.readSafely(Keys.SPATIAL_8D_MANUAL_AZIMUTH_DEG) ?: 0f).coerceIn(-180f, 180f),
+                spatialHeadTrackingEnabled = p.readSafely(Keys.SPATIAL_HEAD_TRACKING_ENABLED) ?: false,
+                spatialHrtfBackendEnabled = p.readSafely(Keys.SPATIAL_HRTF_BACKEND_ENABLED) ?: false,
+                spatialHrtfProfileName = p.readSafely(Keys.SPATIAL_HRTF_PROFILE_NAME) ?: "",
+                spatial8dPresetsJson = p.readSafely(Keys.SPATIAL_8D_PRESETS_JSON) ?: "",
+                stereoWidth = (p.readSafely(Keys.STEREO_WIDTH) ?: 1.0f).coerceIn(0.5f, 1.5f),
+                channelBalanceDb = (p.readSafely(Keys.CHANNEL_BALANCE_DB) ?: 0f).coerceIn(-6f, 6f),
+                nightModeEnabled = p.readSafely(Keys.NIGHT_MODE_ENABLED) ?: false,
+                autoPerDeviceAudioProfiles = p.readSafely(Keys.AUTO_PER_DEVICE_PROFILES) ?: true,
+                autoRepairCorruptDownloads = p.readSafely(Keys.AUTO_REPAIR_CORRUPT_DOWNLOADS) ?: true,
+                preampTrimDb = (p.readSafely(Keys.PREAMP_TRIM_DB) ?: 0f).coerceIn(-12f, 6f),
+                toneTiltDb = (p.readSafely(Keys.TONE_TILT_DB) ?: 0f).coerceIn(-4f, 4f),
+                toneSubBassDb = (p.readSafely(Keys.TONE_SUB_BASS_DB) ?: 0f).coerceIn(-6f, 6f),
+                equalLoudnessEnabled = p.readSafely(Keys.EQUAL_LOUDNESS_ENABLED) ?: false,
+                equalLoudnessAmount = (p.readSafely(Keys.EQUAL_LOUDNESS_AMOUNT) ?: 0.5f).coerceIn(0f, 1f),
+                tubeWarmth = (p.readSafely(Keys.TUBE_WARMTH) ?: 0f).coerceIn(0f, 1f),
+                crossfeedTopology = (p.readSafely(Keys.CROSSFEED_TOPOLOGY) ?: 0).coerceIn(0, 2),
+                channelMode = (p.readSafely(Keys.CHANNEL_MODE) ?: 0).coerceIn(0, 4),
+                polarityInvert = p.readSafely(Keys.POLARITY_INVERT) ?: false,
+                ditherMode = (p.readSafely(Keys.DITHER_MODE) ?: 1).coerceIn(0, 2),
+                resamplerQuality = (p.readSafely(Keys.RESAMPLER_QUALITY) ?: 0).coerceIn(0, 1),
+                resamplerPhase = (p.readSafely(Keys.RESAMPLER_PHASE) ?: 0).coerceIn(0, 2),
+                lossyBluetoothProtection = p.readSafely(Keys.LOSSY_BT_PROTECTION) ?: true,
+                offlineModeEnabled = p.readSafely(Keys.OFFLINE_MODE) ?: false,
+                pauseOnHeadphoneDisconnect = p.readSafely(Keys.PAUSE_ON_DISCONNECT) ?: true,
+                resumeOnBluetoothReconnect = p.readSafely(Keys.RESUME_ON_BT_RECONNECT) ?: false,
+                audioFocusPolicy = (p.readSafely(Keys.AUDIO_FOCUS_POLICY) ?: 0).coerceIn(0, 1),
             )
         }
         // Cold, every one of ~60 collectors (mostly on Main) re-ran this mapping and
@@ -1166,32 +1312,12 @@ class SettingsPreferences @Inject constructor(
         }
     }
 
+    suspend fun setDownloadProvider(provider: DownloadProvider) {
+        dataStore.edit { it[Keys.DOWNLOAD_PROVIDER] = provider.id }
+    }
+
     suspend fun setAutoSaveLikedOnPlay(enabled: Boolean) {
         dataStore.edit { it[Keys.AUTO_SAVE_LIKED_ON_PLAY] = enabled }
-    }
-
-    suspend fun setAutoCheckFlacQuality(enabled: Boolean) {
-        dataStore.edit { it[Keys.AUTO_CHECK_FLAC_QUALITY] = enabled }
-    }
-
-    suspend fun setAutoUpgradeLosslessDownloads(enabled: Boolean) {
-        dataStore.edit { it[Keys.AUTO_UPGRADE_LOSSLESS_DOWNLOADS] = enabled }
-    }
-
-    suspend fun setSpatialConfig(config: com.lastwave.app.playback.SpatialAudioConfig) {
-        dataStore.edit {
-            it[Keys.SPATIAL_ENABLED] = config.enabled
-            it[Keys.SPATIAL_TRAJECTORY_MODE] = config.trajectoryMode
-            it[Keys.SPATIAL_SPEED_HZ] = config.speedHz.coerceIn(0.03f, 0.45f)
-            it[Keys.SPATIAL_HEAD_TRACKING] = config.headTrackingEnabled
-            it[Keys.SPATIAL_BASS_MONO_HZ] = com.lastwave.app.playback.SpatialSafetyPolicy.clampBassMonoHz(config.bassMonoHz)
-            it[Keys.SPATIAL_AUTO_PHASE_GUARD] = config.autoPhaseGuard
-            if (config.customSofaName != null) {
-                it[Keys.SPATIAL_CUSTOM_SOFA_NAME] = config.customSofaName
-            } else {
-                it.remove(Keys.SPATIAL_CUSTOM_SOFA_NAME)
-            }
-        }
     }
 
     suspend fun setAutoSaveLikedQuality(quality: Int) {
@@ -1251,6 +1377,155 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setDsdOutputMode(mode: DsdOutputMode) {
         dataStore.edit { it[Keys.DSD_OUTPUT_MODE] = mode.id }
+    }
+
+    suspend fun setCrossfeed(enabled: Boolean, intensity: Float) {
+        val safe = if (intensity.isFinite()) intensity.coerceIn(0f, 1f) else 0.5f
+        dataStore.edit {
+            it[Keys.CROSSFEED_ENABLED] = enabled
+            it[Keys.CROSSFEED_INTENSITY] = safe
+        }
+    }
+
+    suspend fun setSpatial8d(
+        enabled: Boolean,
+        speedHz: Float,
+        intensity: Float,
+        roomMix: Float,
+        trajectoryMode: Int = 1,
+        elevationDeg: Float = 0f,
+        distanceM: Float = 1.5f,
+        vocalLock: Float = 0.30f,
+        bassAnchorEnabled: Boolean = true,
+        bassCutoffHz: Float = 120f,
+        roomPreset: Int = 0,
+        crossfeed: Float = 0f,
+        bpm: Float = 120f,
+        bpmSyncEnabled: Boolean = false,
+        beatsPerOrbit: Float = 4f,
+        arcDeg: Float = 90f,
+        manualAzimuthDeg: Float = 0f,
+        headTrackingEnabled: Boolean = false,
+        hrtfBackendEnabled: Boolean = false,
+        hrtfProfileName: String = "",
+        presetsJson: String? = null,
+    ) {
+        fun safe(v: Float, fallback: Float) = if (v.isFinite()) v else fallback
+        dataStore.edit {
+            it[Keys.SPATIAL_8D_ENABLED] = enabled
+            it[Keys.SPATIAL_8D_SPEED_HZ] = safe(speedHz, 0.15f).coerceIn(0.02f, 1.0f)
+            it[Keys.SPATIAL_8D_INTENSITY] = safe(intensity, 0.80f).coerceIn(0f, 1f)
+            it[Keys.SPATIAL_8D_ROOM_MIX] = safe(roomMix, 0.20f).coerceIn(0f, 1f)
+            it[Keys.SPATIAL_8D_TRAJECTORY_MODE] = trajectoryMode.coerceIn(1, 4)
+            it[Keys.SPATIAL_8D_ELEVATION_DEG] = safe(elevationDeg, 0f).coerceIn(-45f, 90f)
+            it[Keys.SPATIAL_8D_DISTANCE_M] = safe(distanceM, 1.5f).coerceIn(0.5f, 10f)
+            it[Keys.SPATIAL_8D_VOCAL_LOCK] = safe(vocalLock, 0.30f).coerceIn(0f, 1f)
+            it[Keys.SPATIAL_8D_BASS_ANCHOR_ENABLED] = bassAnchorEnabled
+            it[Keys.SPATIAL_8D_BASS_CUTOFF_HZ] = safe(bassCutoffHz, 120f).coerceIn(60f, 200f)
+            it[Keys.SPATIAL_8D_ROOM_PRESET] = roomPreset.coerceIn(0, 2)
+            it[Keys.SPATIAL_8D_CROSSFEED] = safe(crossfeed, 0f).coerceIn(0f, 1f)
+            it[Keys.SPATIAL_8D_BPM] = safe(bpm, 120f).coerceIn(40f, 300f)
+            it[Keys.SPATIAL_8D_BPM_SYNC_ENABLED] = bpmSyncEnabled
+            it[Keys.SPATIAL_8D_BEATS_PER_ORBIT] = safe(beatsPerOrbit, 4f).coerceIn(0.25f, 16f)
+            it[Keys.SPATIAL_8D_ARC_DEG] = safe(arcDeg, 90f).coerceIn(10f, 180f)
+            it[Keys.SPATIAL_8D_MANUAL_AZIMUTH_DEG] = safe(manualAzimuthDeg, 0f).coerceIn(-180f, 180f)
+            it[Keys.SPATIAL_HEAD_TRACKING_ENABLED] = headTrackingEnabled
+            it[Keys.SPATIAL_HRTF_BACKEND_ENABLED] = hrtfBackendEnabled
+            it[Keys.SPATIAL_HRTF_PROFILE_NAME] = hrtfProfileName
+            if (presetsJson != null) it[Keys.SPATIAL_8D_PRESETS_JSON] = presetsJson
+        }
+    }
+
+    suspend fun setStereoWidth(width: Float) {
+        val safe = if (width.isFinite()) width.coerceIn(0.5f, 1.5f) else 1.0f
+        dataStore.edit { it[Keys.STEREO_WIDTH] = safe }
+    }
+
+    suspend fun setChannelBalanceDb(balanceDb: Float) {
+        val safe = if (balanceDb.isFinite()) balanceDb.coerceIn(-6f, 6f) else 0f
+        dataStore.edit { it[Keys.CHANNEL_BALANCE_DB] = safe }
+    }
+
+    suspend fun setNightModeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.NIGHT_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoPerDeviceAudioProfiles(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_PER_DEVICE_PROFILES] = enabled }
+    }
+
+    suspend fun setAutoRepairCorruptDownloads(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_REPAIR_CORRUPT_DOWNLOADS] = enabled }
+    }
+
+    suspend fun setPreampTrimDb(trimDb: Float) {
+        val safe = if (trimDb.isFinite()) trimDb.coerceIn(-12f, 6f) else 0f
+        dataStore.edit { it[Keys.PREAMP_TRIM_DB] = safe }
+    }
+
+    suspend fun setToneControls(tiltDb: Float, subBassDb: Float) {
+        val safeTilt = if (tiltDb.isFinite()) tiltDb.coerceIn(-4f, 4f) else 0f
+        val safeSub = if (subBassDb.isFinite()) subBassDb.coerceIn(-6f, 6f) else 0f
+        dataStore.edit {
+            it[Keys.TONE_TILT_DB] = safeTilt
+            it[Keys.TONE_SUB_BASS_DB] = safeSub
+        }
+    }
+
+    suspend fun setEqualLoudness(enabled: Boolean, amount: Float) {
+        val safe = if (amount.isFinite()) amount.coerceIn(0f, 1f) else 0.5f
+        dataStore.edit {
+            it[Keys.EQUAL_LOUDNESS_ENABLED] = enabled
+            it[Keys.EQUAL_LOUDNESS_AMOUNT] = safe
+        }
+    }
+
+    suspend fun setTubeWarmth(amount: Float) {
+        val safe = if (amount.isFinite()) amount.coerceIn(0f, 1f) else 0f
+        dataStore.edit { it[Keys.TUBE_WARMTH] = safe }
+    }
+
+    suspend fun setCrossfeedTopology(topology: Int) {
+        dataStore.edit { it[Keys.CROSSFEED_TOPOLOGY] = topology.coerceIn(0, 2) }
+    }
+
+    suspend fun setChannelMode(mode: Int) {
+        dataStore.edit { it[Keys.CHANNEL_MODE] = mode.coerceIn(0, 4) }
+    }
+
+    suspend fun setPolarityInvert(invert: Boolean) {
+        dataStore.edit { it[Keys.POLARITY_INVERT] = invert }
+    }
+
+    suspend fun setDitherMode(mode: Int) {
+        dataStore.edit { it[Keys.DITHER_MODE] = mode.coerceIn(0, 2) }
+    }
+
+    suspend fun setResamplerConfig(quality: Int, phase: Int) {
+        dataStore.edit {
+            it[Keys.RESAMPLER_QUALITY] = quality.coerceIn(0, 1)
+            it[Keys.RESAMPLER_PHASE] = phase.coerceIn(0, 2)
+        }
+    }
+
+    suspend fun setLossyBluetoothProtection(enabled: Boolean) {
+        dataStore.edit { it[Keys.LOSSY_BT_PROTECTION] = enabled }
+    }
+
+    suspend fun setOfflineModeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.OFFLINE_MODE] = enabled }
+    }
+
+    suspend fun setPauseOnHeadphoneDisconnect(enabled: Boolean) {
+        dataStore.edit { it[Keys.PAUSE_ON_DISCONNECT] = enabled }
+    }
+
+    suspend fun setResumeOnBluetoothReconnect(enabled: Boolean) {
+        dataStore.edit { it[Keys.RESUME_ON_BT_RECONNECT] = enabled }
+    }
+
+    suspend fun setAudioFocusPolicy(policy: Int) {
+        dataStore.edit { it[Keys.AUDIO_FOCUS_POLICY] = policy.coerceIn(0, 1) }
     }
 
     suspend fun setWordByWordLyrics(enabled: Boolean) {
@@ -1621,7 +1896,7 @@ class SettingsPreferences @Inject constructor(
     }
     private companion object {
         val STREAMING_QUALITIES = setOf(-1, 4, 5, 6, 27, 28)
-        val DOWNLOAD_QUALITIES = setOf(DOWNLOAD_QUALITY_BEST_AVAILABLE, DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME, -1, 4, 5, 6, 7, 27, 28)
+        val DOWNLOAD_QUALITIES = setOf(DOWNLOAD_QUALITY_SELECT_AT_DOWNLOAD_TIME, -1, 4, 5, 6, 7, 27, 28)
     }
 
     private fun normalizeStreamingQuality(quality: Int): Int? = when (quality) {

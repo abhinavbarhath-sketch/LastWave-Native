@@ -167,10 +167,14 @@ class SpotifyPlaylistImporter @Inject constructor(
             // must not quietly cut the playlist short.
             val body = pathfinderGet("fetchPlaylist", variables, HASH_FETCH_PLAYLIST, token, clientToken)
                 ?: if (pages == 1) return null else throw stoppedAfter(rows.size, totalCount)
-            if (body.isBlank()) break
+            if (body.isBlank()) {
+                if (pages == 1) break else throw stoppedAfter(rows.size, totalCount)
+            }
 
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: break
-            val playlist = root["data"]?.jsonObject?.get("playlistV2")?.jsonObject ?: break
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                ?: if (pages == 1) break else throw stoppedAfter(rows.size, totalCount)
+            val playlist = root["data"]?.jsonObject?.get("playlistV2")?.jsonObject
+                ?: if (pages == 1) break else throw stoppedAfter(rows.size, totalCount)
 
             if (pages == 1) {
                 title = playlist["name"]?.jsonPrimitive?.contentOrNull ?: title
@@ -181,7 +185,9 @@ class SpotifyPlaylistImporter @Inject constructor(
             }
 
             val content = playlist["content"]?.jsonObject
-            totalCount = content?.get("totalCount")?.jsonPrimitive?.intOrNull ?: 0
+            // Missing totalCount means "unknown", not "zero": paginate until
+            // an empty page instead of silently returning only page one.
+            content?.get("totalCount")?.jsonPrimitive?.intOrNull?.let { totalCount = it }
             val items = content?.get("items")?.jsonArray.orEmpty()
             if (items.isEmpty()) break
 
@@ -414,11 +420,13 @@ class SpotifyPlaylistImporter @Inject constructor(
             val body = pathfinderGet("fetchLibraryTracks", variables, HASH_FETCH_LIBRARY_TRACKS, token, clientToken)
                 ?: if (pages == 1) break else throw stoppedAfter(rows.size, totalCount)
 
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: break
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                ?: if (pages == 1) break else throw stoppedAfter(rows.size, totalCount)
             val tracksObj = root["data"]?.jsonObject?.get("me")?.jsonObject
-                ?.get("library")?.jsonObject?.get("tracks")?.jsonObject ?: break
+                ?.get("library")?.jsonObject?.get("tracks")?.jsonObject
+                ?: if (pages == 1) break else throw stoppedAfter(rows.size, totalCount)
 
-            totalCount = tracksObj["totalCount"]?.jsonPrimitive?.intOrNull ?: 0
+            tracksObj["totalCount"]?.jsonPrimitive?.intOrNull?.let { totalCount = it }
             val items = tracksObj["items"]?.jsonArray.orEmpty()
             if (items.isEmpty()) break
 

@@ -77,6 +77,10 @@ interface SavedPlaylistDao {
     @Query("SELECT $HEADER_COLUMNS FROM saved_playlists WHERE id = :id LIMIT 1")
     suspend fun getHeaderById(id: Long): SavedPlaylistHeaderRow?
 
+    /** Emits on every change to this row; the detail screen's single source of truth. */
+    @Query("SELECT $HEADER_COLUMNS FROM saved_playlists WHERE id = :id LIMIT 1")
+    fun observeHeaderById(id: Long): kotlinx.coroutines.flow.Flow<SavedPlaylistHeaderRow?>
+
     @Query("SELECT $HEADER_COLUMNS FROM saved_playlists WHERE mode = :mode ORDER BY createdAtMillis DESC, id ASC LIMIT 1")
     suspend fun getNewestHeaderByMode(mode: String): SavedPlaylistHeaderRow?
 

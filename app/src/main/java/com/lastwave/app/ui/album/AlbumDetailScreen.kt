@@ -562,6 +562,10 @@ fun AlbumDetailScreen(
                                 viewModel.playAll(startIndex = index)
                             },
                             modifier = Modifier.padding(bottom = GroupGap),
+                            badgeArtist = track.artist.takeIf {
+                                it.isNotBlank() &&
+                                    !com.lastwave.app.util.ArtistHelper.isPlayCountOrStat(it)
+                            } ?: data.artist,
                             queueTrack = {
                                 // Some album rows carry a play count where the artist should be.
                                 if (track.artist.isBlank() || com.lastwave.app.util.ArtistHelper.isPlayCountOrStat(track.artist)) {

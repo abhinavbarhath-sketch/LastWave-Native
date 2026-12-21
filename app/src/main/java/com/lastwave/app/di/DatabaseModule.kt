@@ -5,6 +5,13 @@ import androidx.room.Room
 import androidx.room.migration.Migration
 import com.lastwave.app.data.local.db.AppDatabase
 import com.lastwave.app.data.local.db.COMPANION_PLAYLIST_MIGRATION
+import com.lastwave.app.data.local.db.DSP_CHAIN_PRESETS_V19_MIGRATION
+import com.lastwave.app.data.local.db.DspChainPresetDao
+import com.lastwave.app.data.local.db.DataUsageDao
+import com.lastwave.app.data.local.db.DownloadQueueLedgerDao
+import com.lastwave.app.data.local.db.EXPANSION_V20_MIGRATION
+import com.lastwave.app.data.local.db.EntityUiOverrideDao
+import com.lastwave.app.data.local.db.IntegrityScanResultDao
 import com.lastwave.app.data.local.db.ArtworkCacheDao
 import com.lastwave.app.data.local.db.SavedPlaylistDao
 import com.lastwave.app.data.local.db.RecommendationExclusionDao
@@ -338,12 +345,19 @@ object DatabaseModule {
                 migration14To15,
                 com.lastwave.app.data.local.db.LISTENING_HISTORY_MIGRATION,
                 COMPANION_PLAYLIST_MIGRATION,
+                com.lastwave.app.data.local.db.DOWNLOADED_TRACKS_V18_MIGRATION,
+                DSP_CHAIN_PRESETS_V19_MIGRATION,
+                EXPANSION_V20_MIGRATION,
             )
             .build()
 
     @Provides
     @Singleton
     fun provideArtworkCacheDao(database: AppDatabase): ArtworkCacheDao = database.artworkCacheDao()
+
+    @Provides
+    @Singleton
+    fun provideDspChainPresetDao(database: AppDatabase): DspChainPresetDao = database.dspChainPresetDao()
 
     @Provides
     @Singleton
@@ -378,4 +392,24 @@ object DatabaseModule {
     @Singleton
     fun providePodcastProgressDao(database: AppDatabase): PodcastProgressDao =
         database.podcastProgressDao()
+
+    @Provides
+    @Singleton
+    fun provideDataUsageDao(database: AppDatabase): DataUsageDao =
+        database.dataUsageDao()
+
+    @Provides
+    @Singleton
+    fun provideDownloadQueueLedgerDao(database: AppDatabase): DownloadQueueLedgerDao =
+        database.downloadQueueLedgerDao()
+
+    @Provides
+    @Singleton
+    fun provideIntegrityScanResultDao(database: AppDatabase): IntegrityScanResultDao =
+        database.integrityScanResultDao()
+
+    @Provides
+    @Singleton
+    fun provideEntityUiOverrideDao(database: AppDatabase): EntityUiOverrideDao =
+        database.entityUiOverrideDao()
 }

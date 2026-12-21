@@ -408,6 +408,7 @@ private fun PlaylistContent(
                 onClick = { onPlay(displayedTracks, index) },
                 onLongClick = { miniTrayIndex = index },
                 modifier = Modifier.padding(horizontal = 16.dp),
+                badgeArtist = track.artist,
                 queueTrack = { track.toPlayableTrack() },
                 leading = {
                     ArtworkImage(

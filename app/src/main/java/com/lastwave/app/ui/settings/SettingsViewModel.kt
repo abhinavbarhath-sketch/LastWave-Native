@@ -88,6 +88,7 @@ data class SettingsScreenState(
     val showRestoreConfirm: Boolean = false,
     val pendingRestoreContent: String? = null,
     val pendingRestorePlaylistCount: Int? = null,
+    val pendingRestoreDryRunSummary: String? = null,
     val pendingRestoreKind: PendingRestoreKind? = null,
     val pendingRestoreUri: android.net.Uri? = null,
     val showSessionKeyDialog: Boolean = false,
@@ -141,6 +142,7 @@ class SettingsViewModel @Inject constructor(
     private val spotifyPreferences: com.lastwave.app.data.spotify.SpotifyPreferences,
     private val autoMixPreferences: com.lastwave.app.playback.automix.api.AutoMixPreferences,
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
+    private val audioDeviceProfileManager: dagger.Lazy<com.lastwave.app.playback.AudioDeviceProfileManager>? = null,
 ) : ViewModel() {
 
     private val appContext: android.content.Context get() = context
@@ -687,8 +689,6 @@ class SettingsViewModel @Inject constructor(
     fun setLastWaveTheme(enabled: Boolean) = launchSettingsAction("update LastWave signature theme") { themeRepository.setLastWaveTheme(enabled) }
     fun setAppIcon(icon: AppIcon) = launchSettingsAction("update app icon") { themeRepository.setAppIcon(icon) }
     fun setAmoled(enabled: Boolean) = launchSettingsAction("update AMOLED mode") { themeRepository.setAmoled(enabled) }
-    fun setNeutralOled(enabled: Boolean) = launchSettingsAction("update Neutral OLED mode") { themeRepository.setNeutralOled(enabled) }
-    fun setGlassFlatFallback(enabled: Boolean) = launchSettingsAction("update Liquid Glass flat fallback") { themeRepository.setGlassFlatFallback(enabled) }
     fun setLegacyColors(enabled: Boolean) = launchSettingsAction("update legacy colors") { themeRepository.setLegacyColors(enabled) }
     fun setLiquidGlass(enabled: Boolean) = launchSettingsAction("update Liquid Glass") { themeRepository.setLiquidGlass(enabled) }
     fun setMd3NavBar(enabled: Boolean) = launchSettingsAction("update MD3 Navigation Bar") { themeRepository.setMd3NavBar(enabled) }
@@ -714,8 +714,8 @@ class SettingsViewModel @Inject constructor(
     fun setWifiStreamingQuality(quality: Int) = launchSettingsAction("update Wi-Fi streaming quality") { settingsPreferences.setWifiStreamingQuality(quality) }
     fun setCellularStreamingQuality(quality: Int) = launchSettingsAction("update cellular streaming quality") { settingsPreferences.setCellularStreamingQuality(quality) }
     fun setDownloadQuality(quality: Int) = launchSettingsAction("update download quality") { settingsPreferences.setDownloadQuality(quality) }
-    fun setAutoCheckFlacQuality(enabled: Boolean) = launchSettingsAction("update auto-check FLAC quality") { settingsPreferences.setAutoCheckFlacQuality(enabled) }
-    fun setAutoUpgradeLosslessDownloads(enabled: Boolean) = launchSettingsAction("update auto-upgrade lossless downloads") { settingsPreferences.setAutoUpgradeLosslessDownloads(enabled) }
+    fun setDownloadProvider(provider: com.lastwave.app.data.local.DownloadProvider) =
+        launchSettingsAction("update download provider") { settingsPreferences.setDownloadProvider(provider) }
     fun setStudioMasterClarity(enabled: Boolean) {
         // Apply immediately; DataStore persists the same state for future engine instances.
         launchSettingsAction("update Studio Master Clarity") {
@@ -952,6 +952,206 @@ class SettingsViewModel @Inject constructor(
     fun setClarityAtmosBypass(enabled: Boolean) = launchSettingsAction("update clarity spatial bypass") {
         applyNativeAudio { it.setClarityAtmosBypass(enabled) }
         settingsPreferences.setClarityAtmosBypass(enabled)
+    }
+
+    // ── Mastering, Spatial & Auto-Profile Audio Enhancements ──
+
+    val currentAudioDevice: StateFlow<com.lastwave.app.data.autoeq.OutputDevice?> by lazy {
+        runCatching { audioDeviceProfileManager?.get()?.currentDevice }.getOrNull()
+            ?: MutableStateFlow<com.lastwave.app.data.autoeq.OutputDevice?>(null).asStateFlow()
+    }
+
+    private val _abCompareBypass = MutableStateFlow(false)
+    val abCompareBypass: StateFlow<Boolean> = _abCompareBypass.asStateFlow()
+
+    fun setAbCompareBypass(bypass: Boolean) {
+        _abCompareBypass.value = bypass
+        val compDb = if (bypass) {
+            com.lastwave.app.playback.DspAbCompare.estimateProcessedGainDb(equalizer.value, misc.value)
+        } else {
+            0f
+        }
+        launchSettingsAction("toggle A/B compare bypass") {
+            applyNativeAudio { it.setAbCompareBypass(bypass, compDb) }
+        }
+    }
+
+    fun toggleAbCompareBypass() = setAbCompareBypass(!_abCompareBypass.value)
+
+    fun readAudioTelemetry(out: FloatArray): Boolean =
+        runCatching { audioEngine.get().getAudioTelemetry(out) }.getOrDefault(false)
+
+    fun setCrossfeed(enabled: Boolean, intensity: Float) = launchSettingsAction("update crossfeed") {
+        val safe = intensity.coerceIn(0f, 1f)
+        applyNativeAudio { it.setCrossfeed(enabled, safe) }
+        settingsPreferences.setCrossfeed(enabled, safe)
+    }
+
+    fun setStereoWidth(width: Float) = launchSettingsAction("update soundstage width") {
+        val safe = width.coerceIn(0.50f, 1.50f)
+        applyNativeAudio { it.setStereoWidth(safe) }
+        settingsPreferences.setStereoWidth(safe)
+    }
+
+    fun setChannelBalanceDb(balanceDb: Float) = launchSettingsAction("update channel balance") {
+        val safe = balanceDb.coerceIn(-6f, 6f)
+        applyNativeAudio { it.setChannelBalance(safe) }
+        settingsPreferences.setChannelBalanceDb(safe)
+    }
+
+    fun setNightModeEnabled(enabled: Boolean) = launchSettingsAction("update night mode") {
+        applyNativeAudio { it.setNightMode(enabled) }
+        settingsPreferences.setNightModeEnabled(enabled)
+    }
+
+    fun setAutoPerDeviceAudioProfiles(enabled: Boolean) = launchSettingsAction("update per-device profiles") {
+        settingsPreferences.setAutoPerDeviceAudioProfiles(enabled)
+    }
+
+    fun setAutoRepairCorruptDownloads(enabled: Boolean) = launchSettingsAction("update auto repair downloads") {
+        settingsPreferences.setAutoRepairCorruptDownloads(enabled)
+    }
+
+    fun setPreampTrimDb(trimDb: Float) = launchSettingsAction("update preamp trim") {
+        val safe = trimDb.coerceIn(-12f, 6f)
+        applyNativeAudio { it.setPreampTrimDb(safe) }
+        settingsPreferences.setPreampTrimDb(safe)
+    }
+
+    fun setToneControls(tiltDb: Float, subBassDb: Float) = launchSettingsAction("update tone controls") {
+        val safeTilt = tiltDb.coerceIn(-4f, 4f)
+        val safeSub = subBassDb.coerceIn(-6f, 6f)
+        applyNativeAudio { it.setToneControls(safeTilt, safeSub) }
+        settingsPreferences.setToneControls(safeTilt, safeSub)
+    }
+
+    fun setEqualLoudness(enabled: Boolean, amount: Float) = launchSettingsAction("update equal loudness") {
+        val safe = amount.coerceIn(0f, 1f)
+        applyNativeAudio { it.setEqualLoudness(enabled, safe) }
+        settingsPreferences.setEqualLoudness(enabled, safe)
+    }
+
+    fun setTubeWarmth(amount: Float) = launchSettingsAction("update tube warmth") {
+        val safe = amount.coerceIn(0f, 1f)
+        applyNativeAudio { it.setTubeWarmth(safe) }
+        settingsPreferences.setTubeWarmth(safe)
+    }
+
+    fun setCrossfeedTopology(topology: Int) = launchSettingsAction("update crossfeed topology") {
+        val safe = topology.coerceIn(0, 2)
+        applyNativeAudio { it.setCrossfeedTopology(safe) }
+        settingsPreferences.setCrossfeedTopology(safe)
+    }
+
+    fun setChannelMode(mode: Int) = launchSettingsAction("update channel mode") {
+        val safe = mode.coerceIn(0, 4)
+        applyNativeAudio { it.setChannelMode(safe) }
+        settingsPreferences.setChannelMode(safe)
+    }
+
+    fun setPolarityInvert(invert: Boolean) = launchSettingsAction("update polarity invert") {
+        applyNativeAudio { it.setPolarityInvert(invert) }
+        settingsPreferences.setPolarityInvert(invert)
+    }
+
+    fun setDitherMode(mode: Int) = launchSettingsAction("update dither mode") {
+        val safe = mode.coerceIn(0, 2)
+        applyNativeAudio { it.setDitherMode(safe) }
+        settingsPreferences.setDitherMode(safe)
+    }
+
+    fun setResamplerConfig(quality: Int, phase: Int) = launchSettingsAction("update resampler config") {
+        val q = quality.coerceIn(0, 1)
+        val p = phase.coerceIn(0, 2)
+        applyNativeAudio { it.setResamplerConfig(q, p) }
+        settingsPreferences.setResamplerConfig(q, p)
+    }
+
+    fun setLossyBluetoothProtection(enabled: Boolean) = launchSettingsAction("update lossy BT protection") {
+        settingsPreferences.setLossyBluetoothProtection(enabled)
+    }
+
+    fun setOfflineModeEnabled(enabled: Boolean) = launchSettingsAction("update offline mode") {
+        settingsPreferences.setOfflineModeEnabled(enabled)
+    }
+
+    fun setPauseOnHeadphoneDisconnect(enabled: Boolean) = launchSettingsAction("update disconnect policy") {
+        settingsPreferences.setPauseOnHeadphoneDisconnect(enabled)
+    }
+
+    fun setResumeOnBluetoothReconnect(enabled: Boolean) = launchSettingsAction("update Bluetooth reconnect policy") {
+        settingsPreferences.setResumeOnBluetoothReconnect(enabled)
+    }
+
+    fun setAudioFocusPolicy(policy: Int) = launchSettingsAction("update audio focus policy") {
+        settingsPreferences.setAudioFocusPolicy(policy)
+    }
+
+    val scrobbleLogEntries: StateFlow<List<com.lastwave.app.data.scrobbler.ScrobbleLogStore.Entry>> =
+        com.lastwave.app.data.scrobbler.ScrobbleLogStore.entriesFlow
+
+    fun evaluateConnectionHealth(
+        youtubeSignedIn: Boolean,
+        youtubeLabel: String?,
+        lastFmUsername: String?,
+        listenBrainzConnected: Boolean,
+        libreFmUsername: String?,
+        spotifyLinked: Boolean,
+        offlineModeEnabled: Boolean,
+    ): List<com.lastwave.app.data.repository.AccountConnectionHealth.ServiceStatus> =
+        com.lastwave.app.data.repository.AccountConnectionHealth.evaluate(
+            com.lastwave.app.data.repository.AccountConnectionHealth.SnapshotInput(
+                youtubeSignedIn = youtubeSignedIn,
+                youtubeAccountLabel = youtubeLabel,
+                lastFmUsername = lastFmUsername,
+                listenBrainzConnected = listenBrainzConnected,
+                libreFmUsername = libreFmUsername,
+                spotifyLinked = spotifyLinked,
+                pendingScrobbleCount = com.lastwave.app.data.scrobbler.ScrobbleLogStore.snapshot()
+                    .count { it.outcome == com.lastwave.app.data.scrobbler.ScrobbleLogStore.Outcome.QUEUED_RETRY },
+                offlineModeEnabled = offlineModeEnabled,
+            ),
+        )
+
+    val usbKeepAliveSilence: StateFlow<Boolean> by lazy {
+        UsbExclusivePrefs.keepAliveSilenceFlow(appContext)
+            .withSettingsFallback("usb keep alive", false)
+            .stateIn(viewModelScope, SettingsSharing, false)
+    }
+
+    fun setUsbKeepAliveSilence(enabled: Boolean) = launchSettingsAction("update USB keep-alive silence") {
+        UsbExclusivePrefs.setKeepAliveSilence(appContext, enabled)
+    }
+
+    val usbDopEnabled: StateFlow<Boolean> by lazy {
+        UsbExclusivePrefs.dopEnabledFlow(appContext)
+            .withSettingsFallback("usb DoP", false)
+            .stateIn(viewModelScope, SettingsSharing, false)
+    }
+
+    fun setUsbDopEnabled(enabled: Boolean) = launchSettingsAction("update DSD DoP") {
+        UsbExclusivePrefs.setDopEnabled(appContext, enabled)
+    }
+
+    val savedAudioProfiles: StateFlow<Map<String, com.lastwave.app.playback.AudioDeviceProfile>> by lazy {
+        runCatching { audioDeviceProfileManager?.get()?.savedProfiles }.getOrNull()
+            ?: MutableStateFlow<Map<String, com.lastwave.app.playback.AudioDeviceProfile>>(emptyMap()).asStateFlow()
+    }
+
+    fun applyAudioProfileNow(key: String) = launchSettingsAction("apply audio profile") {
+        audioDeviceProfileManager?.get()?.applyProfileNow(key)
+    }
+
+    fun renameAudioProfile(key: String, newLabel: String) = launchSettingsAction("rename audio profile") {
+        audioDeviceProfileManager?.get()?.renameProfile(key, newLabel)
+    }
+
+    fun duplicateAudioProfile(key: String, newLabel: String) = launchSettingsAction("duplicate audio profile") {
+        audioDeviceProfileManager?.get()?.duplicateProfile(key, newLabel)
+    }
+
+    fun deleteAudioProfile(key: String) = launchSettingsAction("delete audio profile") {
+        audioDeviceProfileManager?.get()?.deleteProfile(key)
     }
 
     // ── Loudness normalization (ReplayGain, default OFF) ──
@@ -1289,11 +1489,22 @@ class SettingsViewModel @Inject constructor(
                 _uiState.update { it.copy(toastMessage = appContext.getString(com.lastwave.app.R.string.toast_not_json)) }
                 return@launchSettingsAction
             }
+            val dryRun = if (backup != null) backupRepository.dryRunRestore(content) else null
+            val dryRunSummary = dryRun?.let {
+                buildString {
+                    append("Verified: ${it.playlistCount} playlists, ${it.totalTracksCount} tracks, ")
+                    append("${it.excludedArtistsCount} excluded artists, ${it.extraStoresCount} setting stores")
+                    if (it.warnings.isNotEmpty()) {
+                        append("\nWarnings: ${it.warnings.joinToString("; ")}")
+                    }
+                }
+            }
             _uiState.update {
                 it.copy(
                     showRestoreConfirm = true,
                     pendingRestoreContent = content,
                     pendingRestorePlaylistCount = backup?.playlists?.size ?: mirrorCount,
+                    pendingRestoreDryRunSummary = dryRunSummary,
                     pendingRestoreKind = if (backup != null) PendingRestoreKind.FULL_BACKUP else PendingRestoreKind.PLAYLIST_MIRROR,
                     pendingRestoreUri = uri,
                 )
@@ -1306,6 +1517,7 @@ class SettingsViewModel @Inject constructor(
             showRestoreConfirm = false,
             pendingRestoreContent = null,
             pendingRestorePlaylistCount = null,
+            pendingRestoreDryRunSummary = null,
             pendingRestoreKind = null,
             pendingRestoreUri = null,
         )

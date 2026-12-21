@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.lastwave.app.data.artwork.ArtworkRepository
 import com.lastwave.app.data.generate.GeneratedTrack
 import com.lastwave.app.data.generate.sameSongAs
+import com.lastwave.app.data.naming.PlaylistNamer
+import com.lastwave.app.data.playlist.NetherFlowPlaylistExporter
 import com.lastwave.app.data.playlist.PlaylistRepository
 import com.lastwave.app.data.playlist.PlaylistExportEvents
 import com.lastwave.app.data.playlist.SavedPlaylist
@@ -44,8 +46,26 @@ import com.lastwave.app.data.playlist.SpotifyPlaylistImporter
 import com.lastwave.app.data.spotify.SpotifyPreferences
 import com.lastwave.app.data.local.SettingsPreferences
 
-enum class ExportFormat { CSV, M3U, M3U8 }
+enum class ExportFormat { CSV, M3U, M3U8, NETHERFLOW }
 enum class PlaylistSortMode { DATE_DESC, DATE_ASC, NAME, TRACK_COUNT }
+
+/**
+ * [source] minus [moved], matched by [sameSongAs] identity rather than
+ * data-class equality: a track pinned/enriched after the UI snapshot was
+ * taken no longer equals its stored row, and equality-removal then silently
+ * kept the song in the source while reporting a successful move.
+ */
+internal fun removeMovedTracks(
+    source: List<GeneratedTrack>,
+    moved: List<GeneratedTrack>,
+): List<GeneratedTrack> {
+    val left = source.toMutableList()
+    for (track in moved) {
+        val index = left.indexOfFirst { it.sameSongAs(track) }
+        if (index >= 0) left.removeAt(index)
+    }
+    return left
+}
 
 /** One-shot request for the UI to open the system document picker for an
  *  M3U8 export. [playlistId] identifies the source until the picked Uri comes
@@ -134,11 +154,16 @@ class PlaylistViewModel @Inject constructor(
         routeNavigator.navigateTo(com.lastwave.app.ui.navigation.Screen.Downloads.route)
     }
 
-    private val trackMoveVersions = mutableMapOf<Long, Long>()
-    private val pendingTrackMoves = mutableMapOf<Long, Int>()
+    // The detail screen's single source of truth: a Room flow collected for
+    // the open playlist (see loadDetail). No optimistic copies, version
+    // counters or pending markers — those fought each other and snapped
+    // dragged orders back on reload.
+    private var detailJob: kotlinx.coroutines.Job? = null
+    private var loadJob: kotlinx.coroutines.Job? = null
 
-    private fun keepDraggedOrder(id: Long, readVersions: Map<Long, Long>): Boolean =
-        (pendingTrackMoves[id] ?: 0) > 0 || trackMoveVersions[id] != readVersions[id]
+    /** Compact order fingerprint for drag-save diagnostics logging. */
+    private fun orderTag(tracks: List<GeneratedTrack>): String =
+        tracks.take(3).joinToString("|") { it.name }
 
     val syncedPlaylistIds: StateFlow<Set<Long>?> = ytMusicPreferences.syncedPlaylistIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -203,12 +228,8 @@ class PlaylistViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            // Debounced: a single drag-reorder fires one change per crossed
-            // row. Reloading on every one would yank the list mid-drag (full
-            // re-read + YT refresh + sync pass per row) and race the
-            // persists, so the order snaps back instead of sticking. The
-            // optimistic detail update keeps the row under the finger; one
-            // reload after the drag settles confirms the persisted order.
+            // List-screen refresh only; the detail screen renders its own
+            // Room flow (see loadDetail) and is never rewritten here.
             playlistRepository.changes.debounce(750L).collect { load() }
         }
         viewModelScope.launch {
@@ -276,12 +297,14 @@ class PlaylistViewModel @Inject constructor(
         if (_uiState.value.isSpotifySyncEnabled) {
             loadSpotifyPlaylists()
         }
-        viewModelScope.launch {
+        // Cancel the previous load: concurrent loads completed out of order
+        // and a stale list overwrote post-delete state.
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             // Only the empty list shows a loader. Flipping it on every tab resume re-emitted
             // the state twice and rebuilt every visible card each time Home came back.
             if (_uiState.value.playlists.isEmpty()) _uiState.update { it.copy(isLoading = true) }
-            val readVersions = trackMoveVersions.toMap()
-            val local = try {
+            val localOrNull = try {
                 // The built-in "Local songs" playlist is always present.
                 playlistRepository.getAll().let { all ->
                     if (all.any { it.mode == com.lastwave.app.data.playlist.LOCAL_SONGS_MODE }) all
@@ -293,27 +316,24 @@ class PlaylistViewModel @Inject constructor(
                 throw cancellation
             } catch (e: Exception) {
                 android.util.Log.e("PlaylistViewModel", "Error reading local playlists", e)
-                emptyList()
+                null
+            }
+            // A failed read keeps the last good list on screen instead of
+            // substituting empty (which also briefly un-links every remote
+            // mirror in the combined projection).
+            val local = localOrNull ?: run {
+                _uiState.update { it.copy(isLoading = false) }
+                return@launch
             }
             val remote = runCatching { ytMusicLibraryManager.playlists.value }.getOrDefault(emptyList())
             val all = mergeAndDeduplicatePlaylists(local, remote, _uiState.value.sortMode)
             val newest = justSavedId ?: all.maxByOrNull { it.createdAtMillis }?.id
             _uiState.update { current ->
-                val currentById = current.playlists.associateBy { it.id }
-                val refreshed = all.map { playlist ->
-                    if (keepDraggedOrder(playlist.id, readVersions)) currentById[playlist.id] ?: playlist else playlist
-                }
-                val currentDetailId = current.detailPlaylist?.id
-                val updatedDetail = if (currentDetailId != null && currentDetailId >= 0L) {
-                    if (keepDraggedOrder(currentDetailId, readVersions)) current.detailPlaylist
-                    else refreshed.firstOrNull { pl -> pl.id == currentDetailId }
-                } else {
-                    current.detailPlaylist
-                }
+                // List only: the detail screen renders its Room flow
+                // (loadDetail), never this snapshot.
                 current.copy(
                     isLoading = false,
-                    playlists = refreshed,
-                    detailPlaylist = updatedDetail ?: current.detailPlaylist,
+                    playlists = all,
                     newestId = newest,
                     expandedIds = if (justSavedId != null) setOf(justSavedId) else current.expandedIds,
                     justSavedBannerVisible = justSavedId != null,
@@ -341,21 +361,33 @@ class PlaylistViewModel @Inject constructor(
         }
     }
 
-    /** Loads a specific playlist by ID directly from Room for the detail screen. */
+    /**
+     * Opens a playlist's detail. Local playlists render straight from their
+     * Room flow — every committed write (drag saves included) re-emits here,
+     * so the UI order is always the DB order with no second copy to fight.
+     * Remote (negative-id) playlists keep the library-manager callback path.
+     */
     fun loadDetail(playlistId: Long) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isDetailLoading = true) }
-            val readVersions = trackMoveVersions.toMap()
-            val pl = if (playlistId < 0L) {
+        detailJob?.cancel()
+        if (playlistId < 0L) {
+            detailJob = viewModelScope.launch {
+                _uiState.update { it.copy(isDetailLoading = true) }
                 ytMusicLibraryManager.loadDetail(playlistId) { updated ->
                     _uiState.update { current ->
-                        current.copy(
-                            isDetailLoading = updated.tracks.isEmpty() && current.isDetailLoading,
-                            detailPlaylist = updated,
-                            playlists = current.playlists.map { existing ->
-                                if (existing.id == updated.id) updated else existing
-                            },
-                        )
+                        // Background refreshes for a previously opened playlist
+                        // must not overwrite the detail now on screen.
+                        val openId = current.detailPlaylist?.id
+                        if (openId != null && openId != updated.id) {
+                            current
+                        } else {
+                            current.copy(
+                                isDetailLoading = updated.tracks.isEmpty() && current.isDetailLoading,
+                                detailPlaylist = updated,
+                                playlists = current.playlists.map { existing ->
+                                    if (existing.id == updated.id) updated else existing
+                                },
+                            )
+                        }
                     }
                     if (updated.tracks.isNotEmpty()) {
                         viewModelScope.launch {
@@ -369,28 +401,36 @@ class PlaylistViewModel @Inject constructor(
                         }
                     }
                 }
-            } else {
-                playlistRepository.getById(playlistId)
+                _uiState.update { it.copy(isDetailLoading = false) }
             }
-            _uiState.update {
-                if (keepDraggedOrder(playlistId, readVersions)) return@update it.copy(isDetailLoading = false)
-                it.copy(
-                    isDetailLoading = false,
-                    detailPlaylist = pl ?: it.detailPlaylist,
-                    playlists = if (pl != null) {
-                        if (it.playlists.any { existing -> existing.id == pl.id }) {
-                            it.playlists.map { existing -> if (existing.id == pl.id) pl else existing }
-                        } else it.playlists + pl
-                    } else it.playlists,
-                )
-            }
-            if (pl != null && pl.tracks.isNotEmpty()) {
-                try {
-                    artworkRepository.enrichBatch(pl.tracks.take(10).map { t -> t.name to t.artist })
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (e: Exception) {
-                    android.util.Log.e("PlaylistViewModel", "Error pre-warming artwork", e)
+            return
+        }
+        detailJob = viewModelScope.launch {
+            _uiState.update { it.copy(isDetailLoading = true) }
+            var enriched = false
+            playlistRepository.observePlaylist(playlistId).collect { pl ->
+                _uiState.update { current ->
+                    if (pl == null || pl == current.detailPlaylist) {
+                        current.copy(isDetailLoading = false)
+                    } else {
+                        current.copy(
+                            isDetailLoading = false,
+                            detailPlaylist = pl,
+                            playlists = if (current.playlists.any { it.id == pl.id }) {
+                                current.playlists.map { existing -> if (existing.id == pl.id) pl else existing }
+                            } else current.playlists + pl,
+                        )
+                    }
+                }
+                if (pl != null && pl.tracks.isNotEmpty() && !enriched) {
+                    enriched = true
+                    try {
+                        artworkRepository.enrichBatch(pl.tracks.take(10).map { it.name to it.artist })
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (e: Exception) {
+                        android.util.Log.e("PlaylistViewModel", "Error pre-warming artwork", e)
+                    }
                 }
             }
         }
@@ -463,7 +503,15 @@ class PlaylistViewModel @Inject constructor(
     fun createCustomPlaylist(title: String) {
         if (title.isBlank()) return
         viewModelScope.launch {
-            val playlist = playlistRepository.createCustom(title)
+            val playlist = try {
+                playlistRepository.createCustom(title)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (e: Exception) {
+                android.util.Log.e("PlaylistViewModel", "Create playlist failed", e)
+                _uiState.update { it.copy(toastMessage = "Couldn't create playlist") }
+                return@launch
+            }
             _uiState.update {
                 it.copy(
                     createDialogVisible = false,
@@ -482,8 +530,24 @@ class PlaylistViewModel @Inject constructor(
         val id = _uiState.value.renamePlaylistId ?: return
         if (title.isBlank()) return
         viewModelScope.launch {
-            playlistRepository.rename(id, title)
-            _uiState.update { it.copy(renamePlaylistId = null, toastMessage = "Playlist renamed") }
+            val renamed = try {
+                playlistRepository.rename(id, title)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (e: Exception) {
+                android.util.Log.e("PlaylistViewModel", "Rename playlist failed", e)
+                _uiState.update { it.copy(renamePlaylistId = null, toastMessage = "Couldn't rename playlist") }
+                return@launch
+            }
+            // rename() returns null for a deleted id and the unchanged row
+            // for Liked Songs: neither is a successful rename.
+            val succeeded = renamed != null && renamed.title.equals(title.trim(), ignoreCase = true)
+            _uiState.update {
+                it.copy(
+                    renamePlaylistId = null,
+                    toastMessage = if (succeeded) "Playlist renamed" else "Couldn't rename playlist",
+                )
+            }
             load()
         }
     }
@@ -510,9 +574,23 @@ class PlaylistViewModel @Inject constructor(
 
     fun setCustomCover(id: Long, uri: String?) {
         viewModelScope.launch {
-            playlistRepository.setCustomCover(id, uri)
+            val updated = try {
+                playlistRepository.setCustomCover(id, uri)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (e: Exception) {
+                android.util.Log.e("PlaylistViewModel", "Set playlist cover failed", e)
+                _uiState.update { it.copy(toastMessage = "Couldn't update playlist cover") }
+                return@launch
+            }
             _uiState.update {
-                it.copy(toastMessage = if (uri.isNullOrBlank()) "Using automatic playlist cover" else "Playlist cover updated")
+                it.copy(
+                    toastMessage = when {
+                        updated == null -> "Couldn't update playlist cover"
+                        uri.isNullOrBlank() -> "Using automatic playlist cover"
+                        else -> "Playlist cover updated"
+                    },
+                )
             }
             load()
         }
@@ -523,19 +601,34 @@ class PlaylistViewModel @Inject constructor(
             ?: _uiState.value.detailPlaylist?.takeIf { it.id == id }
             ?: return
         viewModelScope.launch {
-            val willBePinned = !playlist.isPinned
-            if (id < 0L) {
-                ytMusicLibraryManager.togglePinned(id, willBePinned)
-            } else {
-                playlistRepository.setPinned(id, willBePinned)
+            // Re-read inside the launch: a double-tap raced the stale snapshot
+            // above and pinned/unpinned twice to the same state.
+            val fresh = playlistRepository.getById(id) ?: playlist
+            val willBePinned = !fresh.isPinned
+            val applied = try {
+                if (id < 0L) {
+                    ytMusicLibraryManager.togglePinned(id, willBePinned)
+                    willBePinned
+                } else {
+                    playlistRepository.setPinned(id, willBePinned)?.isPinned
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (e: Exception) {
+                android.util.Log.e("PlaylistViewModel", "Toggle pin failed for $id", e)
+                null
+            }
+            if (applied == null) {
+                _uiState.update { it.copy(toastMessage = "Couldn't update pinned state") }
+                return@launch
             }
             _uiState.update { current ->
-                val updatedPlaylists = current.playlists.map { if (it.id == id) it.copy(isPinned = willBePinned) else it }
+                val updatedPlaylists = current.playlists.map { if (it.id == id) it.copy(isPinned = applied) else it }
                 val sorted = sortPlaylists(updatedPlaylists, current.sortMode)
                 current.copy(
                     playlists = sorted,
-                    detailPlaylist = if (current.detailPlaylist?.id == id) current.detailPlaylist?.copy(isPinned = willBePinned) else current.detailPlaylist,
-                    toastMessage = if (willBePinned) "Playlist pinned to top" else "Playlist unpinned",
+                    detailPlaylist = if (current.detailPlaylist?.id == id) current.detailPlaylist?.copy(isPinned = applied) else current.detailPlaylist,
+                    toastMessage = if (applied) "Playlist pinned to top" else "Playlist unpinned",
                 )
             }
             if (id >= 0L) load()
@@ -558,13 +651,26 @@ class PlaylistViewModel @Inject constructor(
             val updated = if (playlistId < 0L) {
                 ytMusicLibraryManager.removeTrack(playlistId, index)
             } else {
-                playlistRepository.removeTrack(playlistId, index)
+                // Resolve by identity + occurrence from the snapshot taken
+                // above, not the raw index: a concurrent prepend/shift
+                // between tap and write would otherwise delete a stranger.
+                val target = before?.tracks?.getOrNull(index)
+                if (target != null) {
+                    val occurrence = before.tracks.take(index).count { it.sameSongAs(target) }
+                    playlistRepository.removeTrack(playlistId, target, occurrence)
+                } else {
+                    playlistRepository.removeTrack(playlistId, index)
+                }
             }
             _uiState.update { current ->
                 val removed = before != null && updated != null && updated.tracks.size < before.tracks.size
                 current.copy(
                     detailPlaylist = if (current.detailPlaylist?.id == playlistId) updated ?: before else current.detailPlaylist,
-                    toastMessage = if (removed || playlistId >= 0L) "Song removed from playlist" else "Couldn't remove song",
+                    toastMessage = if (removed || (before == null && updated != null)) {
+                        "Song removed from playlist"
+                    } else {
+                        "Couldn't remove song"
+                    },
                 )
             }
             if (playlistId >= 0L) {
@@ -575,56 +681,45 @@ class PlaylistViewModel @Inject constructor(
     }
 
     /**
-     * Permanent drag-reorder for local playlists. Updates the open detail
-     * immediately (so the row stays under the finger) then persists the new
-     * order to Room. YouTube-only playlists have no remote move API, so they
-     * stay locked.
+     * Persists a completed drag's final order in one write. The drag itself
+     * previews in composable-local state (see PlaylistDetailScreen); this is
+     * the only writer of track order for a drag, and the detail screen
+     * renders the Room flow, so there is no optimistic copy for a reload to
+     * fight. YouTube-only playlists have no remote move API, so they stay locked.
      */
-    fun moveTrack(playlistId: Long, fromIndex: Int, toIndex: Int) {
-        if (fromIndex == toIndex) return
+    fun persistOrder(playlistId: Long, orderedTracks: List<GeneratedTrack>) {
         if (playlistId < 0L) {
             _uiState.update { it.copy(toastMessage = "Reorder works for local playlists") }
             return
         }
-        val current = _uiState.value.detailPlaylist?.takeIf { it.id == playlistId } ?: return
-        if (fromIndex !in current.tracks.indices || toIndex !in current.tracks.indices) return
-        val reordered = current.tracks.toMutableList().apply {
-            add(toIndex, removeAt(fromIndex))
-        }
-        trackMoveVersions[playlistId] = (trackMoveVersions[playlistId] ?: 0L) + 1L
-        pendingTrackMoves[playlistId] = (pendingTrackMoves[playlistId] ?: 0) + 1
-        _uiState.update { state ->
-            state.copy(
-                detailPlaylist = current.copy(tracks = reordered),
-                playlists = state.playlists.map { playlist ->
-                    if (playlist.id == playlistId) playlist.copy(tracks = reordered) else playlist
-                },
+        // Synchronously update UI state so Compose never recomposes with the stale
+        // pre-drag order on drop while Room writes asynchronously.
+        _uiState.update { current ->
+            val updatedDetail = current.detailPlaylist?.takeIf { it.id == playlistId }?.copy(tracks = orderedTracks)
+            current.copy(
+                detailPlaylist = updatedDetail ?: current.detailPlaylist,
+                playlists = current.playlists.map { if (it.id == playlistId) it.copy(tracks = orderedTracks) else it },
             )
         }
         viewModelScope.launch {
             withContext(NonCancellable) {
-                var failed = false
                 try {
-                    val persisted = playlistRepository.moveTrack(playlistId, fromIndex, toIndex) ?: return@withContext
-                    _uiState.update { state ->
-                        state.copy(
-                            // Earlier crossed-row writes must not roll back a newer drag position.
-                            detailPlaylist = if (state.detailPlaylist?.id == playlistId && state.detailPlaylist.tracks == reordered) {
-                                persisted
-                            } else state.detailPlaylist,
-                            playlists = state.playlists.map { playlist ->
-                                if (playlist.id == playlistId && playlist.tracks == reordered) persisted else playlist
-                            },
+                    val persisted = playlistRepository.replaceTrackOrder(playlistId, orderedTracks)
+                    if (persisted == null) {
+                        android.util.Log.w(
+                            "PlaylistViewModel",
+                            "replaceTrackOrder refused id=$playlistId tracks=${orderedTracks.size} first3=${orderTag(orderedTracks)}",
+                        )
+                        _uiState.update { it.copy(toastMessage = "Couldn't save new order") }
+                    } else {
+                        android.util.Log.w(
+                            "PlaylistViewModel",
+                            "Persisted drag order id=$playlistId first3=${orderTag(orderedTracks)}",
                         )
                     }
                 } catch (error: Exception) {
                     currentCoroutineContext().ensureActive()
-                    failed = true
                     _uiState.update { it.copy(toastMessage = "Couldn't save new order") }
-                } finally {
-                    val pending = (pendingTrackMoves[playlistId] ?: 1) - 1
-                    if (pending == 0) pendingTrackMoves.remove(playlistId) else pendingTrackMoves[playlistId] = pending
-                    if (failed && pending == 0) loadDetail(playlistId)
                 }
             }
         }
@@ -638,6 +733,9 @@ class PlaylistViewModel @Inject constructor(
      */
     fun moveTracks(sourceId: Long, targetId: Long, tracks: List<GeneratedTrack>) {
         if (tracks.isEmpty() || sourceId < 0L || targetId < 0L) return
+        // Same-playlist move: appendMissing is a no-op for it, so falling
+        // through would delete the picked songs from the only copy.
+        if (sourceId == targetId) return
         // NonCancellable: leaving the screen mid-move must not stop between the add and the remove.
         viewModelScope.launch(NonCancellable) {
             try {
@@ -651,10 +749,17 @@ class PlaylistViewModel @Inject constructor(
                 // CAS retry, like LikedSongsManager.mergeTracks: a concurrent
                 // edit of the source makes the write fail instead of being lost.
                 var removed = false
+                var nothingMatched = false
                 repeat(3) {
-                    if (removed) return@repeat
+                    if (removed || nothingMatched) return@repeat
                     val source = playlistRepository.getById(sourceId) ?: return@repeat
-                    val left = source.tracks.toMutableList().apply { tracks.forEach { remove(it) } }
+                    val left = removeMovedTracks(source.tracks, tracks)
+                    if (left.size == source.tracks.size) {
+                        // No picked song matches the stored row any more:
+                        // writing `left` would only re-toast a copy as a move.
+                        nothingMatched = true
+                        return@repeat
+                    }
                     removed = playlistRepository.replaceTracksForSync(sourceId, left, source.tracks) != null
                 }
                 _uiState.update {
@@ -730,7 +835,7 @@ class PlaylistViewModel @Inject constructor(
      * the delete still waits on the repository's startup sync and the network.
      */
     private suspend fun deletePlaylist(id: Long): Boolean = try {
-        if (id < 0L) ytMusicLibraryManager.deleteLibraryPlaylist(id) else playlistRepository.delete(id).let { true }
+        if (id < 0L) ytMusicLibraryManager.deleteLibraryPlaylist(id) else playlistRepository.delete(id)
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (error: Exception) {
@@ -762,6 +867,10 @@ class PlaylistViewModel @Inject constructor(
     fun dismissExportSheet() = _uiState.update { it.copy(exportSheetForPlaylistId = null) }
 
     fun exportSave(id: Long, format: ExportFormat) {
+        if (format == ExportFormat.NETHERFLOW) {
+            copyNetherFlowLink(id)
+            return
+        }
         // M3U8 writes through the system document picker so the file lands where
         // the user chose; see prepareM3u8Export().
         if (format == ExportFormat.M3U8) return
@@ -879,6 +988,10 @@ class PlaylistViewModel @Inject constructor(
     }
 
     fun exportShare(id: Long, format: ExportFormat) {
+        if (format == ExportFormat.NETHERFLOW) {
+            exportToNetherFlow(id)
+            return
+        }
         val playlist = playlistForExport(id) ?: return
         if (format == ExportFormat.M3U8) {
             val export = PlaylistExportFormat.toM3u8(playlist.title, playlist.tracks)
@@ -909,6 +1022,61 @@ class PlaylistViewModel @Inject constructor(
         _uiState.update { it.copy(exportSheetForPlaylistId = null) }
     }
 
+    fun exportToNetherFlow(id: Long) {
+        launchNetherFlowExport(id, emptyMessage = "No songs to send in this playlist") { playlist, result ->
+            if (result.fitsAndroidShare) {
+                runCatching {
+                    fileExportHelper.shareToPackageOrChooser(
+                        text = result.url,
+                        subject = playlist.title,
+                        targetPackage = NetherFlowPlaylistExporter.NETHERFLOW_PACKAGE,
+                        chooserTitle = "Add to NetherFlow",
+                    )
+                }.onFailure {
+                    fileExportHelper.copyTextToClipboard(playlist.title, result.url)
+                    _uiState.update { it.copy(toastMessage = "NetherFlow link copied to clipboard") }
+                }
+            } else {
+                fileExportHelper.copyTextToClipboard(playlist.title, result.url)
+                _uiState.update {
+                    it.copy(toastMessage = "NetherFlow link copied — paste it in NetherFlow Search")
+                }
+            }
+        }
+    }
+
+    fun copyNetherFlowLink(id: Long) {
+        launchNetherFlowExport(id, emptyMessage = "No songs in this playlist") { playlist, result ->
+            val copied = fileExportHelper.copyTextToClipboard(playlist.title, result.url)
+            _uiState.update {
+                it.copy(
+                    toastMessage = if (copied) "NetherFlow link copied" else "Couldn't copy NetherFlow link",
+                )
+            }
+        }
+    }
+
+    private fun launchNetherFlowExport(
+        id: Long,
+        emptyMessage: String,
+        onReady: (SavedPlaylist, NetherFlowPlaylistExporter.ExportResult.Ready) -> Unit,
+    ) {
+        _uiState.update { it.copy(exportSheetForPlaylistId = null) }
+        viewModelScope.launch {
+            val playlist = resolvePlaylistWithTracks(id)
+            if (playlist == null) {
+                _uiState.update { it.copy(toastMessage = "Playlist could not be loaded") }
+                return@launch
+            }
+            val exporter = NetherFlowPlaylistExporter(fileExportHelper.resolveOkHttpClient())
+            when (val result = exporter.createShareLink(playlist, allowRelay = true)) {
+                is NetherFlowPlaylistExporter.ExportResult.Empty -> {
+                    _uiState.update { it.copy(toastMessage = emptyMessage) }
+                }
+                is NetherFlowPlaylistExporter.ExportResult.Ready -> onReady(playlist, result)
+            }
+        }
+    }
     private fun playlistForExport(id: Long): SavedPlaylist? =
         _uiState.value.playlists.firstOrNull { it.id == id }
             ?: _uiState.value.detailPlaylist?.takeIf { it.id == id }
@@ -918,6 +1086,7 @@ class PlaylistViewModel @Inject constructor(
         return when (format) {
             ExportFormat.CSV -> "$safeTitle.csv"
             ExportFormat.M3U -> "$safeTitle(${PlaylistExportFormat.templateLabelFor(playlist.mode)}).m3u"
+            ExportFormat.NETHERFLOW -> "$safeTitle.txt"
             ExportFormat.M3U8 -> "$safeTitle.m3u8"
         }
     }
@@ -925,7 +1094,32 @@ class PlaylistViewModel @Inject constructor(
     private fun exportContent(playlist: SavedPlaylist, format: ExportFormat): String = when (format) {
         ExportFormat.CSV -> PlaylistExportFormat.toCsv(playlist.tracks)
         ExportFormat.M3U -> PlaylistExportFormat.toM3u(playlist.title, playlist.tracks)
+        ExportFormat.NETHERFLOW -> ""
         ExportFormat.M3U8 -> PlaylistExportFormat.toM3u8(playlist.title, playlist.tracks).content
+    }
+
+    private suspend fun resolvePlaylistWithTracks(playlistId: Long): SavedPlaylist? {
+        var playlist = _uiState.value.playlists.firstOrNull { it.id == playlistId }
+            ?: _uiState.value.detailPlaylist?.takeIf { it.id == playlistId }
+            ?: runCatching { playlistRepository.getById(playlistId) }.getOrNull()
+        if (playlist == null && playlistId < 0L) {
+            playlist = runCatching { ytMusicLibraryManager.loadDetail(playlistId) }.getOrNull()
+        }
+        if (playlist != null && playlist.tracks.isEmpty() && playlist.isYouTubeOnly) {
+            val refreshed = runCatching { ytMusicLibraryManager.loadDetail(playlistId) }.getOrNull()
+            if (refreshed != null && refreshed.tracks.isNotEmpty()) {
+                playlist = refreshed
+                _uiState.update { current ->
+                    current.copy(
+                        detailPlaylist = if (current.detailPlaylist?.id == playlistId) refreshed else current.detailPlaylist,
+                        playlists = current.playlists.map { existing ->
+                            if (existing.id == refreshed.id) refreshed else existing
+                        },
+                    )
+                }
+            }
+        }
+        return playlist
     }
 
     private fun m3u8NothingLocalMessage(skipped: Int): String =
@@ -946,34 +1140,26 @@ class PlaylistViewModel @Inject constructor(
      *  tracks are skipped so tapping this twice never duplicates files. */
     fun downloadPlaylist(playlistId: Long) {
         viewModelScope.launch {
-            var playlist = _uiState.value.playlists.firstOrNull { it.id == playlistId }
-                ?: _uiState.value.detailPlaylist?.takeIf { it.id == playlistId }
-                ?: runCatching { playlistRepository.getById(playlistId) }.getOrNull()
-            if (playlist == null && playlistId < 0L) {
-                playlist = runCatching { ytMusicLibraryManager.loadDetail(playlistId) }.getOrNull()
-            }
+            val playlist = resolvePlaylistWithTracks(playlistId)
             if (playlist == null) {
                 _uiState.update { it.copy(toastMessage = "Playlist could not be loaded") }
                 return@launch
             }
-            var tracks = playlist.tracks
-            if (tracks.isEmpty() && playlist.isYouTubeOnly) {
-                val refreshed = runCatching { ytMusicLibraryManager.loadDetail(playlistId) }.getOrNull()
-                if (refreshed != null && refreshed.tracks.isNotEmpty()) {
-                    tracks = refreshed.tracks
-                    _uiState.update { current ->
-                        current.copy(
-                            detailPlaylist = if (current.detailPlaylist?.id == playlistId) refreshed else current.detailPlaylist,
-                            playlists = current.playlists.map { existing ->
-                                if (existing.id == refreshed.id) refreshed else existing
-                            },
-                        )
-                    }
-                }
-            }
+            val tracks = playlist.tracks
             if (tracks.isEmpty()) {
                 _uiState.update { it.copy(toastMessage = "No songs to download in this playlist") }
                 return@launch
+            }
+            // Per-playlist quality policy (feature 18): one ceiling/floor for
+            // every download in this playlist, applied the same way streaming is.
+            val playlistPolicy = com.lastwave.app.data.quality.QualityRuntime.current
+                .policyFor(playlistId.toString())
+            val qualityOverride = playlistPolicy?.let { policy ->
+                val global = runCatching {
+                    trackDownloadManager.settingsPreferences.settings.first().downloadQuality
+                }.getOrNull()?.takeIf { it in setOf(-1, 4, 5, 6, 7, 27, 28) }
+                    ?: com.lastwave.app.data.quality.QualityTiers.MAX_HI_RES
+                policy.applyTo(global)
             }
             var queued = 0
             var skipped = 0
@@ -994,7 +1180,10 @@ class PlaylistViewModel @Inject constructor(
                     skipped++
                     continue
                 }
-                trackDownloadManager.downloadTrack(track.name, track.artist, track.album, track.artworkUrl)
+                trackDownloadManager.downloadTrack(
+                    track.name, track.artist, track.album, track.artworkUrl,
+                    qualityOverride = qualityOverride,
+                )
                 queued++
             }
             _uiState.update {
