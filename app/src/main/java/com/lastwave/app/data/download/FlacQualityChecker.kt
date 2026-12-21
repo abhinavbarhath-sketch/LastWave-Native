@@ -161,21 +161,17 @@ object FlacQualityChecker {
         }
 
         val binHz = sampleRateHz.toDouble() / FFT_SIZE
-        val dbSpectrum = DoubleArray(halfBins) { k ->
-            val avg = (psd[k] / frameCount).coerceAtLeast(1e-24)
-            10.0 * log10(avg)
-        }
-
-        fun bandMeanDb(lowHz: Double, highHz: Double): Double {
+        fun bandPowerDb(lowHz: Double, highHz: Double): Double {
             val start = (lowHz / binHz).toInt().coerceIn(1, halfBins - 1)
             val end = (highHz / binHz).toInt().coerceIn(start, halfBins - 1)
             var sum = 0.0
-            for (k in start..end) sum += dbSpectrum[k]
-            return sum / (end - start + 1)
+            for (k in start..end) sum += psd[k] / frameCount
+            val meanPower = (sum / (end - start + 1)).coerceAtLeast(1e-24)
+            return 10.0 * log10(meanPower)
         }
 
-        val midDb = bandMeanDb(1_000.0, 8_000.0)
-        val highAirDb = bandMeanDb(20_500.0, minOf(22_000.0, sampleRateHz * 0.49))
+        val midDb = bandPowerDb(1_000.0, 8_000.0)
+        val highAirDb = bandPowerDb(20_500.0, minOf(22_000.0, sampleRateHz * 0.49))
 
         // Clear full-band content above 20.5 kHz
         if (highAirDb > midDb - 36.0) {
@@ -187,8 +183,8 @@ object FlacQualityChecker {
         var steepestDropDb = 0.0
         var freqHz = 14_000.0
         while (freqHz <= 20_000.0) {
-            val belowDb = bandMeanDb(freqHz - 1_500.0, freqHz - 300.0)
-            val aboveDb = bandMeanDb(freqHz + 300.0, freqHz + 1_800.0)
+            val belowDb = bandPowerDb(freqHz - 1_500.0, freqHz - 300.0)
+            val aboveDb = bandPowerDb(freqHz + 300.0, freqHz + 1_800.0)
             val drop = belowDb - aboveDb
             // Brick-wall lossy encoder shelf: strong energy just below, steep drop, flat floor above
             if (belowDb > midDb - 32.0 && drop >= 22.0 && aboveDb < midDb - 45.0) {
@@ -205,7 +201,7 @@ object FlacQualityChecker {
         }
 
         // Check if there is still reasonable energy up to 19 kHz without a cliff
-        val upperMidDb = bandMeanDb(16_000.0, 19_500.0)
+        val upperMidDb = bandPowerDb(16_000.0, 19_500.0)
         return if (upperMidDb > midDb - 42.0) {
             FlacVerdict.VERIFIED_LOSSLESS to null
         } else {

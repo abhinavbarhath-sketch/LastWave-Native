@@ -98,6 +98,21 @@ class DownloadQualityAndFlacCheckTest {
     }
 
     @Test
+    fun `spectral analyzer flags sharp 20kHz cutoff as suspected fake lossless`() {
+        val sr = 44_100
+        val n = sr * 2
+        val samples = FloatArray(n) { i ->
+            val t = i.toDouble() / sr
+            (0.35 * sin(2 * PI * 3000.0 * t) +
+                0.25 * sin(2 * PI * 19000.0 * t)).toFloat()
+        }
+        val (verdict, cutoff) = FlacQualityChecker.analyzePcmSamples(samples, sr)
+        assertThat(verdict).isEqualTo(FlacVerdict.SUSPECTED_FAKE_LOSSLESS)
+        assertThat(cutoff).isNotNull()
+        assertThat(cutoff!!).isWithin(1.5f).of(20.0f)
+    }
+
+    @Test
     fun `redownload loop guard detects identical hash or identical cutoff`() {
         val report = FlacQualityReport(
             trackKey = "k",
