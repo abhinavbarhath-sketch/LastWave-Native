@@ -344,6 +344,7 @@ fun PlaylistDetailScreen(
     }
 
     val listState = rememberLazyListState()
+    val dragScope = rememberCoroutineScope()
 
     var isDraggingPlaylist by remember(playlistId) { mutableStateOf(false) }
     // Permanent reorder only makes sense on the stored order: Custom (ascending)
