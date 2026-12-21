@@ -25,6 +25,7 @@ sealed class Screen(val route: String) {
     }
     data object Settings : Screen("settings")
     data object SoundQuality : Screen("sound_quality")
+    data object SmartTuner : Screen("smart_tuner")
     data object BinauralCircle : Screen("binaural_circle")
     data object DspChain : Screen("dsp_chain")
     data object DesktopRemote : Screen("desktop_companion")

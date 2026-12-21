@@ -502,6 +502,7 @@ fun SettingsScreen(
     onOpenJam: () -> Unit = {},
     onOpenCompanion: () -> Unit = {},
     onOpenSoundQuality: () -> Unit = {},
+    onOpenSmartTuner: () -> Unit = {},
     onOpenBinauralCircle: () -> Unit = {},
     onOpenDspChain: () -> Unit = {},
     onOpenStreamingExpansion: () -> Unit = {},
@@ -1120,6 +1121,18 @@ fun SettingsScreen(
                                 onClick = onOpenSoundQuality,
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "audio.sound_quality"),
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                title = "Smart Audio & Quality Tuner",
+                                subtitle = "Analyze your device & preferences, get suggestions, and tune all settings",
+                                onClick = onOpenSmartTuner,
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "audio.smart_tuner"),
                             )
                         }
                         add { position ->

@@ -169,7 +169,10 @@ interface QualityScreenDependencies {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun QualityScreen(onBack: () -> Unit) {
+internal fun QualityScreen(
+    onBack: () -> Unit,
+    onOpenSmartTuner: () -> Unit = {},
+) {
     val context = LocalContext.current
     val store = remember(context) { QualityStore(context.applicationContext) }
     val prefs by store.prefs.collectAsState(initial = com.lastwave.app.data.quality.QualityPrefs())
@@ -236,6 +239,47 @@ internal fun QualityScreen(onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+            }
+
+            item {
+                androidx.compose.material3.Card(
+                    onClick = onOpenSmartTuner,
+                    colors = androidx.compose.material3.CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Smart Audio & Quality Tuner",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Text(
+                                "Detect your output device, get personalized suggestions & tune all settings",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                            )
+                        }
+                        Text(
+                            "Open",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
+                    }
+                }
             }
 
             item {

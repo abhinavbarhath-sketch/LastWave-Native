@@ -526,6 +526,7 @@ private fun RootNavHost(
                     onOpenJam = { navController.navigate(Screen.Jam.createRoute()) },
                     onOpenCompanion = { navController.navigate(Screen.DesktopRemote.route) },
                     onOpenSoundQuality = { navController.navigate(Screen.SoundQuality.route) },
+                    onOpenSmartTuner = { navController.navigate(Screen.SmartTuner.route) },
                     onOpenBinauralCircle = { navController.navigate(Screen.BinauralCircle.route) },
                     onOpenDspChain = { navController.navigate(Screen.DspChain.route) },
                     onOpenStreamingExpansion = { navController.navigate(Screen.StreamingExpansion.route) },
@@ -538,6 +539,15 @@ private fun RootNavHost(
         composable(Screen.SoundQuality.route) { backStackEntry ->
             PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
                 com.lastwave.app.ui.quality.QualityScreen(
+                    onBack = { navController.safePopBackStack(backStackEntry) },
+                    onOpenSmartTuner = { navController.navigate(Screen.SmartTuner.route) },
+                )
+            }
+        }
+
+        composable(Screen.SmartTuner.route) { backStackEntry ->
+            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
+                com.lastwave.app.ui.quality.SmartTunerScreen(
                     onBack = { navController.safePopBackStack(backStackEntry) },
                 )
             }

@@ -378,6 +378,7 @@ internal fun AudioControlsSheet(
     var auditionUp by remember { mutableStateOf(false) }
     var auditionVerdict by remember { mutableStateOf("") }
     var showProfilesDialog by remember { mutableStateOf(false) }
+    var showSmartTunerDialog by remember { mutableStateOf(false) }
     var testToneMode by remember { mutableIntStateOf(0) }
     var dspPanelTab by remember { mutableStateOf(0) }
     var spectrumBands by remember { mutableStateOf(FloatArray(com.lastwave.app.playback.NativeAudioEngine.SPECTRUM_BAND_COUNT)) }
@@ -753,6 +754,94 @@ internal fun AudioControlsSheet(
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
+
+            // Quick Smart Audio & Quality Tuner card
+            val tunerStore = remember(textContext) { com.lastwave.app.data.quality.SmartTunerStore(textContext.applicationContext) }
+            val qualityStore = remember(textContext) { com.lastwave.app.data.quality.QualityStore(textContext.applicationContext) }
+            val tunerPrefs by tunerStore.prefs.collectAsStateWithLifecycle(initialValue = com.lastwave.app.data.quality.SmartTunerPrefs())
+            val qualityPrefs by qualityStore.prefs.collectAsStateWithLifecycle(initialValue = com.lastwave.app.data.quality.QualityPrefs())
+            val detectedDevice = remember(currentDevice) {
+                com.lastwave.app.data.quality.SmartAudioTunerEngine.inspectActiveDevice(textContext, currentDevice)
+            }
+            val quickPlan = remember(detectedDevice, tunerPrefs, misc, eqSettings, qualityPrefs) {
+                com.lastwave.app.data.quality.SmartAudioTunerEngine.buildPlan(
+                    detectedDevice, tunerPrefs, misc, eqSettings, qualityPrefs,
+                )
+            }
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showSmartTunerDialog = true },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Smart Audio & Quality Tuner",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (quickPlan.pendingCount > 0)
+                                "${detectedDevice.deviceLabel} • ${quickPlan.pendingCount} suggestions ready"
+                            else
+                                "${detectedDevice.deviceLabel} • Tuned for ${tunerPrefs.goal.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (quickPlan.pendingCount > 0) {
+                        FilledTonalButton(
+                            onClick = {
+                                sheetScope.launch {
+                                    val ids = quickPlan.recommendations.filter { !it.isAlreadyOptimal }.map { it.id }.toSet()
+                                    com.lastwave.app.data.quality.SmartAudioTunerEngine.applyPlan(
+                                        selectedIds = ids,
+                                        plan = quickPlan,
+                                        settingsPreferences = player.settingsPreferences,
+                                        equalizerPreferences = player.equalizerPreferences,
+                                        qualityStore = qualityStore,
+                                        musicPlayer = player,
+                                    )
+                                }
+                            },
+                        ) {
+                            Text("Tune All")
+                        }
+                    } else {
+                        Text(
+                            text = "Open",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            if (showSmartTunerDialog) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showSmartTunerDialog = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    com.lastwave.app.ui.quality.SmartTunerScreen(
+                        onBack = { showSmartTunerDialog = false },
+                    )
+                }
+            }
 
             // Peak Audio Experience: Live Spectrum / True-Peak Limiter Telemetry, Spatial & Mastering DSP
             Surface(
