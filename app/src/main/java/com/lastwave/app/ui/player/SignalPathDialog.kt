@@ -86,11 +86,16 @@ fun SignalPathDialog(
 ) {
     val musicPlayer = LocalMusicPlayer.current
     var graphTelemetry by remember { mutableStateOf<FloatArray?>(null) }
+    var spatialTelemetry by remember { mutableStateOf<com.lastwave.app.playback.SpatialEngineTelemetry?>(null) }
     LaunchedEffect(musicPlayer) {
         val buf = FloatArray(NativeAudioEngine.GRAPH_TELEMETRY_FLOAT_COUNT)
+        val spatialBuf = FloatArray(13)
         while (true) {
             if (musicPlayer.nativeAudioEngine.get().getGraphTelemetry(buf)) {
                 graphTelemetry = buf.copyOf()
+            }
+            com.lastwave.app.playback.SpatialEngineBridge.activeBridge?.pollTelemetry(spatialBuf)?.let {
+                spatialTelemetry = it
             }
             delay(250)
         }
@@ -232,6 +237,26 @@ fun SignalPathDialog(
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    spatialTelemetry?.let { st ->
+                        val modeLabel = if (st.activeLayerMode == 1) "Cached AI Stems" else "Zero-Latency Multiband"
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "8D ENGINE: 32-bit Float / 64-bit EQ • %s • SOFA: %s • Az %.0f° El %.0f° • Limiter GR %.1f dB (-0.5 dBTP) • Clips %d • %s",
+                                modeLabel,
+                                st.activeSofaName,
+                                st.currentAzimuthDeg,
+                                st.currentElevationDeg,
+                                st.limiterGainReductionDb,
+                                st.clipCount,
+                                st.outputRouteLabel,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }

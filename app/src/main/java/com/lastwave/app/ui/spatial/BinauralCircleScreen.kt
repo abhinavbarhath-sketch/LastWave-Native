@@ -201,6 +201,7 @@ internal fun BinauralCircleScreen(
                     trail = trail,
                     showStems = showStems,
                     enabled = spatial8d.enabled,
+                    pureBlack = true,
                     onScrub = { dAz, dEl ->
                         flingVelAz = 0f
                         flingVelEl = 0f
@@ -275,6 +276,69 @@ internal fun BinauralCircleScreen(
                     )
                 }
 
+                Spacer(Modifier.height(12.dp))
+                var abBypass by remember { mutableStateOf(com.lastwave.app.playback.SpatialEngineBridge.globalBypassAb) }
+                var autoEqProfile by remember { mutableIntStateOf(com.lastwave.app.playback.SpatialEngineBridge.globalAutoEqProfile) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Volume-Matched A/B Bypass",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Instant +/- 0.1 dB loudness-matched dry comparison",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = abBypass,
+                        onCheckedChange = { checked ->
+                            abBypass = checked
+                            com.lastwave.app.playback.SpatialEngineBridge.globalBypassAb = checked
+                            com.lastwave.app.playback.SpatialEngineBridge.activeBridge?.applyConfig(
+                                config = spatial8d,
+                                bypassAb = checked,
+                            )
+                        },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Headphone AutoEQ Calibration",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                val eqLabels = listOf("Flat", "Harman OE", "Harman IE", "Diffuse HRTF")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    eqLabels.forEachIndexed { idx, label ->
+                        FilterChip(
+                            selected = autoEqProfile == idx,
+                            onClick = {
+                                autoEqProfile = idx
+                                com.lastwave.app.playback.SpatialEngineBridge.globalAutoEqProfile = idx
+                                com.lastwave.app.playback.SpatialEngineBridge.globalAutoEqEnabled = idx != 0
+                                com.lastwave.app.playback.SpatialEngineBridge.activeBridge?.applyConfig(
+                                    config = spatial8d,
+                                    autoEqEnabled = idx != 0,
+                                    autoEqProfile = idx,
+                                )
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "Trajectory",

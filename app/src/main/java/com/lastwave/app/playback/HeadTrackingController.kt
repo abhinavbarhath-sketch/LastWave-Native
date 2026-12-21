@@ -86,6 +86,7 @@ class HeadTrackingController @Inject constructor(
         if (!hasSample) return
         offset[0] = smoothed[0]; offset[1] = smoothed[1]
         offset[2] = smoothed[2]; offset[3] = smoothed[3]
+        SpatialEngineBridge.writeActiveRecenterQuaternion(offset[0], offset[1], offset[2], offset[3])
         publish()
     }
 
@@ -135,6 +136,8 @@ class HeadTrackingController @Inject constructor(
         )
         _orientation.value = orientation
         engine.setSpatial8dHeadTracking(orientation.yawDeg, orientation.pitchDeg, orientation.rollDeg)
+        SpatialEngineBridge.writeActiveQuaternion(smoothed[0], smoothed[1], smoothed[2], smoothed[3])
+        SpatialEngineBridge.writeActiveRecenterQuaternion(offset[0], offset[1], offset[2], offset[3])
     }
 
     private fun rotationVectorToQuaternion(values: FloatArray): FloatArray? {

@@ -70,6 +70,19 @@ object SofaImporter {
                 val file = File(path).apply {
                     if (!exists()) throw IllegalArgumentException("File not found: $path")
                 }
+                val header = ByteArray(4)
+                file.inputStream().use { it.read(header) }
+                // Standard binary AES69 SOFA files use HDF5 magic (\x89HDF); hot-swap via libmysofa.
+                val isHdf5 = header[0] == 0x89.toByte() &&
+                    header[1] == 'H'.code.toByte() &&
+                    header[2] == 'D'.code.toByte() &&
+                    header[3] == 'F'.code.toByte()
+                if (isHdf5) {
+                    val bytes = file.readBytes()
+                    com.lastwave.app.playback.SpatialEngineBridge.loadSofaBytesOnActive(file.name, bytes)
+                    _loadingProfile.value = null
+                    return@Thread
+                }
                 _importResult.value = parseSofaFile(file)
                 _loadingProfile.value = null
             } catch (e: Exception) {

@@ -50,6 +50,35 @@ if(NOT soxr_source_POPULATED)
     set_target_properties(soxr PROPERTIES VERSION "" SOVERSION "")
 endif()
 
+# libmysofa v1.3.5 (static) + NDK zlib for AES69 .sofa HRTF parsing
+FetchContent_Declare(
+    libmysofa_source
+    URL https://github.com/hoene/libmysofa/archive/refs/tags/v1.3.5.tar.gz
+    URL_HASH SHA256=f29508c335c83d8703f943ffc9ca783ac39aca84e851357f13a55af0f8143137
+)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+set(CODE_COVERAGE OFF CACHE BOOL "" FORCE)
+set(ADDRESS_SANITIZE OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(libmysofa_source)
+set_target_properties(mysofa-static PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# pffft (static) for partitioned True-Stereo room IR convolution
+FetchContent_Declare(
+    pffft_source
+    URL https://github.com/marton78/pffft/archive/c136dfb36314058c8e2fcbca5cd5a113b083ea26.tar.gz
+    URL_HASH SHA256=9e47c5fe8ac5f62eba2839475fd344c7b31edc73a3993aa647c3fd7407273437
+)
+set(PFFFT_USE_TYPE_FLOAT ON CACHE BOOL "" FORCE)
+set(PFFFT_USE_TYPE_DOUBLE OFF CACHE BOOL "" FORCE)
+set(PFFFT_USE_SIMD ON CACHE BOOL "" FORCE)
+set(PFFFT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(PFFFT_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
+set(PFFFT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(pffft_source)
+set_target_properties(PFFFT PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 add_library(
     lastwave_audio
     SHARED
@@ -71,6 +100,10 @@ add_library(
     SecretsBridge.cpp
     dsd/DsdDecimator.cpp
     dsd/DsdJniBridge.cpp
+    bridge/JniBridge.cpp
+    core/LastWaveDspEngine.cpp
+    dsp/SofaHrtfProcessor.cpp
+    dsp/RoomReflections.cpp
 )
 
 target_include_directories(
@@ -78,6 +111,8 @@ target_include_directories(
     PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${soxr_source_SOURCE_DIR}/src"
+    "${libmysofa_source_SOURCE_DIR}/src/hrtf"
+    "${pffft_source_SOURCE_DIR}/include"
 )
 
 target_compile_options(
@@ -86,6 +121,7 @@ target_compile_options(
     # Debug builds had no -O flag, so the DSP ran at -O0. Keep symbols but
     # optimize the audio path; release already uses RelWithDebInfo (-O2).
     $<$<CONFIG:Debug>:-O2>
+    $<$<CONFIG:Release>:-O3>
     -Wall
     -Wextra
     -Wpedantic
@@ -93,11 +129,22 @@ target_compile_options(
     -Wshadow
 )
 
+# Keep strict IEEE math (no -ffast-math) on double-biquad & limiter TUs
+set_source_files_properties(
+    core/LastWaveDspEngine.cpp
+    PROPERTIES COMPILE_OPTIONS "-fno-fast-math"
+)
+
+find_library(ZLIB_LIB z)
+
 target_link_libraries(
     lastwave_audio
     PRIVATE
     oboe::oboe
     soxr
+    mysofa-static
+    PFFFT
+    ${ZLIB_LIB}
     android
     log
 )

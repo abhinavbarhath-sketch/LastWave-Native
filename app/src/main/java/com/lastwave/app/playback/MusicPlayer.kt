@@ -3207,7 +3207,9 @@ class MusicPlayer @Inject constructor(
                         arcDeg = settings.spatial8dArcDeg,
                         manualAzimuthDeg = settings.spatial8dManualAzimuthDeg,
                         hrtfBackendEnabled = settings.spatialHrtfBackendEnabled,
-                    )
+                    ).also { cfg ->
+                        SpatialEngineBridge.activeBridge?.applyConfig(cfg)
+                    }
                 )
                 crossfadeEnabled = settings.crossfadeEnabled
                 if (autoplaySimilarEnabled && !settings.autoplaySimilarEnabled) {

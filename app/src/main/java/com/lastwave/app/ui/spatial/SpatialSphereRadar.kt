@@ -50,13 +50,14 @@ internal fun SpatialSphereRadar(
     onScrub: (azimuthDeltaDeg: Float, elevationDeltaDeg: Float) -> Unit,
     onRelease: (velocityAzimuthDegPerSec: Float, velocityElevationDegPerSec: Float) -> Unit,
     modifier: Modifier = Modifier,
+    pureBlack: Boolean = false,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val amber = MaterialTheme.colorScheme.secondary
     val cyan = androidx.compose.ui.graphics.Color.Cyan
     val purple = androidx.compose.ui.graphics.Color(0xFF9575CD)
-    val wireColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val discColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val wireColor = if (pureBlack) Color(0xFF334155) else MaterialTheme.colorScheme.onSurfaceVariant
+    val discColor = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow
 
     val currentOnScrub by rememberUpdatedState(onScrub)
     val currentOnRelease by rememberUpdatedState(onRelease)
@@ -111,6 +112,13 @@ internal fun SpatialSphereRadar(
             }
 
             drawCircle(color = discColor, radius = radius * 1.18f, center = Offset(cx, cy))
+
+            // Head-tracking forward orientation cone
+            val (coneLeft, _) = project(-25.0, 0.0)
+            val (coneRight, _) = project(25.0, 0.0)
+            val centerPt = Offset(cx, cy)
+            drawLine(primary.copy(alpha = 0.28f), centerPt, coneLeft, strokeWidth = 1.5.dp.toPx())
+            drawLine(primary.copy(alpha = 0.28f), centerPt, coneRight, strokeWidth = 1.5.dp.toPx())
 
             // Parallels.
             for (lat in listOf(-60.0, -30.0, 0.0, 30.0, 60.0)) {
