@@ -58,9 +58,11 @@ FetchContent_Declare(
 FetchContent_GetProperties(mysofa_source)
 if(NOT mysofa_source_POPULATED)
     FetchContent_Populate(mysofa_source)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     add_subdirectory("${mysofa_source_SOURCE_DIR}" "${mysofa_source_BINARY_DIR}" EXCLUDE_FROM_ALL)
+    set_target_properties(mysofa-static PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
 
 add_library(
