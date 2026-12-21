@@ -343,6 +343,7 @@ internal fun QueuePanel(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var dragStartOffsetY by remember { mutableFloatStateOf(0f) }
     var dragEntries by remember { mutableStateOf<List<QueueDisplayEntry>?>(null) }
+    var pendingDropEntries by remember { mutableStateOf<List<QueueDisplayEntry>?>(null) }
     var menuIndex by remember { mutableStateOf<Int?>(null) }
     var showClearQueueDialog by remember { mutableStateOf(false) }
     var showSaveQueueDialog by remember { mutableStateOf(false) }
@@ -367,7 +368,7 @@ internal fun QueuePanel(
             QueueDisplayEntry(key = "$base#$n", track = item, originalIndex = index)
         }
     }
-    val renderedEntries = dragEntries ?: baseEntries
+    val renderedEntries = dragEntries ?: pendingDropEntries ?: baseEntries
     val queueKeys = remember(renderedEntries) { renderedEntries.map { it.key } }
     val currentBaseEntries by rememberUpdatedState(baseEntries)
     val currentRenderedEntries by rememberUpdatedState(renderedEntries)
@@ -397,6 +398,16 @@ internal fun QueuePanel(
             add(target.index, removeAt(source))
         }
         runCatching { haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+    }
+    // Keep pendingDropEntries visible until state.queue catches up to the committed order.
+    LaunchedEffect(baseEntries, pendingDropEntries) {
+        val pending = pendingDropEntries ?: return@LaunchedEffect
+        if (baseEntries.map { it.key } == pending.map { it.key }) {
+            pendingDropEntries = null
+        } else {
+            kotlinx.coroutines.delay(1_200L)
+            pendingDropEntries = null
+        }
     }
     // Abort a stale drag only if the underlying queue membership changes
     // underneath us (track ended/removed, clear-upcoming, fresh playQueue).
@@ -583,9 +594,13 @@ internal fun QueuePanel(
                     val offset = dragTranslationY
                     val fromIdx = dragStartIndex
                     val toIdx = dragEntries?.indexOfFirst { it.key == stableKey } ?: -1
+                    val preview = dragEntries
                     isDraggingQueue = false
                     if (commit && fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                        pendingDropEntries = preview
                         player.moveQueueItem(fromIdx, toIdx)
+                    } else {
+                        pendingDropEntries = null
                     }
                     dragEntries = null
                     dragStartIndex = -1
@@ -749,9 +764,10 @@ internal fun QueuePanel(
                                                         onDragStart = {
                                                             val info = listState.layoutInfo.visibleItemsInfo
                                                                 .firstOrNull { it.key == stableKey } ?: return@detectDragGestures
-                                                            val snapshotEntries = currentBaseEntries
+                                                            val snapshotEntries = pendingDropEntries ?: currentBaseEntries
                                                             val startIdx = snapshotEntries.indexOfFirst { it.key == stableKey }
                                                             if (startIdx < 0) return@detectDragGestures
+                                                            pendingDropEntries = null
                                                             dragEntries = snapshotEntries
                                                             isDraggingQueue = true
                                                             draggingKey = stableKey

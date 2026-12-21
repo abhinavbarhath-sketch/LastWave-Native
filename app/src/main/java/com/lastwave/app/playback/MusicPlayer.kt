@@ -5341,9 +5341,9 @@ class MusicPlayer @Inject constructor(
     }
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = onMain {
         if (fromIndex == toIndex) return@onMain
-        if (isCasting) {
-            val snapshot = _state.value
-            if (fromIndex !in snapshot.queue.indices || toIndex !in snapshot.queue.indices) return@onMain
+        val snapshot = _state.value
+        if (fromIndex !in snapshot.queue.indices || toIndex !in snapshot.queue.indices) return@onMain
+        if (isCasting || !playerDelegate.isInitialized() || player.mediaItemCount == 0) {
             val queue = snapshot.queue.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
             val currentIndex = when (snapshot.currentIndex) {
                 fromIndex -> toIndex
