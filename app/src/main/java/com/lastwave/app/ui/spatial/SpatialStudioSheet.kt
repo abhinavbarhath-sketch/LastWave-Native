@@ -158,7 +158,7 @@ fun SpatialStudioScreen(
                 if (engine.getSpatialTelemetry(buf)) {
                     val snap = SpatialTelemetrySnapshot.fromFloatArray(buf)
                     telemetry = snap
-                    if (!config.reducedMotionUi) {
+                    if (config.enabled && !config.reducedMotionUi) {
                         trail.add(Triple(snap.thetaDeg, snap.phiDeg, snap.radius))
                         if (trail.size > 32) trail.removeAt(0)
                     } else if (trail.isNotEmpty()) {
@@ -210,10 +210,17 @@ fun SpatialStudioScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = if (telemetry.bypassedBitPerfect) "BYPASSED (BIT-PERFECT)"
-                            else "${config.presetId.label} • ${telemetry.sampleRateHz / 1000} kHz",
+                            text = when {
+                                telemetry.bypassedBitPerfect -> "BYPASSED (BIT-PERFECT)"
+                                !config.enabled -> "Off • Stereo bypass"
+                                else -> "${config.presetId.label} • ${telemetry.sampleRateHz / 1000} kHz"
+                            },
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = if (telemetry.bypassedBitPerfect) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                            color = when {
+                                telemetry.bypassedBitPerfect -> MaterialTheme.colorScheme.tertiary
+                                config.enabled -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
                     }
                 },
@@ -287,6 +294,8 @@ fun SpatialStudioScreen(
                             camPitchDeg = camPitchDeg,
                             roomPreset = config.roomPreset,
                             anchoredCore = config.anchoredCoreEnabled,
+                            enabled = config.enabled,
+                            intensity = config.intensityClamp,
                             trail = trail,
                             reducedMotion = config.reducedMotionUi,
                             modifier = Modifier
@@ -334,10 +343,14 @@ fun SpatialStudioScreen(
                                         fontFeatureSettings = "tnum",
                                         fontWeight = FontWeight.SemiBold,
                                     ),
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = if (config.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = if (orbitCameraMode) "Drag: Orbit Camera" else "Drag: Position Source",
+                                    text = when {
+                                        !config.enabled -> "Spatial off — pick a preset or drag the dome"
+                                        orbitCameraMode -> "Drag: Orbit Camera"
+                                        else -> "Drag: Position Source"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -811,6 +824,8 @@ private fun PolarDomeCanvas(
     camPitchDeg: Float,
     roomPreset: RoomPresetId,
     anchoredCore: Boolean,
+    enabled: Boolean,
+    intensity: Float,
     trail: List<Triple<Float, Float, Float>>,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier,
@@ -867,7 +882,7 @@ private fun PolarDomeCanvas(
             val pt = project(deg.toFloat(), 0f, 1.0f)
             if (deg == 0) ringPath.moveTo(pt.x, pt.y) else ringPath.lineTo(pt.x, pt.y)
         }
-        drawPath(ringPath, hairline, style = Stroke(width = 1.5f))
+        drawPath(ringPath, if (enabled) hairline else hairline.copy(alpha = 0.55f), style = Stroke(width = 1.5f))
         // Latitude rings give the dome its spherical depth
         for ((el, rN) in listOf(35f to 0.82f, 65f to 0.42f)) {
             val latPath = Path()
@@ -875,7 +890,7 @@ private fun PolarDomeCanvas(
                 val pt = project(deg.toFloat(), el, rN)
                 if (deg == 0) latPath.moveTo(pt.x, pt.y) else latPath.lineTo(pt.x, pt.y)
             }
-            drawPath(latPath, hairline.copy(alpha = 0.35f), style = Stroke(width = 1.2f))
+            drawPath(latPath, hairline.copy(alpha = if (enabled) 0.35f else 0.18f), style = Stroke(width = 1.2f))
         }
 
         if (roomPreset != RoomPresetId.NONE) {
@@ -890,10 +905,10 @@ private fun PolarDomeCanvas(
         // Central head & gaze cone
         drawCircle(muted.copy(alpha = 0.35f), radius = 10f, center = Offset(cx, cy))
         val gaze = project(headYawDeg, headPitchDeg.coerceIn(-40f, 60f), 0.42f)
-        drawLine(primary, Offset(cx, cy), gaze, strokeWidth = 2.5f)
+        drawLine(if (enabled) primary else muted.copy(alpha = 0.5f), Offset(cx, cy), gaze, strokeWidth = 2.5f)
 
         // Motion trail
-        if (!reducedMotion && trail.size > 1) {
+        if (enabled && !reducedMotion && trail.size > 1) {
             for (i in 1 until trail.size) {
                 val (t0, p0, r0) = trail[i - 1]
                 val (t1, p1, r1) = trail[i]
@@ -908,7 +923,7 @@ private fun PolarDomeCanvas(
         }
 
         // Anchored Core ghost node
-        if (anchoredCore) {
+        if (enabled && anchoredCore) {
             val corePt = project(0f, 0f, 0.35f)
             drawCircle(secondary.copy(alpha = 0.7f), radius = 6f, center = corePt)
         }
@@ -917,10 +932,14 @@ private fun PolarDomeCanvas(
         val rProj = (animRadius.value / 1.5f).coerceIn(0.3f, 1.35f)
         val srcPt = project(animTheta.value, animPhi.value, rProj)
         val floorPt = project(animTheta.value, 0f, rProj)
-        drawLine(primary.copy(alpha = 0.35f), floorPt, srcPt, strokeWidth = 1.5f)
-        drawCircle(primary.copy(alpha = 0.16f), radius = 26f, center = srcPt)
-        drawCircle(primary.copy(alpha = 0.30f), radius = 15f, center = srcPt)
-        drawCircle(primary, radius = 8f, center = srcPt)
-        drawCircle(onPrimary, radius = 3.5f, center = srcPt)
+        val srcColor = if (enabled) primary else muted
+        drawLine(srcColor.copy(alpha = 0.35f), floorPt, srcPt, strokeWidth = 1.5f)
+        if (enabled) {
+            val glowBoost = 0.7f + 0.6f * intensity.coerceIn(0f, 1f)
+            drawCircle(primary.copy(alpha = 0.16f), radius = 26f * glowBoost, center = srcPt)
+            drawCircle(primary.copy(alpha = 0.30f), radius = 15f * glowBoost, center = srcPt)
+        }
+        drawCircle(srcColor, radius = if (enabled) 8f else 6f, center = srcPt)
+        if (enabled) drawCircle(onPrimary, radius = 3.5f, center = srcPt)
     }
 }

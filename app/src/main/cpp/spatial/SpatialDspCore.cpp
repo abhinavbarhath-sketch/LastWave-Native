@@ -208,6 +208,17 @@ void SpatialDspCore::process(
         telemetry.correlation.store(static_cast<float>(std::clamp(cNum / denom, -1.0, 1.0)), std::memory_order_relaxed);
         telemetry.limiterGrDb.store(0.0f, std::memory_order_relaxed);
         telemetry.cpuLoadPercent.store(0.0f, std::memory_order_relaxed);
+        // Report the idle front-center position while bypassed so the UI
+        // visibly returns to rest instead of freezing the last orbit pose.
+        smoothedYawDeg_ *= 0.9f;
+        smoothedPitchDeg_ *= 0.9f;
+        smoothedRollDeg_ *= 0.9f;
+        telemetry.thetaDeg.store(0.0f, std::memory_order_relaxed);
+        telemetry.phiDeg.store(0.0f, std::memory_order_relaxed);
+        telemetry.radius.store(std::clamp(params.virtualRadius.load(std::memory_order_relaxed), 0.2f, 3.0f), std::memory_order_relaxed);
+        telemetry.headYawDeg.store(smoothedYawDeg_, std::memory_order_relaxed);
+        telemetry.headPitchDeg.store(smoothedPitchDeg_, std::memory_order_relaxed);
+        telemetry.headRollDeg.store(smoothedRollDeg_, std::memory_order_relaxed);
         return;
     }
 
