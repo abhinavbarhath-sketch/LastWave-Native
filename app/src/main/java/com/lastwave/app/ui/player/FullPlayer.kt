@@ -1073,6 +1073,24 @@ internal fun FullPlayer(
             val carpeFxInPlayer = com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesFxInPlayer()
             val carpeKeepScreenOn = com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesKeepScreenOn()
             val carpeSettings = com.lastwave.app.ui.carpelines.lyrics.rememberLyricsDisplaySettings()
+            val ossExtras by remember(context) {
+                com.lastwave.app.data.local.OssExtrasPrefs.flow(context)
+            }.collectAsStateWithLifecycle(initialValue = com.lastwave.app.data.local.OssExtrasSettings())
+            val sbVideoId = track.videoId.orEmpty()
+            LaunchedEffect(ossExtras.sponsorBlockEnabled, ossExtras.sponsorBlockCategories, sbVideoId) {
+                if (!ossExtras.sponsorBlockEnabled || sbVideoId.isBlank()) return@LaunchedEffect
+                val segments = com.lastwave.app.data.network.SponsorBlockClient.fetchSegments(
+                    sbVideoId,
+                    ossExtras.sponsorBlockCategories,
+                )
+                if (segments.isEmpty()) return@LaunchedEffect
+                progressState.collect { prog ->
+                    val target = com.lastwave.app.data.network.SponsorBlockClient.skipTargetFor(segments, prog.positionMs)
+                    if (target != null) {
+                        player.seekTo(target)
+                    }
+                }
+            }
             if (carpeKeepScreenOn && isLyricsTab) {
                 com.lastwave.app.ui.carpelines.lyrics.KeepLyricsScreenOn()
             }

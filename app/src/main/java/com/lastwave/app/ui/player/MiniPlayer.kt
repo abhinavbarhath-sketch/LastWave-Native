@@ -739,12 +739,32 @@ internal fun MiniPlayer(
                 label = "m3MiniPlayPauseCorner",
             )
 
+            val miniContext = androidx.compose.ui.platform.LocalContext.current
+            val ossExtras by remember(miniContext) {
+                com.lastwave.app.data.local.OssExtrasPrefs.flow(miniContext)
+            }.collectAsStateWithLifecycle(initialValue = com.lastwave.app.data.local.OssExtrasSettings())
+            val glowEnabled = ossExtras.miniplayerPartyGlow && state.isPlaying
+            DisposableEffect(glowEnabled) {
+                com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.setSourceActive("miniplayer_glow", glowEnabled)
+                onDispose {
+                    com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.setSourceActive("miniplayer_glow", false)
+                }
+            }
+            val glowFrame by com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.frame.collectAsStateWithLifecycle()
+            val glowBass = if (glowEnabled) (glowFrame?.bass ?: 0f).coerceIn(0f, 1f) else 0f
+
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 tonalElevation = 0.dp,
                 shadowElevation = 6.dp,
+                border = if (glowEnabled) {
+                    androidx.compose.foundation.BorderStroke(
+                        width = (1.dp + (glowBass * 2.5f).dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f + glowBass * 0.65f),
+                    )
+                } else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .collapseHeight(68.dp, 56.dp, compactProgress)

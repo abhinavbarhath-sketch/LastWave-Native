@@ -528,6 +528,7 @@ private fun RootNavHost(
                     onOpenSoundQuality = { navController.navigate(Screen.SoundQuality.route) },
                     onOpenStreamingExpansion = { navController.navigate(Screen.StreamingExpansion.route) },
                     onOpenProjectMStudio = { navController.navigate(Screen.ProjectMStudio.route) },
+                    onOpenOssExtras = { navController.navigate(Screen.OssExtras.route) },
                 )
             }
         }
@@ -571,6 +572,17 @@ private fun RootNavHost(
             PredictiveBackScreen(onBack = onBack) {
                 Scaffold(topBar = { ExpansionTopBar("CarpeLines FX", onBack) }) { padding ->
                     com.lastwave.app.ui.projectm.ProjectMStudioScreen(
+                        modifier = Modifier.padding(padding),
+                    )
+                }
+            }
+        }
+
+        composable(Screen.OssExtras.route) { backStackEntry ->
+            val onBack: () -> Unit = { navController.safePopBackStack(backStackEntry) }
+            PredictiveBackScreen(onBack = onBack) {
+                Scaffold(topBar = { ExpansionTopBar("Community Extras", onBack) }) { padding ->
+                    com.lastwave.app.ui.settings.OssExtrasScreen(
                         modifier = Modifier.padding(padding),
                     )
                 }

@@ -506,6 +506,7 @@ fun SettingsScreen(
     onOpenSoundQuality: () -> Unit = {},
     onOpenStreamingExpansion: () -> Unit = {},
     onOpenProjectMStudio: () -> Unit = {},
+    onOpenOssExtras: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
 ) {
@@ -1908,7 +1909,7 @@ fun SettingsScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SectionLabel(stringResource(R.string.settings_section_accent))
-                                SettingsGroup(rowCount = 2) { index, position ->
+                                SettingsGroup(rowCount = 3) { index, position ->
                                     when (index) {
                                         0 -> SettingsActionCard(
                                             icon = Icons.Rounded.ColorLens,
@@ -1927,6 +1928,15 @@ fun SettingsScreen(
                                             title = "CarpeLines FX",
                                             subtitle = "Ambient shaders, live FFT spectrum & lyrics display",
                                             onClick = onOpenProjectMStudio,
+                                            position = position,
+                                        )
+                                        2 -> SettingsActionCard(
+                                            icon = Icons.Rounded.Tune,
+                                            iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            title = "Community Extras",
+                                            subtitle = "SponsorBlock, RYD, Subsonic, HSL Accent, Skip Silence & Party Glow",
+                                            onClick = onOpenOssExtras,
                                             position = position,
                                         )
                                     }
