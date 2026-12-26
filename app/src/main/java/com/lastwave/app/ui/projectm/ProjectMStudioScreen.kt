@@ -298,7 +298,7 @@ private fun CarpeLinesFxTabContent(
     val accent = remember(state.albumPrimaryArgb) {
         state.albumPrimaryArgb?.let { Color(it) } ?: Color(0xFF6C4FF5)
     }
-    val shaderSupported = remember(context) { isAmbientShaderSupported(context) }
+    val shaderSupported = isAmbientShaderSupported
 
     LaunchedEffect(settings.spectrumSensitivity) {
         CarpeLinesSpectrumEngine.sensitivity = settings.spectrumSensitivity

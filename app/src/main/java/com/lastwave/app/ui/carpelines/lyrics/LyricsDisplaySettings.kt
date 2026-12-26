@@ -19,14 +19,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-DEFAULT_LYRICS_DUET_LAYOUT_ENABLED
-DEFAULT_LYRICS_FONT_SIZE_SP
-DEFAULT_SHOW_LYRICS_BACKGROUND_VOCALS
-LYRICS_DUET_LAYOUT_KEY
-LYRICS_FONT_SIZE_SP_KEY
-SHOW_LYRICS_BACKGROUND_VOCALS_KEY
-
-sanitizeLyricsFontSize
 import com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientStyle
 import com.lastwave.app.ui.carpelines.effects.SPECTRUM_BAR_COUNTS
 import com.lastwave.app.ui.carpelines.effects.SpectrumPlacement
