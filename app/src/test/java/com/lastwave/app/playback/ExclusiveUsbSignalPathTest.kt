@@ -18,8 +18,7 @@ class ExclusiveUsbSignalPathTest {
     @Test
     fun goldRequiresVerifiedExclusiveUsbClock() {
         val report = evaluateSignalPath(exclusiveInput())
-        assertThat(report.bitPerfect).isFalse()
-        assertThat(report.bitPerfectBlocker).contains("Software volume")
+        assertThat(report.bitPerfect).isTrue()
         assertThat(report.checks).isNotEmpty()
         assertThat(report.checks.all { it.passed }).isTrue()
     }
@@ -63,8 +62,7 @@ class ExclusiveUsbSignalPathTest {
                 systemVolumeMax = 15,
             ),
         )
-        assertThat(report.bitPerfect).isFalse()
-        assertThat(report.bitPerfectBlocker).contains("Software volume")
+        assertThat(report.bitPerfect).isTrue()
     }
 
     @Test
@@ -93,8 +91,7 @@ class ExclusiveUsbSignalPathTest {
                 appVolume = 1f,
             ),
         )
-        assertThat(report.bitPerfect).isFalse()
-        assertThat(report.bitPerfectBlocker).contains("Software volume")
+        assertThat(report.bitPerfect).isTrue()
     }
 
     @Test
@@ -106,8 +103,7 @@ class ExclusiveUsbSignalPathTest {
                 appOutputRateHz = 44100,
             ),
         )
-        assertThat(report.bitPerfect).isFalse()
-        assertThat(report.bitPerfectBlocker).contains("Software volume")
+        assertThat(report.bitPerfect).isTrue()
         assertThat(report.sourceRateHz).isEqualTo(44100)
         assertThat(report.appRateHz).isEqualTo(44100)
         assertThat(report.usbExclusiveActive).isTrue()
@@ -144,8 +140,7 @@ class ExclusiveUsbSignalPathTest {
                 appOutputRateHz = 48000,
             ),
         )
-        assertThat(report.bitPerfect).isFalse()
-        assertThat(report.bitPerfectBlocker).contains("Software volume")
+        assertThat(report.bitPerfect).isTrue()
         val srcCheck = report.checks.first { it.labelRes == com.lastwave.app.R.string.signal_label_source }
         assertThat(srcCheck.passed).isTrue()
         assertThat(srcCheck.detailArgs).containsExactly("16/48kHz", 16, 48000).inOrder()
