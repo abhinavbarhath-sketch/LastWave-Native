@@ -1144,6 +1144,7 @@ internal fun FullPlayer(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else if (!mediaBackgroundVisible && carpeFxInPlayer) {
+                val isDark = com.lastwave.app.ui.theme.LocalIsDarkTheme.current
                 Box(Modifier.fillMaxSize()) {
                     com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientBackground(
                         style = carpeSettings.ambientStyle,
@@ -1155,7 +1156,7 @@ internal fun FullPlayer(
                             dominant = ambientPrimary,
                             vibrant = ambientPrimary,
                             seed = ambientPrimary,
-                            isLight = false,
+                            isLight = !isDark,
                         ),
                     )
                     if (carpeSettings.spectrumEnabled) {

@@ -104,11 +104,20 @@ object ProjectMBridge {
         }
     }
 
+    fun isGles3Supported(context: Context): Boolean = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        (am?.deviceConfigurationInfo?.reqGlEsVersion ?: 0) >= 0x30000
+    }.getOrDefault(false)
+
     fun setSurfaceActive(source: String, active: Boolean) {
         synchronized(activeSurfaces) {
             if (active) activeSurfaces.add(source) else activeSurfaces.remove(source)
             isAudioTapActive = activeSurfaces.isNotEmpty()
         }
+    }
+
+    fun isOtherSurfaceActive(exceptSource: String): Boolean = synchronized(activeSurfaces) {
+        activeSurfaces.any { it != exceptSource }
     }
 
     /**

@@ -13,7 +13,11 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.lastwave.app.MainShellActivity
 import com.lastwave.app.R
+import com.lastwave.app.data.lyrics.LyricLine
+import com.lastwave.app.data.lyrics.LyricsRepository
+import com.lastwave.app.data.lyrics.LyricsResult
 import com.lastwave.app.playback.MusicPlayer
+import com.lastwave.app.ui.carpelines.lyrics.LyricsOffsetStore
 import com.lastwave.app.ui.projectm.ProjectMBridge
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -21,13 +25,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
  * Hosts CarpeLines' real [FloatingLyricsOverlay] (GPL-3.0) inside LastWave as an
- * Android 14+ `specialUse` foreground service connected straight to [MusicPlayer]
- * and [ProjectMBridge].
+ * Android 14+ `specialUse` foreground service. Fetches & tracks lyrics directly
+ * from [MusicPlayer] + [LyricsRepository] so it stays live even when FullPlayer
+ * is closed or another app is in the foreground.
  */
 @AndroidEntryPoint
 class LastWaveFloatingLyricsService : Service() {
@@ -35,8 +42,17 @@ class LastWaveFloatingLyricsService : Service() {
     @Inject
     lateinit var musicPlayer: MusicPlayer
 
+    @Inject
+    lateinit var lyricsRepository: LyricsRepository
+
     private var overlay: FloatingLyricsOverlay? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @Volatile
+    private var currentLines: List<LyricLine> = emptyList()
+
+    @Volatile
+    private var currentTrackOffsetMs: Int = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,11 +83,66 @@ class LastWaveFloatingLyricsService : Service() {
         window.show()
         ProjectMBridge.setFloatingLyricsRunning(true)
 
+        // Track changes: resolve lyrics independently so overlay keeps working outside FullPlayer.
+        serviceScope.launch {
+            musicPlayer.state
+                .distinctUntilChangedBy { "${it.current?.videoId}|${it.current?.title}|${it.current?.artist}" }
+                .collectLatest { st ->
+                    val track = st.current
+                    if (track == null) {
+                        currentLines = emptyList()
+                        window.update("LastWave", "", false)
+                        return@collectLatest
+                    }
+                    val key = LyricsOffsetStore.trackKey(track.title, track.artist)
+                    currentTrackOffsetMs = runCatching {
+                        LyricsOffsetStore.offset(this@LastWaveFloatingLyricsService, key).first()
+                    }.getOrDefault(0)
+                    window.update(track.title, track.artist, st.isPlaying)
+                    val fetched = runCatching {
+                        lyricsRepository.getLyrics(
+                            title = track.title,
+                            artist = track.artist,
+                            album = track.album,
+                            durationSeconds = track.durationMs?.let { (it / 1000L).toInt().coerceAtLeast(0) },
+                            videoId = track.videoId,
+                        )
+                    }.getOrNull()
+                    currentLines = (fetched as? LyricsResult.Success)?.lines.orEmpty()
+                    ProjectMBridge.updateNowPlaying(
+                        title = track.title,
+                        artist = track.artist,
+                        album = track.album.orEmpty(),
+                        artworkUrl = track.artworkUrl,
+                        isPlaying = st.isPlaying,
+                    )
+                }
+        }
+
+        // Progress ticks: update active line & playback state in real time.
+        serviceScope.launch {
+            musicPlayer.progressState.collectLatest { progress ->
+                val track = musicPlayer.state.value.current ?: return@collectLatest
+                val playing = musicPlayer.state.value.isPlaying
+                val lines = currentLines
+                if (lines.isEmpty()) {
+                    val fallback = ProjectMBridge.state.value.activeLyricLine.ifBlank { track.title }
+                    val sub = ProjectMBridge.state.value.secondaryLyricLine.ifBlank { track.artist }
+                    window.update(fallback, sub, playing)
+                } else {
+                    val pos = progress.positionMs + currentTrackOffsetMs
+                    val idx = lines.indexOfLast { it.timeMs <= pos }.coerceAtLeast(0)
+                    val cur = lines.getOrNull(idx)?.text.orEmpty()
+                    val next = lines.getOrNull(idx + 1)?.text.orEmpty()
+                    window.update(cur.ifBlank { track.title }, next.ifBlank { track.artist }, playing)
+                    ProjectMBridge.updateLyrics(lines, cur, next)
+                }
+            }
+        }
+
+        // Live album-art tint synced from FullPlayer / ProjectMBridge.
         serviceScope.launch {
             ProjectMBridge.state.collectLatest { st ->
-                val line = st.activeLyricLine.ifBlank { st.trackTitle.ifBlank { "LastWave" } }
-                val secondary = st.secondaryLyricLine.ifBlank { st.trackArtist }
-                window.update(line, secondary, st.isPlaying)
                 val primaryAccent = st.albumPrimaryArgb
                 val containerBg = st.albumContainerArgb
                 if (primaryAccent != null && containerBg != null) {

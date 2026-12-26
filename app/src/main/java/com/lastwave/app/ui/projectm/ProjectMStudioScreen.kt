@@ -5,6 +5,8 @@ package com.lastwave.app.ui.projectm
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -13,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,9 +58,16 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.lastwave.app.R
 import com.lastwave.app.ui.carpelines.card.LyricsCardConfig
 import com.lastwave.app.ui.carpelines.card.LyricsCardData
@@ -84,23 +94,32 @@ import com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesFxInPlayer
 import com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesKeepScreenOn
 import com.lastwave.app.ui.carpelines.lyrics.rememberLyricsDisplaySettings
 import com.lastwave.app.ui.carpelines.lyrics.resetLyricsDisplayPreferences
+import com.lastwave.app.ui.common.GroupGap
+import com.lastwave.app.ui.common.GroupPosition
+import com.lastwave.app.ui.common.groupShape
+import com.lastwave.app.ui.theme.LocalIsDarkTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import nl.neerdael.projectm.core.ProjectMJNI
 import nl.neerdael.projectm.core.VisualizerRenderer
 import nl.neerdael.projectm.core.VisualizerView
 import kotlin.math.roundToInt
 
 private enum class OssStudioTab(val label: String) {
-    PROJECTM("ProjectM GPU"),
-    CARPELINES_FX("CarpeLines FX"),
-    CARPELINES_CARDS("Lyric Cards (25)"),
-    FLOATING_LYRICS("Floating Lyrics"),
+    PROJECTM("ProjectM"),
+    CARPELINES_FX("Ambient & FFT"),
+    CARPELINES_CARDS("Lyric Cards"),
+    FLOATING_LYRICS("Floating"),
 }
 
 /**
- * Unified hub hosting the two faithful open-source ports:
- * 1. **johnneerdael/ProjectM-Android** (`libprojectM`, LGPL-2.1) — real OpenGL ES 3.0 MilkDrop engine
- * 2. **jayfunc/CarpeLines** (GPL-3.0) — 25 real LyricsCard templates + FloatingLyricsOverlay
+ * Native LastWave-styled studio for the two ported open-source engines:
+ * - **johnneerdael/ProjectM-Android** (`libprojectM` ES 3.0, LGPL-2.1)
+ * - **jayfunc/CarpeLines** (`LyricsCard*`, `BetterLyrics*`, `FloatingLyricsOverlay`, GPL-3.0)
+ *
+ * Uses [MaterialTheme.colorScheme] tokens, [groupShape] / [GroupGap] lists, and
+ * [LocalIsDarkTheme] throughout per DESIGN.md.
  */
 @Composable
 fun ProjectMStudioScreen(
@@ -113,13 +132,23 @@ fun ProjectMStudioScreen(
     var activeTab by remember { mutableStateOf(OssStudioTab.PROJECTM) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        PrimaryScrollableTabRow(selectedTabIndex = activeTab.ordinal, edgePadding = 12.dp, modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        PrimaryScrollableTabRow(
+            selectedTabIndex = activeTab.ordinal,
+            edgePadding = 16.dp,
+            containerColor = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             OssStudioTab.entries.forEach { tab ->
                 Tab(
                     selected = activeTab == tab,
                     onClick = { activeTab = tab },
-                    text = { Text(tab.label, maxLines = 1) },
+                    text = { Text(tab.label, maxLines = 1, style = MaterialTheme.typography.labelLarge) },
                 )
             }
         }
@@ -129,7 +158,7 @@ fun ProjectMStudioScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (activeTab) {
                 OssStudioTab.PROJECTM -> ProjectMTabContent(state, onStatus = { statusMessage = it })
@@ -138,7 +167,18 @@ fun ProjectMStudioScreen(
                 OssStudioTab.FLOATING_LYRICS -> FloatingLyricsTabContent(state, onStatus = { statusMessage = it })
             }
             statusMessage?.let { msg ->
-                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -151,29 +191,50 @@ private fun ProjectMTabContent(
     onStatus: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val gles3Supported = remember(context) { ProjectMBridge.isGles3Supported(context) }
     var customDirDraft by remember(state.customPackPath) { mutableStateOf(state.customPackPath.orEmpty()) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(260.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
+            .height(248.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
-        ProjectMVisualizerSurface(
-            frameDivisor = state.frameDivisor,
-            sourceId = "projectm_studio",
-            modifier = Modifier.fillMaxSize(),
-        )
-        Surface(
-            color = Color.Black.copy(alpha = 0.58f),
-            shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-        ) {
-            val fpsText = if (state.currentFps > 0f) " • ${state.currentFps.roundToInt()} FPS" else ""
+        if (!gles3Supported) {
             Text(
-                text = (state.currentPresetName.ifBlank { "libprojectM ES 3.0" }) + fpsText,
-                color = Color.White,
+                text = "OpenGL ES 3.0 is required for libprojectM",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            )
+        } else if (ProjectMBridge.isOtherSurfaceActive("projectm_studio")) {
+            Text(
+                text = "libprojectM is already active on another surface (Player or Wallpaper).",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            )
+        } else {
+            ProjectMVisualizerSurface(
+                frameDivisor = state.frameDivisor,
+                sourceId = "projectm_studio",
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f),
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+        ) {
+            val fpsText = if (state.currentFps > 0f) " · ${state.currentFps.roundToInt()} FPS" else ""
+            Text(
+                text = (state.currentPresetName.ifBlank { "libprojectM" }) + fpsText,
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -181,11 +242,14 @@ private fun ProjectMTabContent(
         }
     }
 
-    SectionCard("Preset Controls (Real libprojectM)") {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { ProjectMBridge.previousPreset(false) }, modifier = Modifier.weight(1f)) { Text("‹ Prev") }
+    GroupedSection("Presets") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(onClick = { ProjectMBridge.previousPreset(false) }, modifier = Modifier.weight(1f)) { Text("Prev") }
             Button(onClick = { ProjectMBridge.randomPreset(false) }, modifier = Modifier.weight(1f)) { Text("Shuffle") }
-            OutlinedButton(onClick = { ProjectMBridge.nextPreset(false) }, modifier = Modifier.weight(1f)) { Text("Next ›") }
+            OutlinedButton(onClick = { ProjectMBridge.nextPreset(false) }, modifier = Modifier.weight(1f)) { Text("Next") }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("all" to "All", "chill" to "Chill", "normal" to "Normal", "intense" to "Intense").forEach { (id, label) ->
@@ -196,15 +260,18 @@ private fun ProjectMTabContent(
                 )
             }
         }
-        ToggleRow("Use in Full Player backdrop", "Render live libprojectM MilkDrop shaders behind controls", state.enabledInPlayer, ProjectMBridge::setEnabledInPlayer)
-        ToggleRow("Auto-change presets", "Blend to the next MilkDrop preset automatically", state.autoChange, ProjectMBridge::setAutoChange)
-        ToggleRow("Beat cuts", "Hard-cut to a new preset on strong beats", state.beatCuts, ProjectMBridge::setBeatCuts)
-        ToggleRow("Energy Saver (half FPS)", "Render every 2nd vsync for lower GPU & battery draw", state.frameDivisor > 1) { eco ->
-            ProjectMBridge.setFrameDivisor(if (eco) 2 else 1)
-        }
     }
 
-    SectionCard("Engine Tuning & Wallpaper") {
+    GroupedSection("Playback & Engine") {
+        StudioToggleRow("Use in Full Player", "Replace player backdrop with libprojectM", state.enabledInPlayer) { on ->
+            ProjectMBridge.setEnabledInPlayer(on)
+            if (on) scope.launch { CarpeLinesFxPrefs.setFxInPlayer(context, false) }
+        }
+        StudioToggleRow("Auto-change presets", "Blend automatically to the next preset", state.autoChange, ProjectMBridge::setAutoChange)
+        StudioToggleRow("Beat cuts", "Hard-cut on strong beats", state.beatCuts, ProjectMBridge::setBeatCuts)
+        StudioToggleRow("Half frame rate", "Render every 2nd vsync to save battery", state.frameDivisor > 1) { eco ->
+            ProjectMBridge.setFrameDivisor(if (eco) 2 else 1)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
                 ProjectMJNI.TRANSITION_AUTO to "Auto Blend",
@@ -218,18 +285,12 @@ private fun ProjectMTabContent(
                 )
             }
         }
-        Text("Preset Duration: ${state.presetDurationSec}s", style = MaterialTheme.typography.bodySmall)
-        Slider(
-            value = state.presetDurationSec.toFloat(),
-            onValueChange = { ProjectMBridge.setPresetDuration(it.roundToInt()) },
-            valueRange = 5f..120f,
-        )
-        Text("Blend / Soft-Cut Duration: ${state.softCutDurationSec}s", style = MaterialTheme.typography.bodySmall)
-        Slider(
-            value = state.softCutDurationSec.toFloat(),
-            onValueChange = { ProjectMBridge.setSoftCutDuration(it.roundToInt()) },
-            valueRange = 1f..15f,
-        )
+        StudioSliderRow("Preset duration", "${state.presetDurationSec}s", state.presetDurationSec.toFloat(), 5f..120f) {
+            ProjectMBridge.setPresetDuration(it.roundToInt())
+        }
+        StudioSliderRow("Blend duration", "${state.softCutDurationSec}s", state.softCutDurationSec.toFloat(), 1f..15f) {
+            ProjectMBridge.setSoftCutDuration(it.roundToInt())
+        }
         Button(
             onClick = {
                 val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
@@ -242,19 +303,19 @@ private fun ProjectMTabContent(
                     .onFailure { onStatus("Live wallpaper picker unavailable on this device") }
             },
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("Set libprojectM Live Wallpaper") }
+        ) { Text("Set as Live Wallpaper") }
     }
 
-    SectionCard("Custom .milk Preset Pack") {
+    GroupedSection("Custom Preset Pack") {
         Text(
-            "Bundled: 20 curated texture-free starter presets (ProjectM-Android). Point to a local folder with presets.idx + .milk files to load thousands more.",
+            "20 texture-free MilkDrop presets bundled. Point to a folder with presets.idx and .milk files to load more.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         OutlinedTextField(
             value = customDirDraft,
             onValueChange = { customDirDraft = it },
-            label = { Text("Folder path (optional)") },
+            label = { Text("Folder path") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -263,16 +324,16 @@ private fun ProjectMTabContent(
                 onClick = {
                     ProjectMBridge.setCustomPackPath(customDirDraft)
                     ProjectMBridge.setCategory(if (customDirDraft.isBlank()) "all" else "custom")
-                    onStatus(if (customDirDraft.isBlank()) "Using bundled starter presets" else "Indexing custom pack: $customDirDraft")
+                    onStatus(if (customDirDraft.isBlank()) "Using bundled starter presets" else "Indexing custom pack")
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Apply Pack") }
+            ) { Text("Apply") }
             OutlinedButton(
                 onClick = {
                     customDirDraft = ""
                     ProjectMBridge.setCustomPackPath(null)
                     ProjectMBridge.setCategory("all")
-                    onStatus("Cleared custom pack")
+                    onStatus("Reset to bundled starter presets")
                 },
             ) { Text("Reset") }
         }
@@ -286,6 +347,7 @@ private fun CarpeLinesFxTabContent(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isDark = LocalIsDarkTheme.current
     val settings = rememberLyricsDisplaySettings()
     val fxInPlayer = rememberCarpeLinesFxInPlayer()
     val keepScreenOn = rememberCarpeLinesKeepScreenOn()
@@ -295,9 +357,7 @@ private fun CarpeLinesFxTabContent(
     val offsetMs by remember(trackKey, context) {
         LyricsOffsetStore.offset(context, trackKey)
     }.collectAsStateWithLifecycle(initialValue = 0)
-    val accent = remember(state.albumPrimaryArgb) {
-        state.albumPrimaryArgb?.let { Color(it) } ?: Color(0xFF6C4FF5)
-    }
+    val accent = state.albumPrimaryArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
     val shaderSupported = isAmbientShaderSupported
 
     LaunchedEffect(settings.spectrumSensitivity) {
@@ -311,9 +371,9 @@ private fun CarpeLinesFxTabContent(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(220.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
+            .height(216.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         BetterLyricsAmbientBackground(
             style = settings.ambientStyle,
@@ -321,7 +381,7 @@ private fun CarpeLinesFxTabContent(
             colorScheme = MaterialTheme.colorScheme,
             isPlaying = state.isPlaying,
             modifier = Modifier.fillMaxSize(),
-            palette = ArtworkPalette(dominant = accent, vibrant = accent, seed = accent, isLight = false),
+            palette = ArtworkPalette(dominant = accent, vibrant = accent, seed = accent, isLight = !isDark),
         )
         if (settings.spectrumEnabled) {
             BetterLyricsSpectrumOverlay(
@@ -336,26 +396,41 @@ private fun CarpeLinesFxTabContent(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        Text(
-            text = state.activeLyricLine.ifBlank { "CarpeLines Ambient + Live FFT" },
-            color = Color.White,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp),
-        )
+        Column(
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = state.activeLyricLine.ifBlank { state.trackTitle.ifBlank { "Ambient Preview" } },
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            if (settings.spectrumEnabled && !state.isPlaying) {
+                Text(
+                    text = "Play music to drive the live FFT spectrum",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 
-    SectionCard("Ambient Backdrop (CarpeLines / BetterLyrics)") {
-        ToggleRow("Use CarpeLines FX in Full Player", "Enable ambient shader & spectrum behind player controls", fxInPlayer) { on ->
-            scope.launch { CarpeLinesFxPrefs.setFxInPlayer(context, on) }
+    GroupedSection("Ambient Backdrop") {
+        StudioToggleRow("Use in Full Player", "Enable ambient shader & spectrum behind controls", fxInPlayer) { on ->
+            scope.launch {
+                CarpeLinesFxPrefs.setFxInPlayer(context, on)
+                if (on) ProjectMBridge.setEnabledInPlayer(false)
+            }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BetterLyricsAmbientStyle.entries.forEach { st ->
-                val isShader = st == BetterLyricsAmbientStyle.RAINDROP || st == BetterLyricsAmbientStyle.SNOW
-                val label = when {
-                    isShader && !shaderSupported -> "${st.name} (API 33+)"
-                    else -> st.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
-                }
+                val needsApi33 = (st == BetterLyricsAmbientStyle.RAINDROP || st == BetterLyricsAmbientStyle.SNOW) && !shaderSupported
+                val label = st.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() } +
+                    if (needsApi33) " (API 33+)" else ""
                 FilterChip(
                     selected = settings.ambientStyle == st,
                     onClick = { scope.launch { CarpeLinesFxPrefs.setAmbientStyle(context, st) } },
@@ -365,8 +440,8 @@ private fun CarpeLinesFxTabContent(
         }
     }
 
-    SectionCard("Live Audio Spectrum (Real PCM FFT)") {
-        ToggleRow("Enable Spectrum Overlay", "Zero-permission Radix-2 FFT tapped from playback audio", settings.spectrumEnabled) { on ->
+    GroupedSection("Audio Spectrum") {
+        StudioToggleRow("Live spectrum overlay", "Real 256-pt FFT tapped from playback PCM", settings.spectrumEnabled) { on ->
             scope.launch { CarpeLinesFxPrefs.setSpectrumEnabled(context, on) }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -392,61 +467,52 @@ private fun CarpeLinesFxTabContent(
                 )
             }
         }
-        Text("Sensitivity: ${(settings.spectrumSensitivity * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
-        Slider(
-            value = settings.spectrumSensitivity,
-            onValueChange = { scope.launch { CarpeLinesFxPrefs.setSpectrumSensitivity(context, it) } },
-            valueRange = 0.4f..2.5f,
-        )
-        Text("Opacity: ${(settings.spectrumOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
-        Slider(
-            value = settings.spectrumOpacity,
-            onValueChange = { scope.launch { CarpeLinesFxPrefs.setSpectrumOpacity(context, it) } },
-            valueRange = 0.2f..1f,
-        )
-        ToggleRow("Glow Halo", "Soft bloom around curve/bars", settings.spectrumGlowEnabled) { on ->
+        StudioSliderRow("Sensitivity", "${(settings.spectrumSensitivity * 100).roundToInt()}%", settings.spectrumSensitivity, 0.4f..2.5f) {
+            scope.launch { CarpeLinesFxPrefs.setSpectrumSensitivity(context, it) }
+        }
+        StudioSliderRow("Opacity", "${(settings.spectrumOpacity * 100).roundToInt()}%", settings.spectrumOpacity, 0.2f..1f) {
+            scope.launch { CarpeLinesFxPrefs.setSpectrumOpacity(context, it) }
+        }
+        StudioToggleRow("Glow halo", "Soft bloom around spectrum curve or bars", settings.spectrumGlowEnabled) { on ->
             scope.launch { CarpeLinesFxPrefs.setSpectrumGlow(context, on) }
         }
-        ToggleRow("Bass Breathing", "Scale subtly with low-end energy", settings.spectrumBreathingEnabled) { on ->
+        StudioToggleRow("Bass breathing", "Scale subtly with low-end energy", settings.spectrumBreathingEnabled) { on ->
             scope.launch { CarpeLinesFxPrefs.setSpectrumBreathing(context, on) }
         }
     }
 
-    SectionCard("Immersive Lyrics & Per-Track Offset") {
-        ToggleRow("Keep Screen On (Lyrics Tab)", "Prevent screen timeout while reading lyrics", keepScreenOn) { on ->
+    GroupedSection("Lyrics & Timing") {
+        StudioToggleRow("Keep screen on", "Stay awake while reading lyrics", keepScreenOn) { on ->
             scope.launch { CarpeLinesFxPrefs.setKeepScreenOn(context, on) }
         }
-        ToggleRow("Auto-Hide Lyrics Chrome", "Hide player chrome after delay during playback", settings.immersiveLyricsEnabled) { on ->
+        StudioToggleRow("Auto-hide chrome", "Hide player chrome after delay during playback", settings.immersiveLyricsEnabled) { on ->
             scope.launch { CarpeLinesFxPrefs.setImmersiveChromeAutoHide(context, on) }
         }
-        Text(
-            text = "Offset for ${state.trackTitle.ifBlank { "current track" }}: ${offsetMs} ms",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Slider(
+        StudioSliderRow(
+            label = "Track offset",
+            valueText = "$offsetMs ms",
             value = offsetMs.toFloat(),
-            onValueChange = { raw ->
-                val snapped = ((raw / LyricsOffsetStore.STEP_MS).roundToInt() * LyricsOffsetStore.STEP_MS)
-                scope.launch { LyricsOffsetStore.set(context, trackKey, snapped) }
-            },
-            valueRange = (-LyricsOffsetStore.MAX_OFFSET_MS).toFloat()..LyricsOffsetStore.MAX_OFFSET_MS.toFloat(),
-        )
+            range = (-LyricsOffsetStore.MAX_OFFSET_MS).toFloat()..LyricsOffsetStore.MAX_OFFSET_MS.toFloat(),
+        ) { raw ->
+            val snapped = (raw / LyricsOffsetStore.STEP_MS).roundToInt() * LyricsOffsetStore.STEP_MS
+            scope.launch { LyricsOffsetStore.set(context, trackKey, snapped) }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = { scope.launch { LyricsOffsetStore.clear(context, trackKey); onStatus("Cleared track offset") } },
                 modifier = Modifier.weight(1f),
-            ) { Text("Reset Offset") }
+            ) { Text("Reset offset") }
             OutlinedButton(
                 onClick = {
                     scope.launch {
                         resetLyricsDisplayPreferences(context)
                         CarpeLinesFxPrefs.setFxInPlayer(context, false)
                         CarpeLinesFxPrefs.setKeepScreenOn(context, false)
-                        onStatus("Reset CarpeLines FX preferences")
+                        onStatus("Reset Ambient & FFT preferences")
                     }
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Reset All FX") }
+            ) { Text("Reset all") }
         }
     }
 }
@@ -463,6 +529,27 @@ private fun CarpeLinesCardsTabContent(
     var selectedStyle by remember { mutableStateOf(LyricsCardStyleStore.style(context)) }
     var selectedGroup by remember { mutableStateOf<LyricsCardGroup?>(null) }
     var selectedFont by remember { mutableStateOf(LyricsCardStyleStore.font(context, selectedStyle)) }
+    var coverBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    // Load real software Bitmap so all 25 cards display artwork and PNG export succeeds.
+    LaunchedEffect(state.artworkUrl) {
+        val url = state.artworkUrl?.takeIf { it.isNotBlank() }
+        if (url == null) {
+            coverBitmap = null
+            return@LaunchedEffect
+        }
+        coverBitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val request = ImageRequest.Builder(context)
+                    .data(url)
+                    .allowHardware(false)
+                    .size(512)
+                    .build()
+                val result = context.imageLoader.execute(request)
+                ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
+            }.getOrNull()
+        }
+    }
 
     val previewLines = remember(state.lyricLines, state.activeLyricLine, state.secondaryLyricLine) {
         when {
@@ -472,29 +559,29 @@ private fun CarpeLinesCardsTabContent(
                 state.secondaryLyricLine.takeIf { it.isNotBlank() }?.let { LyricsCardLine(it) },
             )
             else -> listOf(
-                LyricsCardLine("Floating in rhythm tonight"),
-                LyricsCardLine("Colors drift with every beat"),
+                LyricsCardLine("Play a track to pull live lyrics"),
+                LyricsCardLine("Choose any template below to share"),
             )
         }
     }
-    val accentColor = remember(state.albumPrimaryArgb) {
-        state.albumPrimaryArgb?.let { Color(it) } ?: Color(0xFF6C4FF5)
-    }
-    val cardData = remember(state.trackTitle, state.trackArtist, accentColor, previewLines) {
+    val accentColor = state.albumPrimaryArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
+    val cardData = remember(state.trackTitle, state.trackArtist, coverBitmap, accentColor, previewLines) {
         LyricsCardData(
             title = state.trackTitle.ifBlank { "Now Playing" },
             artist = state.trackArtist.ifBlank { "LastWave" },
-            cover = null,
+            cover = coverBitmap,
             accent = accentColor,
             lines = previewLines,
         )
     }
 
-    // Native CarpeLines card captured at template size for Gallery Save & Share.
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(360.dp),
+            .height(360.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(12.dp),
         contentAlignment = Alignment.Center,
     ) {
         ScaledLyricsCard(
@@ -502,7 +589,7 @@ private fun CarpeLinesCardsTabContent(
             data = cardData,
             config = LyricsCardConfig(font = selectedFont),
             fit = true,
-            cardModifier = Modifier.drawWithContent {
+            modifier = Modifier.drawWithContent {
                 graphicsLayer.record { this@drawWithContent.drawContent() }
                 drawLayer(graphicsLayer)
             },
@@ -535,7 +622,7 @@ private fun CarpeLinesCardsTabContent(
         ) { Text(stringResource(R.string.lyrics_card_share)) }
     }
 
-    SectionCard("Template Gallery (CarpeLines • 25 Real Styles)") {
+    GroupedSection("Templates (25)") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(selected = selectedGroup == null, onClick = { selectedGroup = null }, label = { Text("All") })
             LyricsCardGroup.entries.forEach { g ->
@@ -552,14 +639,22 @@ private fun CarpeLinesCardsTabContent(
                         selectedFont = LyricsCardStyleStore.font(context, style)
                         LyricsCardStyleStore.saveStyle(context, style)
                     },
-                    leadingIcon = { Box(Modifier.size(12.dp).clip(CircleShape).background(style.swatch).border(0.5.dp, Color.Gray, CircleShape)) },
+                    leadingIcon = {
+                        Box(
+                            Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(style.swatch)
+                                .border(0.5.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                        )
+                    },
                     label = { Text(stringResource(style.labelRes)) },
                 )
             }
         }
     }
 
-    SectionCard(stringResource(R.string.lyrics_card_font)) {
+    GroupedSection(stringResource(R.string.lyrics_card_font)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LyricsCardFont.entries.forEach { font ->
                 FilterChip(
@@ -581,9 +676,9 @@ private fun FloatingLyricsTabContent(
     onStatus: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    SectionCard("CarpeLines Floating Lyrics Overlay (GPL-3.0)") {
+    GroupedSection("Desktop & Overlay Lyrics") {
         Text(
-            "Renders CarpeLines' Material 3 floating overlay window with album-art tinting, drag persistence, lock-position badge, Previous / Play-Pause / Next controls, and tap-to-open player.",
+            "Displays live synced lyrics over other apps with album-art tinting, drag persistence, lock-position badge, and Previous / Play-Pause / Next controls. Updates independently even when the player is closed.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -598,7 +693,7 @@ private fun FloatingLyricsTabContent(
                         Uri.parse("package:${context.packageName}"),
                     )
                     context.startActivity(intent)
-                    onStatus("Grant 'Display over other apps', then tap again")
+                    onStatus("Grant Display over other apps, then tap again")
                 } else {
                     LastWaveFloatingLyricsService.start(context)
                     onStatus("Floating lyrics started")
@@ -612,7 +707,7 @@ private fun FloatingLyricsTabContent(
 }
 
 /**
- * Reusable Compose wrapper around ProjectM-Android's real [VisualizerView] (`GLSurfaceView` ES 3.0).
+ * Lifecycle-aware Compose host for ProjectM-Android's [VisualizerView] (`GLSurfaceView` ES 3.0).
  */
 @Composable
 fun ProjectMVisualizerSurface(
@@ -621,6 +716,7 @@ fun ProjectMVisualizerSurface(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(Unit) { ProjectMBridge.init(context) }
 
     val renderer = remember {
@@ -639,14 +735,20 @@ fun ProjectMVisualizerSurface(
     }
     var viewRef by remember { mutableStateOf<VisualizerView?>(null) }
 
-    DisposableEffect(sourceId) {
+    DisposableEffect(lifecycleOwner, sourceId) {
         ProjectMBridge.setSurfaceActive(sourceId, true)
-        onDispose {
-            ProjectMBridge.setSurfaceActive(sourceId, false)
-            viewRef?.let { view ->
-                view.queueEvent { renderer.release() }
-                view.onPause()
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewRef?.onResume()
+                Lifecycle.Event.ON_PAUSE -> viewRef?.onPause()
+                else -> Unit
             }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ProjectMBridge.setSurfaceActive(sourceId, false)
+            viewRef?.onPause()
             viewRef = null
         }
     }
@@ -657,6 +759,7 @@ fun ProjectMVisualizerSurface(
             VisualizerView(ctx).apply {
                 start(renderer)
                 setFrameDivisor(frameDivisor)
+                onResume()
                 viewRef = this
             }
         },
@@ -667,33 +770,67 @@ fun ProjectMVisualizerSurface(
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+private fun GroupedSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(GroupGap)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+        )
+        Surface(
+            shape = groupShape(GroupPosition.SINGLE),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            content()
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content,
+            )
         }
     }
 }
 
 @Composable
-private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun StudioToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(vertical = 2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun StudioSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(valueText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Slider(value = value, onValueChange = onValueChange, valueRange = range)
     }
 }

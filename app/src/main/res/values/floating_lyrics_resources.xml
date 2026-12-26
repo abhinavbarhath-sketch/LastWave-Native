@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- CarpeLines FloatingLyricsOverlay default M3E colors (GPL-3.0) -->
-    <color name="floating_lyrics_background">#F2FBF8FF</color>
-    <color name="floating_lyrics_text_primary">#FF1E1237</color>
-    <color name="floating_lyrics_text_secondary">#B34D4165</color>
-    <color name="floating_lyrics_accent">#FF6C4FF5</color>
+    <!-- Neutral dark-glass defaults matching LastWave; tinted live from album artwork -->
+    <color name="floating_lyrics_background">#E6141418</color>
+    <color name="floating_lyrics_text_primary">#FFFFFFFF</color>
+    <color name="floating_lyrics_text_secondary">#B8E2E2EA</color>
+    <color name="floating_lyrics_accent">#FFFFFFFF</color>
 
     <string name="carpelines_previous_track">Previous track</string>
     <string name="carpelines_next_track">Next track</string>
