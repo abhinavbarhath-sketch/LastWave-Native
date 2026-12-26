@@ -31,7 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -68,7 +68,22 @@ import com.lastwave.app.ui.carpelines.card.LyricsCardLine
 import com.lastwave.app.ui.carpelines.card.LyricsCardStyle
 import com.lastwave.app.ui.carpelines.card.LyricsCardStyleStore
 import com.lastwave.app.ui.carpelines.card.ScaledLyricsCard
+import com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientBackground
+import com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientStyle
+import com.lastwave.app.ui.carpelines.effects.BetterLyricsSpectrumOverlay
+import com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine
+import com.lastwave.app.ui.carpelines.effects.SPECTRUM_BAR_COUNTS
+import com.lastwave.app.ui.carpelines.effects.SpectrumPlacement
+import com.lastwave.app.ui.carpelines.effects.SpectrumStyle
+import com.lastwave.app.ui.carpelines.effects.isAmbientShaderSupported
 import com.lastwave.app.ui.carpelines.floatinglyrics.LastWaveFloatingLyricsService
+import com.lastwave.app.ui.carpelines.lyrics.ArtworkPalette
+import com.lastwave.app.ui.carpelines.lyrics.CarpeLinesFxPrefs
+import com.lastwave.app.ui.carpelines.lyrics.LyricsOffsetStore
+import com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesFxInPlayer
+import com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesKeepScreenOn
+import com.lastwave.app.ui.carpelines.lyrics.rememberLyricsDisplaySettings
+import com.lastwave.app.ui.carpelines.lyrics.resetLyricsDisplayPreferences
 import kotlinx.coroutines.launch
 import nl.neerdael.projectm.core.ProjectMJNI
 import nl.neerdael.projectm.core.VisualizerRenderer
@@ -77,6 +92,7 @@ import kotlin.math.roundToInt
 
 private enum class OssStudioTab(val label: String) {
     PROJECTM("ProjectM GPU"),
+    CARPELINES_FX("CarpeLines FX"),
     CARPELINES_CARDS("Lyric Cards (25)"),
     FLOATING_LYRICS("Floating Lyrics"),
 }
@@ -98,7 +114,7 @@ fun ProjectMStudioScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = activeTab.ordinal, modifier = Modifier.fillMaxWidth()) {
+        PrimaryScrollableTabRow(selectedTabIndex = activeTab.ordinal, edgePadding = 12.dp, modifier = Modifier.fillMaxWidth()) {
             OssStudioTab.entries.forEach { tab ->
                 Tab(
                     selected = activeTab == tab,
@@ -117,6 +133,7 @@ fun ProjectMStudioScreen(
         ) {
             when (activeTab) {
                 OssStudioTab.PROJECTM -> ProjectMTabContent(state, onStatus = { statusMessage = it })
+                OssStudioTab.CARPELINES_FX -> CarpeLinesFxTabContent(state, onStatus = { statusMessage = it })
                 OssStudioTab.CARPELINES_CARDS -> CarpeLinesCardsTabContent(state, onStatus = { statusMessage = it })
                 OssStudioTab.FLOATING_LYRICS -> FloatingLyricsTabContent(state, onStatus = { statusMessage = it })
             }
@@ -258,6 +275,178 @@ private fun ProjectMTabContent(
                     onStatus("Cleared custom pack")
                 },
             ) { Text("Reset") }
+        }
+    }
+}
+
+@Composable
+private fun CarpeLinesFxTabContent(
+    state: ProjectMStudioState,
+    onStatus: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings = rememberLyricsDisplaySettings()
+    val fxInPlayer = rememberCarpeLinesFxInPlayer()
+    val keepScreenOn = rememberCarpeLinesKeepScreenOn()
+    val trackKey = remember(state.trackTitle, state.trackArtist) {
+        LyricsOffsetStore.trackKey(state.trackTitle, state.trackArtist)
+    }
+    val offsetMs by remember(trackKey, context) {
+        LyricsOffsetStore.offset(context, trackKey)
+    }.collectAsStateWithLifecycle(initialValue = 0)
+    val accent = remember(state.albumPrimaryArgb) {
+        state.albumPrimaryArgb?.let { Color(it) } ?: Color(0xFF6C4FF5)
+    }
+    val shaderSupported = remember(context) { isAmbientShaderSupported(context) }
+
+    LaunchedEffect(settings.spectrumSensitivity) {
+        CarpeLinesSpectrumEngine.sensitivity = settings.spectrumSensitivity
+    }
+    DisposableEffect(settings.spectrumEnabled) {
+        CarpeLinesSpectrumEngine.setSourceActive("carpelines_fx_preview", settings.spectrumEnabled)
+        onDispose { CarpeLinesSpectrumEngine.setSourceActive("carpelines_fx_preview", false) }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(220.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
+    ) {
+        BetterLyricsAmbientBackground(
+            style = settings.ambientStyle,
+            albumArtModel = state.artworkUrl,
+            colorScheme = MaterialTheme.colorScheme,
+            isPlaying = state.isPlaying,
+            modifier = Modifier.fillMaxSize(),
+            palette = ArtworkPalette(dominant = accent, vibrant = accent, seed = accent, isLight = false),
+        )
+        if (settings.spectrumEnabled) {
+            BetterLyricsSpectrumOverlay(
+                frameFlow = CarpeLinesSpectrumEngine.frame,
+                style = settings.spectrumStyle,
+                placement = settings.spectrumPlacement,
+                barCount = settings.spectrumBarCount,
+                opacity = settings.spectrumOpacity,
+                glowEnabled = settings.spectrumGlowEnabled,
+                breathingEnabled = settings.spectrumBreathingEnabled,
+                color = accent,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Text(
+            text = state.activeLyricLine.ifBlank { "CarpeLines Ambient + Live FFT" },
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp),
+        )
+    }
+
+    SectionCard("Ambient Backdrop (CarpeLines / BetterLyrics)") {
+        ToggleRow("Use CarpeLines FX in Full Player", "Enable ambient shader & spectrum behind player controls", fxInPlayer) { on ->
+            scope.launch { CarpeLinesFxPrefs.setFxInPlayer(context, on) }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BetterLyricsAmbientStyle.entries.forEach { st ->
+                val isShader = st == BetterLyricsAmbientStyle.RAINDROP || st == BetterLyricsAmbientStyle.SNOW
+                val label = when {
+                    isShader && !shaderSupported -> "${st.name} (API 33+)"
+                    else -> st.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+                }
+                FilterChip(
+                    selected = settings.ambientStyle == st,
+                    onClick = { scope.launch { CarpeLinesFxPrefs.setAmbientStyle(context, st) } },
+                    label = { Text(label) },
+                )
+            }
+        }
+    }
+
+    SectionCard("Live Audio Spectrum (Real PCM FFT)") {
+        ToggleRow("Enable Spectrum Overlay", "Zero-permission Radix-2 FFT tapped from playback audio", settings.spectrumEnabled) { on ->
+            scope.launch { CarpeLinesFxPrefs.setSpectrumEnabled(context, on) }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SpectrumStyle.entries.forEach { st ->
+                FilterChip(
+                    selected = settings.spectrumStyle == st,
+                    onClick = { scope.launch { CarpeLinesFxPrefs.setSpectrumStyle(context, st) } },
+                    label = { Text(st.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                )
+            }
+            listOf(SpectrumPlacement.BOTTOM, SpectrumPlacement.TOP).forEach { pl ->
+                FilterChip(
+                    selected = settings.spectrumPlacement == pl,
+                    onClick = { scope.launch { CarpeLinesFxPrefs.setSpectrumPlacement(context, pl) } },
+                    label = { Text(pl.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                )
+            }
+            SPECTRUM_BAR_COUNTS.forEach { count ->
+                FilterChip(
+                    selected = settings.spectrumBarCount == count,
+                    onClick = { scope.launch { CarpeLinesFxPrefs.setSpectrumBarCount(context, count) } },
+                    label = { Text("$count bars") },
+                )
+            }
+        }
+        Text("Sensitivity: ${(settings.spectrumSensitivity * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+        Slider(
+            value = settings.spectrumSensitivity,
+            onValueChange = { scope.launch { CarpeLinesFxPrefs.setSpectrumSensitivity(context, it) } },
+            valueRange = 0.4f..2.5f,
+        )
+        Text("Opacity: ${(settings.spectrumOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+        Slider(
+            value = settings.spectrumOpacity,
+            onValueChange = { scope.launch { CarpeLinesFxPrefs.setSpectrumOpacity(context, it) } },
+            valueRange = 0.2f..1f,
+        )
+        ToggleRow("Glow Halo", "Soft bloom around curve/bars", settings.spectrumGlowEnabled) { on ->
+            scope.launch { CarpeLinesFxPrefs.setSpectrumGlow(context, on) }
+        }
+        ToggleRow("Bass Breathing", "Scale subtly with low-end energy", settings.spectrumBreathingEnabled) { on ->
+            scope.launch { CarpeLinesFxPrefs.setSpectrumBreathing(context, on) }
+        }
+    }
+
+    SectionCard("Immersive Lyrics & Per-Track Offset") {
+        ToggleRow("Keep Screen On (Lyrics Tab)", "Prevent screen timeout while reading lyrics", keepScreenOn) { on ->
+            scope.launch { CarpeLinesFxPrefs.setKeepScreenOn(context, on) }
+        }
+        ToggleRow("Auto-Hide Lyrics Chrome", "Hide player chrome after delay during playback", settings.immersiveLyricsEnabled) { on ->
+            scope.launch { CarpeLinesFxPrefs.setImmersiveChromeAutoHide(context, on) }
+        }
+        Text(
+            text = "Offset for ${state.trackTitle.ifBlank { "current track" }}: ${offsetMs} ms",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Slider(
+            value = offsetMs.toFloat(),
+            onValueChange = { raw ->
+                val snapped = ((raw / LyricsOffsetStore.STEP_MS).roundToInt() * LyricsOffsetStore.STEP_MS)
+                scope.launch { LyricsOffsetStore.set(context, trackKey, snapped) }
+            },
+            valueRange = (-LyricsOffsetStore.MAX_OFFSET_MS).toFloat()..LyricsOffsetStore.MAX_OFFSET_MS.toFloat(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { scope.launch { LyricsOffsetStore.clear(context, trackKey); onStatus("Cleared track offset") } },
+                modifier = Modifier.weight(1f),
+            ) { Text("Reset Offset") }
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        resetLyricsDisplayPreferences(context)
+                        CarpeLinesFxPrefs.setFxInPlayer(context, false)
+                        CarpeLinesFxPrefs.setKeepScreenOn(context, false)
+                        onStatus("Reset CarpeLines FX preferences")
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("Reset All FX") }
         }
     }
 }

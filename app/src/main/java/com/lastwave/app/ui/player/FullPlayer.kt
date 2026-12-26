@@ -1069,8 +1069,31 @@ internal fun FullPlayer(
                 }
             }
 
-            // Live sync to libprojectM (LGPL-2.1) + CarpeLines cards & floating lyrics (GPL-3.0).
+            // Live sync to libprojectM (LGPL-2.1) + CarpeLines cards, FX & floating lyrics (GPL-3.0).
             val projectMState by com.lastwave.app.ui.projectm.ProjectMBridge.state.collectAsStateWithLifecycle()
+            val carpeFxInPlayer = com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesFxInPlayer()
+            val carpeKeepScreenOn = com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesKeepScreenOn()
+            val carpeSettings = com.lastwave.app.ui.carpelines.lyrics.rememberLyricsDisplaySettings()
+            val carpeTrackKey = remember(track.title, track.artist) {
+                com.lastwave.app.ui.carpelines.lyrics.LyricsOffsetStore.trackKey(track.title, track.artist)
+            }
+            val carpeTrackOffsetMs by remember(carpeTrackKey, context) {
+                com.lastwave.app.ui.carpelines.lyrics.LyricsOffsetStore.offset(context, carpeTrackKey)
+            }.collectAsStateWithLifecycle(initialValue = 0)
+            if (carpeKeepScreenOn && isLyricsTab) {
+                com.lastwave.app.ui.carpelines.lyrics.KeepLyricsScreenOn()
+            }
+            LaunchedEffect(carpeSettings.spectrumSensitivity) {
+                com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.sensitivity =
+                    carpeSettings.spectrumSensitivity
+            }
+            DisposableEffect(carpeFxInPlayer, carpeSettings.spectrumEnabled) {
+                val active = carpeFxInPlayer && carpeSettings.spectrumEnabled
+                com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.setSourceActive("full_player", active)
+                onDispose {
+                    com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.setSourceActive("full_player", false)
+                }
+            }
             LaunchedEffect(track.title, track.artist, track.artworkUrl, state.isPlaying, ambientPrimary) {
                 val primaryArgb = ambientPrimary?.toArgb()
                 val containerArgb = primaryArgb?.let {
@@ -1091,7 +1114,7 @@ internal fun FullPlayer(
                     albumContainerArgb = containerArgb,
                 )
             }
-            LaunchedEffect(progressState, lyricsState, lyricsOffsetMs) {
+            LaunchedEffect(progressState, lyricsState, lyricsOffsetMs, carpeTrackOffsetMs) {
                 val lines = (lyricsState as? LyricsUiState.Success)?.lines.orEmpty()
                 if (lines.isEmpty()) {
                     com.lastwave.app.ui.projectm.ProjectMBridge.updateLyrics(emptyList(), "", "")
@@ -1099,7 +1122,7 @@ internal fun FullPlayer(
                 }
                 var lastIdx = -2
                 progressState.collect { progress ->
-                    val idx = activeLineIndex(lines, progress.positionMs + lyricsOffsetMs)
+                    val idx = activeLineIndex(lines, progress.positionMs + lyricsOffsetMs + carpeTrackOffsetMs)
                     if (idx != lastIdx) {
                         lastIdx = idx
                         com.lastwave.app.ui.projectm.ProjectMBridge.updateLyrics(
@@ -1120,6 +1143,35 @@ internal fun FullPlayer(
                     sourceId = "projectm_player",
                     modifier = Modifier.fillMaxSize(),
                 )
+            } else if (!mediaBackgroundVisible && carpeFxInPlayer) {
+                Box(Modifier.fillMaxSize()) {
+                    com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientBackground(
+                        style = carpeSettings.ambientStyle,
+                        albumArtModel = track.artworkUrl,
+                        colorScheme = MaterialTheme.colorScheme,
+                        isPlaying = state.isPlaying,
+                        modifier = Modifier.fillMaxSize(),
+                        palette = com.lastwave.app.ui.carpelines.lyrics.ArtworkPalette(
+                            dominant = ambientPrimary,
+                            vibrant = ambientPrimary,
+                            seed = ambientPrimary,
+                            isLight = false,
+                        ),
+                    )
+                    if (carpeSettings.spectrumEnabled) {
+                        com.lastwave.app.ui.carpelines.effects.BetterLyricsSpectrumOverlay(
+                            frameFlow = com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.frame,
+                            style = carpeSettings.spectrumStyle,
+                            placement = carpeSettings.spectrumPlacement,
+                            barCount = carpeSettings.spectrumBarCount,
+                            opacity = carpeSettings.spectrumOpacity,
+                            glowEnabled = carpeSettings.spectrumGlowEnabled,
+                            breathingEnabled = carpeSettings.spectrumBreathingEnabled,
+                            color = ambientColor,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             } else if (!mediaBackgroundVisible && !isMonetBg && !isMonetColorsBg && !isSolidBg) {
                 FluidArtworkBackground(
                     track = track,
