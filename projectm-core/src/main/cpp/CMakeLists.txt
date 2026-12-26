@@ -31,6 +31,19 @@ if(NOT projectm_source_POPULATED)
 endif()
 set(PROJECTM_SOURCE ${projectm_source_SOURCE_DIR})
 
+# GitHub archive tarballs omit submodules; fetch the pinned vendor/projectm-eval commit too.
+if(NOT EXISTS ${PROJECTM_SOURCE}/vendor/projectm-eval/CMakeLists.txt)
+    FetchContent_Declare(
+        projectm_eval_source
+        URL https://github.com/projectM-visualizer/projectm-eval/archive/22fb0cfd8f2dfbcd2b68f2443e7f44e19b32c09a.tar.gz
+        SOURCE_DIR ${PROJECTM_SOURCE}/vendor/projectm-eval
+    )
+    FetchContent_GetProperties(projectm_eval_source)
+    if(NOT projectm_eval_source_POPULATED)
+        FetchContent_Populate(projectm_eval_source)
+    endif()
+endif()
+
 if(NOT EXISTS ${PROJECTM_SOURCE}/CMakeLists.txt OR NOT EXISTS ${PROJECTM_SOURCE}/vendor/projectm-eval/CMakeLists.txt)
     message(FATAL_ERROR "projectM sources missing or incomplete at ${PROJECTM_SOURCE}")
 endif()
