@@ -286,7 +286,7 @@ fun ProjectMStudioScreen(
                             CarpeLinesFxPrefs.setFxInPlayer(context, true)
                             CarpeLinesFxPrefs.setAmbientStyle(context, BetterLyricsAmbientStyle.FLUID)
                             CarpeLinesFxPrefs.setSpectrumEnabled(context, true)
-                            CarpeLinesFxPrefs.setSpectrumStyle(context, SpectrumStyle.BARS)
+                            CarpeLinesFxPrefs.setSpectrumStyle(context, SpectrumStyle.BAR)
                             statusMessage = "Applied Fluid Bars"
                         }
                     },
