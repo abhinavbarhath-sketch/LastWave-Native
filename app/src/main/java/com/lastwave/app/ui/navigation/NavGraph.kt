@@ -359,7 +359,7 @@ private val restoredMotionRoutes = setOf(
     Screen.Downloads.route, Screen.ProviderModules.route, Screen.HomeSections.route,
     Screen.ExcludedSongs.route, Screen.YouTubeImport.route, Screen.YouTubeLogin.route,
     Screen.SpotifyLogin.route, Screen.SpotifyTokenImport.route, Screen.ExternalPlaylistImport.route,
-    Screen.StreamingExpansion.route, Screen.ExtraUiExpansion.route, Screen.ProjectMStudio.route, Screen.NetworkDiagnostics.route,
+    Screen.StreamingExpansion.route, Screen.ProjectMStudio.route, Screen.NetworkDiagnostics.route,
 )
 
 /** Shared top bar for the opt-in expansion pages. */
@@ -526,10 +526,7 @@ private fun RootNavHost(
                     onOpenJam = { navController.navigate(Screen.Jam.createRoute()) },
                     onOpenCompanion = { navController.navigate(Screen.DesktopRemote.route) },
                     onOpenSoundQuality = { navController.navigate(Screen.SoundQuality.route) },
-                    onOpenSmartTuner = { navController.navigate(Screen.SmartTuner.route) },
-                    onOpenDspChain = { navController.navigate(Screen.DspChain.route) },
                     onOpenStreamingExpansion = { navController.navigate(Screen.StreamingExpansion.route) },
-                    onOpenExtraUiExpansion = { navController.navigate(Screen.ExtraUiExpansion.route) },
                     onOpenProjectMStudio = { navController.navigate(Screen.ProjectMStudio.route) },
                 )
             }
@@ -539,23 +536,6 @@ private fun RootNavHost(
         composable(Screen.SoundQuality.route) { backStackEntry ->
             PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
                 com.lastwave.app.ui.quality.QualityScreen(
-                    onBack = { navController.safePopBackStack(backStackEntry) },
-                    onOpenSmartTuner = { navController.navigate(Screen.SmartTuner.route) },
-                )
-            }
-        }
-
-        composable(Screen.SmartTuner.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.quality.SmartTunerScreen(
-                    onBack = { navController.safePopBackStack(backStackEntry) },
-                )
-            }
-        }
-
-        composable(Screen.DspChain.route) { backStackEntry ->
-            PredictiveBackScreen(onBack = { navController.safePopBackStack(backStackEntry) }) {
-                com.lastwave.app.ui.dsp.DspChainScreen(
                     onBack = { navController.safePopBackStack(backStackEntry) },
                 )
             }
@@ -568,7 +548,7 @@ private fun RootNavHost(
             val orphanReport by vm.orphanReport.collectAsStateWithLifecycle()
             val onBack: () -> Unit = { navController.safePopBackStack(backStackEntry) }
             PredictiveBackScreen(onBack = onBack) {
-                Scaffold(topBar = { ExpansionTopBar("Streaming & Downloads", onBack) }) { padding ->
+                Scaffold(topBar = { ExpansionTopBar("Streaming & Quality Engine", onBack) }) { padding ->
                     StreamingDownloadsExpansionScreen(
                         config = config,
                         usageSummary = usage,
@@ -580,26 +560,6 @@ private fun RootNavHost(
                         onScanOrphans = vm::scanOrphans,
                         onOpenDiagnostics = { navController.navigate(Screen.NetworkDiagnostics.route) },
                         onResetDefaults = vm::resetStreamingDefaults,
-                        modifier = Modifier.padding(padding),
-                    )
-                }
-            }
-        }
-
-        composable(Screen.ExtraUiExpansion.route) { backStackEntry ->
-            val vm: ExpansionSettingsViewModel = hiltViewModel()
-            val config by vm.extraUiConfig.collectAsStateWithLifecycle()
-            val onBack: () -> Unit = { navController.safePopBackStack(backStackEntry) }
-            PredictiveBackScreen(onBack = onBack) {
-                Scaffold(topBar = { ExpansionTopBar("Extra UI & Appearance", onBack) }) { padding ->
-                    ExtraUiExpansionScreen(
-                        config = config,
-                        isSafeModeActive = com.lastwave.app.diagnostics.SafeModeGuard.isSafeModeActive,
-                        onClearSafeMode = vm::clearSafeMode,
-                        onUpdate = vm::updateExtraUi,
-                        onCopyWidgetStyleJson = vm::copyWidgetStyleJson,
-                        onPasteWidgetStyleJson = vm::pasteWidgetStyleJson,
-                        onResetDefaults = vm::resetExtraUiDefaults,
                         modifier = Modifier.padding(padding),
                     )
                 }

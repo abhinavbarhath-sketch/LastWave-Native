@@ -2,6 +2,7 @@
 
 package com.lastwave.app.ui.projectm
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,17 +16,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -73,10 +78,17 @@ class CarpeLinesFxViewModel @Inject constructor(
     val musicPlayer: MusicPlayer,
 ) : ViewModel()
 
+private fun ambientLabel(style: BetterLyricsAmbientStyle): String = when (style) {
+    BetterLyricsAmbientStyle.FLUID -> "Fluid"
+    BetterLyricsAmbientStyle.ALBUM_BLUR -> "Album Blur"
+    BetterLyricsAmbientStyle.RAINDROP -> "Raindrop"
+    BetterLyricsAmbientStyle.SNOW -> "Snow"
+}
+
 /**
- * Native LastWave-styled studio for CarpeLines Ambient Shaders & Live FFT Spectrum (GPL-3.0).
- * Uses [MaterialTheme.colorScheme] tokens, [groupShape] / [GroupGap] lists, and
- * [LocalIsDarkTheme] so it blends seamlessly with both dark and light themes.
+ * Refined Appearance studio for CarpeLines Ambient Shaders & Live FFT Spectrum (GPL-3.0).
+ * Styled with LastWave's expressive M3 groups, live status pill, one-tap presets, and
+ * progressive disclosure for spectrum controls.
  */
 @Composable
 fun ProjectMStudioScreen(
@@ -112,26 +124,12 @@ fun ProjectMStudioScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        statusMessage?.let { msg ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.fillMaxWidth().clickable { statusMessage = null },
-            ) {
-                Text(
-                    text = msg,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                )
-            }
-        }
-
+        // Live interactive preview card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(216.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .height(232.dp)
+                .clip(RoundedCornerShape(28.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
             BetterLyricsAmbientBackground(
@@ -155,106 +153,271 @@ fun ProjectMStudioScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+
+            // Status pill in top-start corner
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (fxInPlayer && isPlaying) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outline,
+                            ),
+                    )
+                    Text(
+                        text = buildString {
+                            append(ambientLabel(settings.ambientStyle))
+                            if (settings.spectrumEnabled) append(" • FFT")
+                            if (!fxInPlayer) append(" • Off in player")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
             Column(
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = 20.dp),
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = track?.title?.ifBlank { "Ambient Preview" } ?: "Ambient Preview",
+                    text = track?.title?.ifBlank { "Live FX Preview" } ?: "Live FX Preview",
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (settings.spectrumEnabled && !isPlaying) {
-                    Text(
-                        text = "Play music to drive the live FFT spectrum",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                Text(
+                    text = when {
+                        !track?.artist.isNullOrBlank() && isPlaying -> track?.artist.orEmpty()
+                        settings.spectrumEnabled && !isPlaying -> "Play music to drive the live FFT spectrum"
+                        else -> "Shown on both Now Playing & Lyrics"
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
-        GroupedSection("Ambient Backdrop") {
-            StudioToggleRow("Use in Full Player", "Enable ambient shader & spectrum behind controls", fxInPlayer) { on ->
-                scope.launch { CarpeLinesFxPrefs.setFxInPlayer(context, on) }
+        statusMessage?.let { msg ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth().clickable { statusMessage = null },
+            ) {
+                Text(
+                    text = msg,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        }
+
+        // Master switch & one-tap looks
+        GroupedSection("Quick Looks") {
+            StudioToggleRow(
+                title = "Enable in Player",
+                subtitle = "Show shaders & spectrum on Now Playing and Lyrics",
+                checked = fxInPlayer,
+                onCheckedChange = { on -> scope.launch { CarpeLinesFxPrefs.setFxInPlayer(context, on) } },
+            )
+            StudioDivider()
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FilterChip(
+                    selected = !fxInPlayer,
+                    onClick = {
+                        scope.launch {
+                            CarpeLinesFxPrefs.setFxInPlayer(context, false)
+                            statusMessage = "Turned off CarpeLines FX in player"
+                        }
+                    },
+                    label = { Text("Off") },
+                )
+                FilterChip(
+                    selected = fxInPlayer && settings.ambientStyle == BetterLyricsAmbientStyle.RAINDROP && settings.spectrumEnabled,
+                    onClick = {
+                        scope.launch {
+                            CarpeLinesFxPrefs.setFxInPlayer(context, true)
+                            CarpeLinesFxPrefs.setAmbientStyle(context, BetterLyricsAmbientStyle.RAINDROP)
+                            CarpeLinesFxPrefs.setSpectrumEnabled(context, true)
+                            CarpeLinesFxPrefs.setSpectrumGlow(context, true)
+                            statusMessage = "Applied Rain & Glow"
+                        }
+                    },
+                    label = { Text("Rain & Glow") },
+                )
+                FilterChip(
+                    selected = fxInPlayer && settings.ambientStyle == BetterLyricsAmbientStyle.SNOW && !settings.spectrumEnabled,
+                    onClick = {
+                        scope.launch {
+                            CarpeLinesFxPrefs.setFxInPlayer(context, true)
+                            CarpeLinesFxPrefs.setAmbientStyle(context, BetterLyricsAmbientStyle.SNOW)
+                            CarpeLinesFxPrefs.setSpectrumEnabled(context, false)
+                            statusMessage = "Applied Snowfall"
+                        }
+                    },
+                    label = { Text("Snowfall") },
+                )
+                FilterChip(
+                    selected = fxInPlayer && settings.ambientStyle == BetterLyricsAmbientStyle.FLUID && settings.spectrumEnabled,
+                    onClick = {
+                        scope.launch {
+                            CarpeLinesFxPrefs.setFxInPlayer(context, true)
+                            CarpeLinesFxPrefs.setAmbientStyle(context, BetterLyricsAmbientStyle.FLUID)
+                            CarpeLinesFxPrefs.setSpectrumEnabled(context, true)
+                            CarpeLinesFxPrefs.setSpectrumStyle(context, SpectrumStyle.BARS)
+                            statusMessage = "Applied Fluid Bars"
+                        }
+                    },
+                    label = { Text("Fluid Bars") },
+                )
+            }
+        }
+
+        // Ambient shader picker
+        GroupedSection("Ambient Backdrop") {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 BetterLyricsAmbientStyle.entries.forEach { st ->
                     val needsApi33 = (st == BetterLyricsAmbientStyle.RAINDROP || st == BetterLyricsAmbientStyle.SNOW) && !shaderSupported
-                    val label = st.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() } +
-                        if (needsApi33) " (API 33+)" else ""
                     FilterChip(
                         selected = settings.ambientStyle == st,
+                        enabled = !needsApi33,
                         onClick = { scope.launch { CarpeLinesFxPrefs.setAmbientStyle(context, st) } },
-                        label = { Text(label) },
+                        label = { Text(ambientLabel(st)) },
                     )
                 }
+            }
+            if (!shaderSupported) {
+                Text(
+                    text = "Raindrop and Snow AGSL shaders require Android 13 or newer. Fluid and Album Blur work on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
+        // Live FFT spectrum with progressive disclosure
         GroupedSection("Audio Spectrum") {
-            StudioToggleRow("Live spectrum overlay", "Real 256-pt FFT tapped from playback PCM", settings.spectrumEnabled) { on ->
-                scope.launch { CarpeLinesFxPrefs.setSpectrumEnabled(context, on) }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SpectrumStyle.entries.forEach { st ->
-                    FilterChip(
-                        selected = settings.spectrumStyle == st,
-                        onClick = { scope.launch { CarpeLinesFxPrefs.setSpectrumStyle(context, st) } },
-                        label = { Text(st.name.lowercase().replaceFirstChar { it.uppercase() }) },
+            StudioToggleRow(
+                title = "Live spectrum overlay",
+                subtitle = "256-pt Radix-2 FFT tapped directly from playback PCM",
+                checked = settings.spectrumEnabled,
+                onCheckedChange = { on -> scope.launch { CarpeLinesFxPrefs.setSpectrumEnabled(context, on) } },
+            )
+            AnimatedVisibility(visible = settings.spectrumEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StudioDivider()
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        SpectrumStyle.entries.forEach { st ->
+                            FilterChip(
+                                selected = settings.spectrumStyle == st,
+                                onClick = { scope.launch { CarpeLinesFxPrefs.setSpectrumStyle(context, st) } },
+                                label = { Text(st.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                            )
+                        }
+                        listOf(SpectrumPlacement.BOTTOM, SpectrumPlacement.TOP).forEach { pl ->
+                            FilterChip(
+                                selected = settings.spectrumPlacement == pl,
+                                onClick = { scope.launch { CarpeLinesFxPrefs.setSpectrumPlacement(context, pl) } },
+                                label = { Text(pl.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                            )
+                        }
+                        SPECTRUM_BAR_COUNTS.forEach { count ->
+                            FilterChip(
+                                selected = settings.spectrumBarCount == count,
+                                onClick = { scope.launch { CarpeLinesFxPrefs.setSpectrumBarCount(context, count) } },
+                                label = { Text("$count bars") },
+                            )
+                        }
+                    }
+                    StudioSliderRow(
+                        label = "Sensitivity",
+                        valueText = "${(settings.spectrumSensitivity * 100).roundToInt()}%",
+                        value = settings.spectrumSensitivity,
+                        range = 0.4f..2.5f,
+                    ) {
+                        scope.launch { CarpeLinesFxPrefs.setSpectrumSensitivity(context, it) }
+                    }
+                    StudioSliderRow(
+                        label = "Opacity",
+                        valueText = "${(settings.spectrumOpacity * 100).roundToInt()}%",
+                        value = settings.spectrumOpacity,
+                        range = 0.2f..1f,
+                    ) {
+                        scope.launch { CarpeLinesFxPrefs.setSpectrumOpacity(context, it) }
+                    }
+                    StudioDivider()
+                    StudioToggleRow(
+                        title = "Glow halo",
+                        subtitle = "Soft bloom around spectrum curve or bars",
+                        checked = settings.spectrumGlowEnabled,
+                        onCheckedChange = { on -> scope.launch { CarpeLinesFxPrefs.setSpectrumGlow(context, on) } },
+                    )
+                    StudioToggleRow(
+                        title = "Bass breathing",
+                        subtitle = "Scale subtly with low-end energy",
+                        checked = settings.spectrumBreathingEnabled,
+                        onCheckedChange = { on -> scope.launch { CarpeLinesFxPrefs.setSpectrumBreathing(context, on) } },
                     )
                 }
-                listOf(SpectrumPlacement.BOTTOM, SpectrumPlacement.TOP).forEach { pl ->
-                    FilterChip(
-                        selected = settings.spectrumPlacement == pl,
-                        onClick = { scope.launch { CarpeLinesFxPrefs.setSpectrumPlacement(context, pl) } },
-                        label = { Text(pl.name.lowercase().replaceFirstChar { it.uppercase() }) },
-                    )
-                }
-                SPECTRUM_BAR_COUNTS.forEach { count ->
-                    FilterChip(
-                        selected = settings.spectrumBarCount == count,
-                        onClick = { scope.launch { CarpeLinesFxPrefs.setSpectrumBarCount(context, count) } },
-                        label = { Text("$count bars") },
-                    )
-                }
-            }
-            StudioSliderRow("Sensitivity", "${(settings.spectrumSensitivity * 100).roundToInt()}%", settings.spectrumSensitivity, 0.4f..2.5f) {
-                scope.launch { CarpeLinesFxPrefs.setSpectrumSensitivity(context, it) }
-            }
-            StudioSliderRow("Opacity", "${(settings.spectrumOpacity * 100).roundToInt()}%", settings.spectrumOpacity, 0.2f..1f) {
-                scope.launch { CarpeLinesFxPrefs.setSpectrumOpacity(context, it) }
-            }
-            StudioToggleRow("Glow halo", "Soft bloom around spectrum curve or bars", settings.spectrumGlowEnabled) { on ->
-                scope.launch { CarpeLinesFxPrefs.setSpectrumGlow(context, on) }
-            }
-            StudioToggleRow("Bass breathing", "Scale subtly with low-end energy", settings.spectrumBreathingEnabled) { on ->
-                scope.launch { CarpeLinesFxPrefs.setSpectrumBreathing(context, on) }
             }
         }
 
         GroupedSection("Lyrics Display") {
-            StudioToggleRow("Keep screen on", "Stay awake while reading lyrics", keepScreenOn) { on ->
-                scope.launch { CarpeLinesFxPrefs.setKeepScreenOn(context, on) }
-            }
-            StudioToggleRow("Auto-hide chrome", "Hide player chrome after delay during playback", settings.immersiveLyricsEnabled) { on ->
-                scope.launch { CarpeLinesFxPrefs.setImmersiveChromeAutoHide(context, on) }
-            }
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        resetLyricsDisplayPreferences(context)
-                        CarpeLinesFxPrefs.setFxInPlayer(context, false)
-                        CarpeLinesFxPrefs.setKeepScreenOn(context, false)
-                        statusMessage = "Reset CarpeLines FX preferences"
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Reset all FX preferences") }
+            StudioToggleRow(
+                title = "Keep screen on",
+                subtitle = "Stay awake while reading lyrics",
+                checked = keepScreenOn,
+                onCheckedChange = { on -> scope.launch { CarpeLinesFxPrefs.setKeepScreenOn(context, on) } },
+            )
+            StudioDivider()
+            StudioToggleRow(
+                title = "Auto-hide chrome",
+                subtitle = "Fade player chrome after delay during playback",
+                checked = settings.immersiveLyricsEnabled,
+                onCheckedChange = { on -> scope.launch { CarpeLinesFxPrefs.setImmersiveChromeAutoHide(context, on) } },
+            )
+        }
+
+        TextButton(
+            onClick = {
+                scope.launch {
+                    resetLyricsDisplayPreferences(context)
+                    CarpeLinesFxPrefs.setFxInPlayer(context, false)
+                    CarpeLinesFxPrefs.setKeepScreenOn(context, false)
+                    statusMessage = "Reset CarpeLines FX preferences"
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Reset CarpeLines FX defaults")
         }
     }
 }
@@ -268,6 +431,7 @@ private fun GroupedSection(
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
         )
@@ -283,6 +447,11 @@ private fun GroupedSection(
             )
         }
     }
+}
+
+@Composable
+private fun StudioDivider() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 }
 
 @Composable
@@ -319,7 +488,7 @@ private fun StudioSliderRow(
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-            Text(valueText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+            Text(valueText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
         }
         Slider(value = value, onValueChange = onValueChange, valueRange = range)
     }
