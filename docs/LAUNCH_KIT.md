@@ -10,7 +10,6 @@ Always check each subreddit/forum's self-promotion rules before posting, and rep
 - **Landing Page:** https://abhinavbarhath-sketch.github.io/LastWave-Native/
 - **GitHub Repo:** https://github.com/abhinavbarhath-sketch/LastWave-Native
 - **Latest APK (`v5.5.0.18`):** https://github.com/abhinavbarhath-sketch/LastWave-Native/releases/latest
-- **Interactive 3D Spatial Dome Demo:** https://abhinavbarhath-sketch.github.io/LastWave-Native/spatial-dome.html
 - **One-Tap Obtainium Import:** `https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/abhinavbarhath-sketch/LastWave-Native`
 
 ---
@@ -30,8 +29,7 @@ Always check each subreddit/forum's self-promotion rules before posting, and rep
 >
 > Everything from upstream (Liquid Glass UI, Bit-Perfect USB DAC bypass, AutoEQ presets, 15-band parametric EQ, Automix, LRCLIB synced lyrics, Android Auto) is kept regularly in sync.
 >
-> - Website & demo: https://abhinavbarhath-sketch.github.io/LastWave-Native/
-> - Interactive 3D Spatial Dome preview: https://abhinavbarhath-sketch.github.io/LastWave-Native/spatial-dome.html
+> - Website: https://abhinavbarhath-sketch.github.io/LastWave-Native/
 > - GitHub & Releases: https://github.com/abhinavbarhath-sketch/LastWave-Native
 >
 > Happy to answer questions about the DSP pipeline or take feature/bug feedback!
@@ -53,7 +51,7 @@ Always check each subreddit/forum's self-promotion rules before posting, and rep
 >
 > Free, GPL-3.0, signed CI builds with SHA-256 checksums, and works with Obtainium for auto-updates.
 >
-> Download & interactive 3D spatial demo: https://abhinavbarhath-sketch.github.io/LastWave-Native/
+> Download & details: https://abhinavbarhath-sketch.github.io/LastWave-Native/
 > Source: https://github.com/abhinavbarhath-sketch/LastWave-Native
 
 ---
@@ -69,9 +67,6 @@ Always check each subreddit/forum's self-promotion rules before posting, and rep
 > 1. **Native C++ spatial audio engine** supporting custom `libmysofa` HRTF (`.sofa`) profiles, 64-bit parametric EQ, and true-peak limiting
 > 2. **Built-in blind ABX test engine** to A/B streams or local files directly on your phone
 > 3. **Spectral-truth / sharpness scoring** to flag upscaled "lossless" files
->
-> You can even preview the spherical kinematics & early-reflection taps right in your browser (no install needed):
-> https://abhinavbarhath-sketch.github.io/LastWave-Native/spatial-dome.html
 >
 > Repo & APK: https://github.com/abhinavbarhath-sketch/LastWave-Native (GPL-3.0, full credit to Clash-Projects for upstream).
 

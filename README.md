@@ -18,7 +18,6 @@
 <p align="center">
   <a href="https://github.com/abhinavbarhath-sketch/LastWave-Native/releases/latest"><strong>⬇ Download Latest APK</strong></a> &nbsp;•&nbsp;
   <a href="https://abhinavbarhath-sketch.github.io/LastWave-Native/"><strong>🌐 Website</strong></a> &nbsp;•&nbsp;
-  <a href="https://abhinavbarhath-sketch.github.io/LastWave-Native/spatial-dome.html"><strong>🎧 3D Spatial Dome Demo</strong></a> &nbsp;•&nbsp;
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/abhinavbarhath-sketch/LastWave-Native"><strong>🔄 Install via Obtainium</strong></a>
 </p>
 
@@ -48,10 +47,9 @@ This fork stays regularly synced with upstream `main` while shipping a dedicated
 
 ---
 
-## Highlights & Interactive Demos
+## Highlights
 
-- **🎧 [Try the 3D Spatial Polar Dome in your browser →](https://abhinavbarhath-sketch.github.io/LastWave-Native/spatial-dome.html)**  
-  Preview the exact spherical kinematics, world-locked head tracking, and early-reflection taps that drive the C++ spatial engine.
+- **🎧 Native C++ 8D Spatial DSP** — `Spatial8DNode` engine with `libmysofa` HRTF (`.sofa`) import, 64-bit parametric EQ, true-peak limiting, 3D radar UI & offline 8D renderer.
 - **🔬 Verify lossless claims yourself** — inspect spectral truth / sharpness scores on downloads and run blind ABX listening comparisons directly in the app.
 - **🔐 Verify every APK** — each release includes `SHA256SUMS.txt` and is built & signature-verified by GitHub Actions CI.
 
