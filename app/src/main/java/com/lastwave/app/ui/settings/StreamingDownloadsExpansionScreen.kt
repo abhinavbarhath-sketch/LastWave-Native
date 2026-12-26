@@ -1,7 +1,10 @@
 package com.lastwave.app.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,14 +12,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,11 +29,14 @@ import androidx.compose.ui.unit.dp
 import com.lastwave.app.data.local.StreamingExpansionConfig
 import com.lastwave.app.data.usage.DataCapStatus
 import com.lastwave.app.data.usage.DataUsageSummary
+import com.lastwave.app.ui.common.GroupGap
+import com.lastwave.app.ui.common.GroupPosition
+import com.lastwave.app.ui.common.groupShape
 import kotlin.math.roundToInt
 
 /**
- * Settings screen for Track A: Streaming & Downloads Engine (Modules A1-A6),
- * including Data-Usage Ledger summary and dedicated "Reset Streaming & Downloads Defaults".
+ * Refined Settings screen for Streaming & Quality Engine (Modules A1–A6),
+ * styled with LastWave's expressive grouped M3 surface hierarchy.
  */
 @Composable
 fun StreamingDownloadsExpansionScreen(
@@ -47,37 +54,46 @@ fun StreamingDownloadsExpansionScreen(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // Monthly Data-Usage Ledger (Module A6)
         item {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Streaming & Downloads Engine",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-
-        // Data-Usage Ledger Card (Module A6)
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "Monthly Data-Usage Ledger",
+                        text = "Monthly Data Usage",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
-                    Text(
-                        text = "Mobile: %.1f MB • Total: %.1f MB • Saved by cache: %.1f MB".format(
-                            usageSummary.monthMobileMb,
-                            usageSummary.monthTotalMb,
-                            usageSummary.monthSavedMb,
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        UsageStatChip(
+                            label = "Mobile",
+                            value = "%.1f MB".format(usageSummary.monthMobileMb),
+                            modifier = Modifier.weight(1f),
+                        )
+                        UsageStatChip(
+                            label = "Total",
+                            value = "%.1f MB".format(usageSummary.monthTotalMb),
+                            modifier = Modifier.weight(1f),
+                        )
+                        UsageStatChip(
+                            label = "Cache Saved",
+                            value = "%.1f MB".format(usageSummary.monthSavedMb),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     if (usageSummary.capStatus != DataCapStatus.OK) {
                         Text(
                             text = if (usageSummary.capStatus == DataCapStatus.HARD_CAP_REACHED) {
@@ -87,156 +103,267 @@ fun StreamingDownloadsExpansionScreen(
                             },
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }
             }
         }
 
-        // A1: Adaptive Streaming & Quality Intelligence
-        item { SectionHeader("Adaptive Streaming & Quality") }
+        // A1: Adaptive Streaming & Quality
         item {
-            ToggleRow(
-                title = "Network-Tier Quality Profiles",
-                subtitle = "Separate rules for Wi-Fi, 5G, 4G, Hotspot & Roaming",
-                checked = config.networkTierProfilesEnabled,
-                onCheckedChange = { v -> onUpdate { it.copy(networkTierProfilesEnabled = v) } },
-            )
-        }
-        item {
-            ToggleRow(
-                title = "Per-Route Quality Ceiling",
-                subtitle = "Cap speaker/SBC Bluetooth; unlock Hi-Res on USB DAC",
-                checked = config.routeQualityCeilingEnabled,
-                onCheckedChange = { v -> onUpdate { it.copy(routeQualityCeilingEnabled = v) } },
-            )
-        }
-        item {
-            ToggleRow(
-                title = "Lossless Source Waterfall",
-                subtitle = "Fallback seamlessly across local, FLAC addons & YouTube Opus",
-                checked = config.waterfallEnabled,
-                onCheckedChange = { v -> onUpdate { it.copy(waterfallEnabled = v) } },
-            )
-        }
-        item {
-            ToggleRow(
-                title = "Anti-Stall Dynamic Stepping",
-                subtitle = "Step down smoothly on sustained starvation with hysteresis",
-                checked = config.antiStallSteppingEnabled,
-                onCheckedChange = { v -> onUpdate { it.copy(antiStallSteppingEnabled = v) } },
-            )
+            EngineSection("Adaptive Streaming & Quality") {
+                EngineToggleRow(
+                    title = "Network-Tier Profiles",
+                    subtitle = "Separate rules for Wi-Fi, 5G, 4G, Hotspot & Roaming",
+                    checked = config.networkTierProfilesEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(networkTierProfilesEnabled = v) } },
+                )
+                EngineDivider()
+                EngineToggleRow(
+                    title = "Per-Route Quality Ceiling",
+                    subtitle = "Cap speaker & SBC Bluetooth; unlock Hi-Res on USB DAC",
+                    checked = config.routeQualityCeilingEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(routeQualityCeilingEnabled = v) } },
+                )
+                EngineDivider()
+                EngineToggleRow(
+                    title = "Lossless Source Waterfall",
+                    subtitle = "Fallback seamlessly across local, FLAC addons & Opus",
+                    checked = config.waterfallEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(waterfallEnabled = v) } },
+                )
+                EngineDivider()
+                EngineToggleRow(
+                    title = "Anti-Stall Stepping",
+                    subtitle = "Step down smoothly on slow links with hysteresis",
+                    checked = config.antiStallSteppingEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(antiStallSteppingEnabled = v) } },
+                )
+            }
         }
 
-        // A2: Buffering & Pre-fetching
-        item { SectionHeader("Buffering & Network Resilience") }
+        // A2: Buffering & Resilience
         item {
-            SliderRow(
-                title = "Next-N Tracks Pre-Fetch (${config.preloadNextNCount})",
-                value = config.preloadNextNCount.toFloat(),
-                range = 0f..5f,
-                steps = 4,
-                onValueChange = { v -> onUpdate { it.copy(preloadNextNCount = v.roundToInt()) } },
-            )
-        }
-        item {
-            ToggleRow(
-                title = "Custom Media3 Buffer Windows",
-                subtitle = "Tune min/max buffer & Wi-Fi full-track buffering",
-                checked = config.customLoadControlEnabled,
-                onCheckedChange = { v -> onUpdate { it.copy(customLoadControlEnabled = v) } },
-            )
-        }
-        item {
-            ToggleRow(
-                title = "Signed URL Auto-Refresh",
-                subtitle = "Refresh expired stream URLs on 403/410 without losing position",
-                checked = config.signedUrlAutoRefreshEnabled,
-                onCheckedChange = { v -> onUpdate { it.copy(signedUrlAutoRefreshEnabled = v) } },
-            )
-        }
-        item {
-            OutlinedButton(
-                onClick = onOpenDiagnostics,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Open Live Network Diagnostics")
+            EngineSection("Buffering & Resilience") {
+                EngineSliderRow(
+                    title = "Next-track pre-fetch",
+                    valueText = "${config.preloadNextNCount} tracks",
+                    value = config.preloadNextNCount.toFloat(),
+                    range = 0f..5f,
+                    steps = 4,
+                    onValueChange = { v -> onUpdate { it.copy(preloadNextNCount = v.roundToInt()) } },
+                )
+                EngineDivider()
+                EngineToggleRow(
+                    title = "Custom Buffer Windows",
+                    subtitle = "Tune min/max buffer & Wi-Fi full-track buffering",
+                    checked = config.customLoadControlEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(customLoadControlEnabled = v) } },
+                )
+                EngineDivider()
+                EngineToggleRow(
+                    title = "Signed URL Auto-Refresh",
+                    subtitle = "Refresh expired URLs on 403/410 without losing position",
+                    checked = config.signedUrlAutoRefreshEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(signedUrlAutoRefreshEnabled = v) } },
+                )
+                EngineDivider()
+                OutlinedButton(
+                    onClick = onOpenDiagnostics,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Live Network Diagnostics")
+                }
             }
         }
 
         // A3 & A4: Downloads & Smart Offline
-        item { SectionHeader("Downloads & Smart Offline") }
         item {
-            SliderRow(
-                title = "Concurrent Downloads (${config.maxConcurrentDownloads})",
-                value = config.maxConcurrentDownloads.toFloat(),
-                range = 1f..6f,
-                steps = 4,
-                onValueChange = { v -> onUpdate { it.copy(maxConcurrentDownloads = v.roundToInt()) } },
-            )
-        }
-        item {
-            ToggleRow(
-                title = "Resumable Byte-Range Downloads",
-                subtitle = "Use If-Range / ETag validation with atomic temp swap",
-                checked = config.resumableDownloadsEnabled,
-                onCheckedChange = { v -> onUpdate { it.copy(resumableDownloadsEnabled = v) } },
-            )
-        }
-        item {
-            ToggleRow(
-                title = "Wi-Fi Only Downloads",
-                subtitle = "Pause queued transfers on metered cellular networks",
-                checked = config.wifiOnlyDownloads,
-                onCheckedChange = { v -> onUpdate { it.copy(wifiOnlyDownloads = v) } },
-            )
-        }
-        item {
-            ToggleRow(
-                title = "Wi-Fi Lossy -> FLAC Auto-Upgrade",
-                subtitle = "Upgrade offline lossy tracks on unmetered Wi-Fi + charging",
-                checked = config.autoUpgradeLossyToFlacOnWifi,
-                onCheckedChange = { v -> onUpdate { it.copy(autoUpgradeLossyToFlacOnWifi = v) } },
-            )
-        }
-        item {
-            ToggleRow(
-                title = "Audio/Video Stream Decoupling",
-                subtitle = "Switch to audio-only when backgrounded or on cellular",
-                checked = config.decoupleVideoInBackgroundOrCellular,
-                onCheckedChange = { v -> onUpdate { it.copy(decoupleVideoInBackgroundOrCellular = v) } },
-            )
-        }
-        item {
-            OutlinedButton(
-                onClick = onScanOrphans,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Scan Orphan & Temp Files")
-            }
-            if (orphanReportText.isNotBlank()) {
-                Text(
-                    text = orphanReportText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            EngineSection("Downloads & Smart Offline") {
+                EngineSliderRow(
+                    title = "Concurrent downloads",
+                    valueText = "${config.maxConcurrentDownloads}",
+                    value = config.maxConcurrentDownloads.toFloat(),
+                    range = 1f..6f,
+                    steps = 4,
+                    onValueChange = { v -> onUpdate { it.copy(maxConcurrentDownloads = v.roundToInt()) } },
                 )
-                OutlinedButton(onClick = onDeleteOrphans, modifier = Modifier.fillMaxWidth()) {
-                    Text("Delete Scanned Orphans")
+                EngineDivider()
+                EngineToggleRow(
+                    title = "Resumable Byte-Range",
+                    subtitle = "If-Range / ETag validation with atomic swap",
+                    checked = config.resumableDownloadsEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(resumableDownloadsEnabled = v) } },
+                )
+                EngineDivider()
+                EngineToggleRow(
+                    title = "Wi-Fi Only Downloads",
+                    subtitle = "Pause queued transfers on metered cellular",
+                    checked = config.wifiOnlyDownloads,
+                    onCheckedChange = { v -> onUpdate { it.copy(wifiOnlyDownloads = v) } },
+                )
+                EngineDivider()
+                EngineToggleRow(
+                    title = "Wi-Fi Lossy → FLAC Upgrade",
+                    subtitle = "Upgrade offline lossy tracks on Wi-Fi while charging",
+                    checked = config.autoUpgradeLossyToFlacOnWifi,
+                    onCheckedChange = { v -> onUpdate { it.copy(autoUpgradeLossyToFlacOnWifi = v) } },
+                )
+                EngineDivider()
+                EngineToggleRow(
+                    title = "Audio/Video Decoupling",
+                    subtitle = "Switch to audio-only when backgrounded or on cellular",
+                    checked = config.decoupleVideoInBackgroundOrCellular,
+                    onCheckedChange = { v -> onUpdate { it.copy(decoupleVideoInBackgroundOrCellular = v) } },
+                )
+                EngineDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onScanOrphans,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Scan Orphan & Temp Files")
+                    }
+                    if (orphanReportText.isNotBlank()) {
+                        Text(
+                            text = orphanReportText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(onClick = onDeleteOrphans, modifier = Modifier.fillMaxWidth()) {
+                            Text("Delete Scanned Orphans")
+                        }
+                    }
                 }
             }
         }
 
         item {
-            HorizontalDivider()
             Spacer(Modifier.height(4.dp))
-            Button(
+            TextButton(
                 onClick = onResetDefaults,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Reset Streaming & Downloads Defaults")
+                Text("Reset Streaming & Quality Defaults")
             }
-            Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun UsageStatChip(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EngineSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(GroupGap)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+        )
+        Surface(
+            shape = groupShape(GroupPosition.SINGLE),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EngineDivider() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+}
+
+@Composable
+private fun EngineToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun EngineSliderRow(
+    title: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int = 0,
+    onValueChange: (Float) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(valueText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            steps = steps,
+        )
     }
 }
 
@@ -258,21 +385,7 @@ internal fun ToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
+    EngineToggleRow(title, subtitle, checked, onCheckedChange)
 }
 
 @Composable

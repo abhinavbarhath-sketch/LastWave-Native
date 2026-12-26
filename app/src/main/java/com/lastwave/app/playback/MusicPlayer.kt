@@ -5162,6 +5162,12 @@ class MusicPlayer @Inject constructor(
     fun resetPlaybackParameters() = onMain {
         setPlaybackParameters(1f, 1f)
     }
+
+    fun setSkipSilence(enabled: Boolean) = onMain {
+        if (playerDelegate.isInitialized()) {
+            player.skipSilenceEnabled = enabled
+        }
+    }
     fun cycleSleepTimer() = onMain {
         setSleepTimerMinutes(SLEEP_TIMER_MINUTES[(sleepTimerStep + 1) % SLEEP_TIMER_MINUTES.size])
     }

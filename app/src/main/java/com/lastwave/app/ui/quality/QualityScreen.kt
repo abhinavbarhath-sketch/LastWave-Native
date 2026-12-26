@@ -171,7 +171,6 @@ interface QualityScreenDependencies {
 @Composable
 internal fun QualityScreen(
     onBack: () -> Unit,
-    onOpenSmartTuner: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val store = remember(context) { QualityStore(context.applicationContext) }
@@ -232,53 +231,18 @@ internal fun QualityScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
         ) {
             item {
-                Text(
-                    "What you hear is what you get: LastWave measures the real quality of every stream and download, " +
-                        "steps fake hi-res down, and never spends data on quality your output can't carry.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-
-            item {
-                androidx.compose.material3.Card(
-                    onClick = onOpenSmartTuner,
-                    colors = androidx.compose.material3.CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
+                androidx.compose.material3.Surface(
+                    shape = com.lastwave.app.ui.common.groupShape(com.lastwave.app.ui.common.GroupPosition.SINGLE),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Smart Audio & Quality Tuner",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                            Text(
-                                "Detect your output device, get personalized suggestions & tune all settings",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                            )
-                        }
-                        Text(
-                            "Open",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(start = 12.dp),
-                        )
-                    }
+                    Text(
+                        "Honest playback & downloads: LastWave verifies real stream quality, " +
+                            "steps fake hi-res down, and matches bitrate to your output.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
                 }
             }
 

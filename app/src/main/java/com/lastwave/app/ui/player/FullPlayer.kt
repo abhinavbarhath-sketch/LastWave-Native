@@ -1069,10 +1069,65 @@ internal fun FullPlayer(
                 }
             }
 
+            // CarpeLines ambient backdrop & FFT spectrum FX (GPL-3.0).
+            val carpeFxInPlayer = com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesFxInPlayer()
+            val carpeKeepScreenOn = com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesKeepScreenOn()
+            val carpeSettings = com.lastwave.app.ui.carpelines.lyrics.rememberLyricsDisplaySettings()
+            val ossExtras by remember(context) {
+                com.lastwave.app.data.local.OssExtrasPrefs.flow(context)
+            }.collectAsStateWithLifecycle(initialValue = com.lastwave.app.data.local.OssExtrasSettings())
+            val sbVideoId = track.videoId.orEmpty()
+            LaunchedEffect(ossExtras.sponsorBlockEnabled, ossExtras.sponsorBlockCategories, sbVideoId) {
+                if (!ossExtras.sponsorBlockEnabled || sbVideoId.isBlank()) return@LaunchedEffect
+                val segments = com.lastwave.app.data.network.SponsorBlockClient.fetchSegments(
+                    sbVideoId,
+                    ossExtras.sponsorBlockCategories,
+                )
+                if (segments.isEmpty()) return@LaunchedEffect
+                progressState.collect { prog ->
+                    val target = com.lastwave.app.data.network.SponsorBlockClient.skipTargetFor(segments, prog.positionMs)
+                    if (target != null) {
+                        player.seekTo(target)
+                    }
+                }
+            }
+            if (carpeKeepScreenOn && isLyricsTab) {
+                com.lastwave.app.ui.carpelines.lyrics.KeepLyricsScreenOn()
+            }
+            LaunchedEffect(carpeSettings.spectrumSensitivity) {
+                com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.sensitivity =
+                    carpeSettings.spectrumSensitivity
+            }
+            DisposableEffect(carpeFxInPlayer, carpeSettings.spectrumEnabled) {
+                val active = carpeFxInPlayer && carpeSettings.spectrumEnabled
+                com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.setSourceActive("full_player", active)
+                onDispose {
+                    com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.setSourceActive("full_player", false)
+                }
+            }
+
             // Glass needs the artwork beneath the scrims to retain its colours.
             // Capture only backgrounds; controls and live video remain siblings.
             Box(Modifier.matchParentSize().liquidGlassSource(if (fullGlass) playerBackdrop else null)) {
-            if (!mediaBackgroundVisible && !isMonetBg && !isMonetColorsBg && !isSolidBg) {
+            if (!mediaBackgroundVisible && carpeFxInPlayer) {
+                val isDark = com.lastwave.app.ui.theme.LocalIsDarkTheme.current
+                com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientBackground(
+                    style = carpeSettings.ambientStyle,
+                    albumArtModel = track.artworkUrl,
+                    colorScheme = MaterialTheme.colorScheme,
+                    isPlaying = state.isPlaying,
+                    modifier = Modifier.fillMaxSize(),
+                    palette = com.lastwave.app.ui.carpelines.lyrics.ArtworkPalette(
+                        dominant = ambientPrimary,
+                        vibrant = ambientPrimary,
+                        seed = ambientPrimary,
+                        isLight = !isDark,
+                    ),
+                    // Overlays render above the full-bleed hero artwork & scrim below so they
+                    // appear on Now Playing too, not only on the Lyrics tab.
+                    renderOverlay = false,
+                )
+            } else if (!mediaBackgroundVisible && !isMonetBg && !isMonetColorsBg && !isSolidBg) {
                 FluidArtworkBackground(
                     track = track,
                     // Full-screen artwork fades into this background; only the queue hides it.
@@ -1412,6 +1467,40 @@ internal fun FullPlayer(
                                     1f to heroBottomScrim.copy(alpha = 0.72f),
                                 )
                             )
+                    )
+                }
+            }
+
+            // CarpeLines overlays sit above full-bleed artwork/canvas/scrim (beneath controls)
+            // so shaders & FFT spectrum show on both Now Playing and Lyrics tabs.
+            if (carpeFxInPlayer) {
+                val overlayMotion = remember(state.isPlaying) {
+                    state.isPlaying && android.animation.ValueAnimator.areAnimatorsEnabled()
+                }
+                when (carpeSettings.ambientStyle) {
+                    com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientStyle.RAINDROP ->
+                        com.lastwave.app.ui.carpelines.effects.RaindropOverlay(
+                            motionEnabled = overlayMotion,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientStyle.SNOW ->
+                        com.lastwave.app.ui.carpelines.effects.SnowOverlay(
+                            motionEnabled = overlayMotion,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    else -> Unit
+                }
+                if (carpeSettings.spectrumEnabled) {
+                    com.lastwave.app.ui.carpelines.effects.BetterLyricsSpectrumOverlay(
+                        frameFlow = com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.frame,
+                        style = carpeSettings.spectrumStyle,
+                        placement = carpeSettings.spectrumPlacement,
+                        barCount = carpeSettings.spectrumBarCount,
+                        opacity = carpeSettings.spectrumOpacity,
+                        glowEnabled = carpeSettings.spectrumGlowEnabled,
+                        breathingEnabled = carpeSettings.spectrumBreathingEnabled,
+                        color = ambientColor,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }

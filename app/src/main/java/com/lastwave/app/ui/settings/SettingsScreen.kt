@@ -384,7 +384,7 @@ enum class SettingsTab(
         titleRes = R.string.set_cat_appear,
         subtitleRes = R.string.set_cat_appear_sub,
         title = "Appearance",
-        subtitle = "Themes, Colors, Artwork, Lyrics",
+        subtitle = "Themes, Colors, Artwork, Lyrics, FX",
         icon = Icons.Rounded.Palette,
     ),
     ACCENT(
@@ -504,10 +504,9 @@ fun SettingsScreen(
     onOpenJam: () -> Unit = {},
     onOpenCompanion: () -> Unit = {},
     onOpenSoundQuality: () -> Unit = {},
-    onOpenSmartTuner: () -> Unit = {},
-    onOpenDspChain: () -> Unit = {},
     onOpenStreamingExpansion: () -> Unit = {},
-    onOpenExtraUiExpansion: () -> Unit = {},
+    onOpenProjectMStudio: () -> Unit = {},
+    onOpenOssExtras: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
 ) {
@@ -1127,46 +1126,12 @@ fun SettingsScreen(
                         }
                         add { position ->
                             SettingsActionCard(
-                                icon = Icons.Rounded.AutoAwesome,
-                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                title = "Smart Audio & Quality Tuner",
-                                subtitle = "Analyze your device & preferences, get suggestions, and tune all settings",
-                                onClick = onOpenSmartTuner,
-                                position = position,
-                                isHighlighted = (highlightedSettingId == "audio.smart_tuner"),
-                            )
-                        }
-                        add { position ->
-                            SettingsActionCard(
                                 icon = Icons.Rounded.CloudDownload,
                                 iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                title = "Streaming & Downloads Engine",
-                                subtitle = "Opt-in network tiers, waterfall, cache pools & data ledger",
+                                title = "Streaming & Quality Engine",
+                                subtitle = "Network tiers, lossless waterfall, cache pools & data ledger",
                                 onClick = onOpenStreamingExpansion,
-                                position = position,
-                            )
-                        }
-                        add { position ->
-                            SettingsActionCard(
-                                icon = Icons.Rounded.Colorize,
-                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                title = "Extra UI & Appearance",
-                                subtitle = "Opt-in widget, list, badge, row & chrome options",
-                                onClick = onOpenExtraUiExpansion,
-                                position = position,
-                            )
-                        }
-                        add { position ->
-                            SettingsActionCard(
-                                icon = Icons.Rounded.Tune,
-                                iconContainer = MaterialTheme.colorScheme.secondaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                title = "DSP Signal Graph",
-                                subtitle = "Reorderable C++20 effects, Convolver, VDC, Limiter & Liveprog",
-                                onClick = onOpenDspChain,
                                 position = position,
                             )
                         }
@@ -1944,17 +1909,37 @@ fun SettingsScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SectionLabel(stringResource(R.string.settings_section_accent))
-                                SettingsGroup(rowCount = 1) { _, position ->
-                                    SettingsActionCard(
-                                        icon = Icons.Rounded.ColorLens,
-                                        iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        title = textContext.getString(R.string.set_accent_color_label),
-                                        subtitle = textContext.getString(R.string.set_color_sub, (theme?.accentColorHex ?: "#006B58").toString()),
-                                        onClick = { activeTab = SettingsTab.ACCENT },
-                                        position = position,
-                                        isHighlighted = highlightedSettingId == "appearance.accent_preset",
-                                    )
+                                SettingsGroup(rowCount = 3) { index, position ->
+                                    when (index) {
+                                        0 -> SettingsActionCard(
+                                            icon = Icons.Rounded.ColorLens,
+                                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            title = textContext.getString(R.string.set_accent_color_label),
+                                            subtitle = textContext.getString(R.string.set_color_sub, (theme?.accentColorHex ?: "#006B58").toString()),
+                                            onClick = { activeTab = SettingsTab.ACCENT },
+                                            position = position,
+                                            isHighlighted = highlightedSettingId == "appearance.accent_preset",
+                                        )
+                                        1 -> SettingsActionCard(
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            title = "CarpeLines FX",
+                                            subtitle = "Ambient shaders, live FFT spectrum & lyrics display",
+                                            onClick = onOpenProjectMStudio,
+                                            position = position,
+                                        )
+                                        2 -> SettingsActionCard(
+                                            icon = Icons.Rounded.Tune,
+                                            iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            title = "Community Extras",
+                                            subtitle = "SponsorBlock, RYD, Subsonic, HSL Accent, Skip Silence & Party Glow",
+                                            onClick = onOpenOssExtras,
+                                            position = position,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3231,7 +3216,7 @@ fun SettingsScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-                    SettingsGroup(rowCount = 3) { index, position ->
+                    SettingsGroup(rowCount = 4) { index, position ->
                         when (index) {
                             0 -> SettingsActionCard(
                                 icon = Icons.Rounded.CloudDownload,
@@ -3258,6 +3243,21 @@ fun SettingsScreen(
                                 isHighlighted = (highlightedSettingId == "about.check_updates"),
                             )
                             1 -> SettingsActionCard(
+                                icon = Icons.Rounded.Public,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = stringResource(R.string.settings_website),
+                                subtitle = stringResource(R.string.settings_website_sub),
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(SupportLinks.WEBSITE_URL))
+                                    if (!startActivitySafely(context, intent)) {
+                                        viewModel.showToast(context.getString(R.string.toast_no_browser_plain))
+                                    }
+                                },
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "about.website"),
+                            )
+                            2 -> SettingsActionCard(
                                 icon = Icons.Rounded.Code,
                                 iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,

@@ -916,6 +916,13 @@ class NativeProcessingAudioSink(
                     )
                 }
             }
+            if (com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink === this &&
+                com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.isActive
+            ) {
+                runCatching {
+                    com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.analyze(buffer, configuredFormat)
+                }
+            }
         }
         // A copy in flight stays the routed buffer until consumed, even if the
         // route or the EQ changes meanwhile: the delegate requires the same

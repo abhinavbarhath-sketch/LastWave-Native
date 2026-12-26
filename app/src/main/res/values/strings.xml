@@ -301,7 +301,12 @@
     <string name="settings_check_updates">Check for Updates</string>
     <string name="settings_source_code">Source Code</string>
     <string name="settings_desktop_app">Download Desktop App</string>
-    <string name="about_made_by">Made by LastWave Team</string>
+    <string name="settings_website">Website</string>
+    <string name="settings_website_sub">abhinavbarhath-sketch.github.io/LastWave-Native</string>
+    <string name="about_made_by">Made by LastWave Team • Fork by @abhinavbarhath-sketch</string>
+    <string name="about_fork_badge">Audiophile Fork</string>
+    <string name="about_fork_description">Extended open-source fork of LastWave with native C++ 8D Spatial DSP (HRTF), lossless FLAC verification &amp; blind ABX testing, resilient streaming, CarpeLines FX, and signed CI builds with dedicated in-app updates.</string>
+    <string name="about_star_github">Star on GitHub</string>
 
     <!-- Common dialog buttons -->
     <string name="common_cancel">Cancel</string>
