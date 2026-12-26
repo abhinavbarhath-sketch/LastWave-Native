@@ -17,6 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.PI
 
 /**
@@ -85,17 +88,20 @@ internal fun rememberAmbientClock(
     startSeconds: Float,
 ): MutableFloatState {
     val clock = remember { mutableFloatStateOf(startSeconds) }
-    LaunchedEffect(motionEnabled) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(motionEnabled, lifecycleOwner) {
         if (!motionEnabled) return@LaunchedEffect
-        var previousFrame = withFrameNanos { it }
-        var pendingSeconds = 0f
-        while (true) {
-            val frame = withFrameNanos { it }
-            pendingSeconds += (frame - previousFrame) / 1_000_000_000f
-            previousFrame = frame
-            if (pendingSeconds >= 1f / 30f) {
-                clock.floatValue += pendingSeconds
-                pendingSeconds = 0f
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var previousFrame = withFrameNanos { it }
+            var pendingSeconds = 0f
+            while (true) {
+                val frame = withFrameNanos { it }
+                pendingSeconds += (frame - previousFrame) / 1_000_000_000f
+                previousFrame = frame
+                if (pendingSeconds >= 1f / 30f) {
+                    clock.floatValue += pendingSeconds
+                    pendingSeconds = 0f
+                }
             }
         }
     }

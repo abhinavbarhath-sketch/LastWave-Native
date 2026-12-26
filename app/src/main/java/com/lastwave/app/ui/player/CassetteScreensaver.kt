@@ -73,7 +73,7 @@ fun CassetteScreensaver(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var rotationDeg by remember { mutableFloatStateOf(0f) }
+    val rotationDeg = remember { mutableFloatStateOf(0f) }
     var dimmed by remember { mutableStateOf(false) }
     var wakeTick by remember { mutableStateOf(0) }
 
@@ -90,7 +90,7 @@ fun CassetteScreensaver(
             val now = withFrameNanos { it }
             val dt = ((now - prev) / 1_000_000_000f).coerceIn(0f, 0.1f)
             prev = now
-            rotationDeg = (rotationDeg + dt * 52f) % 360f
+            rotationDeg.floatValue = (rotationDeg.floatValue + dt * 52f) % 360f
         }
     }
 
@@ -198,8 +198,8 @@ fun CassetteScreensaver(
                                 center = center,
                                 style = Stroke(width = 2.5f),
                             )
-                            // Rotating 6-spoke cassette hub
-                            rotate(degrees = rotationDeg, pivot = center) {
+                            // Rotating 6-spoke cassette hub (read state inside draw phase only)
+                            rotate(degrees = rotationDeg.floatValue, pivot = center) {
                                 for (i in 0 until 6) {
                                     rotate(degrees = i * 60f, pivot = center) {
                                         drawRoundRect(

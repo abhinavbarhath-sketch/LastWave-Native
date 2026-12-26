@@ -1456,7 +1456,9 @@ internal fun FullPlayer(
             // CarpeLines overlays sit above full-bleed artwork/canvas/scrim (beneath controls)
             // so shaders & FFT spectrum show on both Now Playing and Lyrics tabs.
             if (carpeFxInPlayer) {
-                val overlayMotion = state.isPlaying && android.animation.ValueAnimator.areAnimatorsEnabled()
+                val overlayMotion = remember(state.isPlaying) {
+                    state.isPlaying && android.animation.ValueAnimator.areAnimatorsEnabled()
+                }
                 when (carpeSettings.ambientStyle) {
                     com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientStyle.RAINDROP ->
                         com.lastwave.app.ui.carpelines.effects.RaindropOverlay(

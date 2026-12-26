@@ -47,9 +47,24 @@ object CarpeLinesSpectrumEngine {
     private val window = FloatArray(FFT_SIZE) { i ->
         (0.5 - 0.5 * cos(2.0 * PI * i / (FFT_SIZE - 1))).toFloat()
     }
+    private val binStarts = IntArray(BIN_COUNT) { b ->
+        ((b.toFloat() / BIN_COUNT) * (b.toFloat() / BIN_COUNT) * (HALF_FFT - 2)).toInt().coerceIn(1, HALF_FFT - 2)
+    }
+    private val binEnds = IntArray(BIN_COUNT) { b ->
+        val start = ((b.toFloat() / BIN_COUNT) * (b.toFloat() / BIN_COUNT) * (HALF_FFT - 2)).toInt().coerceIn(1, HALF_FFT - 2)
+        (((b + 1).toFloat() / BIN_COUNT) * ((b + 1).toFloat() / BIN_COUNT) * (HALF_FFT - 1)).toInt().coerceIn(start + 1, HALF_FFT)
+    }
+    private val invLn10 = (1.0 / ln(10.0)).toFloat()
+    private val invFftScale = 1f / (FFT_SIZE * 0.25f)
     private val realBuf = ThreadLocal.withInitial { FloatArray(FFT_SIZE) }
     private val imagBuf = ThreadLocal.withInitial { FloatArray(FFT_SIZE) }
     private val smoothBars = FloatArray(BIN_COUNT)
+    private val outBuffers = arrayOf(FloatArray(BIN_COUNT), FloatArray(BIN_COUNT))
+    @Volatile
+    private var outIndex = 0
+    @Volatile
+    private var lastEmitNs = 0L
+    private const val MIN_EMIT_INTERVAL_NS = 33_000_000L // ~30 Hz cap keeps audio thread lean
 
     fun setSourceActive(source: String, active: Boolean) {
         synchronized(activeSources) {
@@ -57,6 +72,9 @@ object CarpeLinesSpectrumEngine {
             isActive = activeSources.isNotEmpty()
             if (!isActive) {
                 smoothBars.fill(0f)
+                outBuffers[0].fill(0f)
+                outBuffers[1].fill(0f)
+                lastEmitNs = 0L
                 _frame.value = null
             }
         }
@@ -64,6 +82,8 @@ object CarpeLinesSpectrumEngine {
 
     fun analyze(buffer: ByteBuffer, format: Format?, sensitivityOverride: Float = sensitivity) {
         if (!isActive || format == null || !buffer.hasRemaining()) return
+        val nowNs = System.nanoTime()
+        if (nowNs - lastEmitNs < MIN_EMIT_INTERVAL_NS) return
         val channels = format.channelCount.coerceAtLeast(1)
         val enc = format.pcmEncoding
         val bytesPerSample = when (enc) {
@@ -77,6 +97,7 @@ object CarpeLinesSpectrumEngine {
         val dup = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val totalFrames = dup.remaining() / bytesPerFrame
         if (totalFrames < 16) return
+        lastEmitNs = nowNs
 
         val re = realBuf.get() ?: return
         val im = imagBuf.get() ?: return
@@ -110,18 +131,21 @@ object CarpeLinesSpectrumEngine {
 
         fftInPlace(re, im)
 
-        val bars = FloatArray(BIN_COUNT)
+        // Ping-pong preallocated output arrays to avoid allocating FloatArray(48) on the audio thread.
+        val nextIdx = outIndex xor 1
+        outIndex = nextIdx
+        val bars = outBuffers[nextIdx]
         var bassSum = 0f
         var bassCount = 0
         for (b in 0 until BIN_COUNT) {
-            val startBin = ((b.toFloat() / BIN_COUNT) * (b.toFloat() / BIN_COUNT) * (HALF_FFT - 2)).toInt().coerceIn(1, HALF_FFT - 2)
-            val endBin = (((b + 1).toFloat() / BIN_COUNT) * ((b + 1).toFloat() / BIN_COUNT) * (HALF_FFT - 1)).toInt().coerceIn(startBin + 1, HALF_FFT)
+            val startBin = binStarts[b]
+            val endBin = binEnds[b]
             var peak = 0f
             for (k in startBin until endBin) {
-                val mag = sqrt(re[k] * re[k] + im[k] * im[k]) / (FFT_SIZE * 0.25f)
+                val mag = sqrt(re[k] * re[k] + im[k] * im[k]) * invFftScale
                 peak = max(peak, mag)
             }
-            val compressed = (ln(1f + peak * 9f * sensitivityOverride) / ln(10f)).coerceIn(0f, 1f)
+            val compressed = (ln(1f + peak * 9f * sensitivityOverride) * invLn10).coerceIn(0f, 1f)
             val prev = smoothBars[b]
             val blended = if (compressed > prev) compressed * 0.7f + prev * 0.3f else prev * 0.80f + compressed * 0.20f
             smoothBars[b] = blended
