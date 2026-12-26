@@ -871,21 +871,6 @@ internal fun SeekBar(
                     )
                 }
 
-                // Song Map section notches (Intro, Verse, Chorus, Bridge, Outro)
-                songSections.forEach { notch ->
-                    if (notch.startFraction > 0.02f && notch.startFraction < 0.98f) {
-                        val notchX = notch.startFraction * width
-                        if (kotlin.math.abs(notchX - thumbCenterX) > thumbClearancePx) {
-                            drawLine(
-                                color = Color.White.copy(alpha = 0.42f),
-                                start = Offset(notchX, centerY - trackHeightPx / 2f - 2.dp.toPx()),
-                                end = Offset(notchX, centerY + trackHeightPx / 2f + 2.dp.toPx()),
-                                strokeWidth = 1.5.dp.toPx(),
-                            )
-                        }
-                    }
-                }
-
                 // Tall vertical pill thumb with clear space on both sides.
                 val thumbX = thumbCenterX - thumbWidthPx / 2f
                 val thumbCornerRadius = CornerRadius(thumbWidthPx / 2f, thumbWidthPx / 2f)
