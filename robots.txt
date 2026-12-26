@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://abhinavbarhath-sketch.github.io/LastWave-Native/sitemap.xml

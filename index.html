@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LastWave (Audiophile Fork) — Native Android YouTube Music Client</title>
+  <meta name="description" content="Free, open-source Android YouTube Music client with Liquid Glass UI, bit-perfect USB DAC output, native 8D spatial audio (HRTF), lossless FLAC verification, ABX testing, AutoEQ, and synced lyrics." />
+  <meta name="keywords" content="LastWave, Android YouTube Music client, bit-perfect USB DAC, 8D spatial audio, HRTF, AutoEQ, Liquid Glass, lossless FLAC, ABX test, open source music player, ytmusic android" />
+  <link rel="canonical" href="https://abhinavbarhath-sketch.github.io/LastWave-Native/" />
+  <link rel="icon" type="image/png" href="assets/lastwave_logo.png" />
+
+  <!-- OpenGraph / Discord / Reddit / Telegram Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://abhinavbarhath-sketch.github.io/LastWave-Native/" />
+  <meta property="og:title" content="LastWave — Audiophile Android YouTube Music Client" />
+  <meta property="og:description" content="Liquid Glass UI, bit-perfect USB DAC, native C++ 8D spatial audio (HRTF), lossless FLAC verification & ABX testing. Signed universal APKs." />
+  <meta property="og:image" content="https://abhinavbarhath-sketch.github.io/LastWave-Native/assets/LastWave_banner_v2_1440p.png" />
+
+  <!-- Twitter / X Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="LastWave — Audiophile Android YouTube Music Client" />
+  <meta name="twitter:description" content="Bit-perfect USB DAC, native 8D spatial DSP + HRTF, lossless verification & Liquid Glass UI for Android." />
+  <meta name="twitter:image" content="https://abhinavbarhath-sketch.github.io/LastWave-Native/assets/LastWave_banner_v2_1440p.png" />
+
+  <style>
+    :root {
+      --bg: #05070c;
+      --surface: rgba(18, 23, 35, 0.72);
+      --surface-solid: #0f141f;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f3f6fb;
+      --muted: #98a2b3;
+      --cyan: #38e1ff;
+      --violet: #8b7cff;
+      --emerald: #3be899;
+      --amber: #ffb547;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(900px 500px at 15% -10%, rgba(56, 225, 255, 0.14), transparent 60%),
+        radial-gradient(800px 500px at 85% 0%, rgba(139, 124, 255, 0.14), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+    /* Nav */
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(18px);
+      background: rgba(5, 7, 12, 0.72);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 62px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); font-size: 16px; }
+    .brand img { width: 30px; height: 30px; border-radius: 8px; }
+    .nav-links { display: flex; gap: 18px; font-size: 14px; color: var(--muted); }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+    /* Hero */
+    .hero { padding: 54px 0 36px; text-align: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px;
+      background: rgba(56, 225, 255, 0.09);
+      border: 1px solid rgba(56, 225, 255, 0.25);
+      color: var(--cyan); font-size: 12px; font-weight: 600;
+      margin-bottom: 18px;
+    }
+    h1 {
+      font-size: clamp(32px, 5vw, 54px);
+      line-height: 1.08;
+      margin: 0 auto 14px;
+      max-width: 780px;
+      letter-spacing: -0.02em;
+    }
+    .grad {
+      background: linear-gradient(90deg, var(--cyan), var(--violet));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .lead {
+      color: var(--muted);
+      font-size: clamp(15px, 2vw, 18px);
+      max-width: 680px;
+      margin: 0 auto 28px;
+    }
+    .cta-row {
+      display: flex; flex-wrap: wrap; gap: 12px; justify-content: center;
+      margin-bottom: 22px;
+    }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 13px 22px; border-radius: 12px;
+      font-weight: 650; font-size: 14px;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); text-decoration: none; opacity: 0.94; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--cyan), var(--violet));
+      color: #05070c;
+    }
+    .btn-secondary {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .meta-row {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 18px;
+      font-size: 13px; color: var(--muted); margin-bottom: 30px;
+    }
+    .meta-row strong { color: var(--text); }
+    .banner {
+      width: 100%; border-radius: 18px;
+      border: 1px solid var(--border);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      display: block;
+    }
+
+    /* Sections */
+    section { padding: 48px 0; }
+    h2 { font-size: clamp(22px, 3vw, 32px); margin: 0 0 10px; letter-spacing: -0.015em; }
+    .sec-sub { color: var(--muted); margin: 0 0 26px; max-width: 680px; }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      backdrop-filter: blur(12px);
+    }
+    .card h3 { margin: 0 0 8px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .tag {
+      display: inline-block; font-size: 11px; font-weight: 600;
+      padding: 3px 8px; border-radius: 999px; margin-bottom: 10px;
+      background: rgba(139, 124, 255, 0.14); color: #c4bcff;
+    }
+
+    /* Table */
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 13px 16px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+    tr:last-child td { border-bottom: none; }
+    .yes { color: var(--emerald); font-weight: 600; }
+    .muted { color: var(--muted); }
+
+    /* Spatial preview box */
+    .demo-banner {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 18px;
+      background: linear-gradient(135deg, rgba(56, 225, 255, 0.09), rgba(139, 124, 255, 0.12));
+      border: 1px solid rgba(56, 225, 255, 0.25);
+      border-radius: 18px; padding: 26px;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 32px 0 46px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    footer .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; }
+    @media (max-width: 600px) {
+      .nav-links { display: none; }
+      .hero { padding-top: 34px; }
+    }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="container nav-inner">
+    <a class="brand" href="#">
+      <img src="assets/lastwave_logo.png" alt="LastWave logo" />
+      LastWave <span style="font-size:11px;color:var(--cyan);font-weight:600;border:1px solid rgba(56,225,255,.3);padding:2px 7px;border-radius:99px;">Audiophile Fork</span>
+    </a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#compare">Fork vs Upstream</a>
+      <a href="spatial-dome.html">3D Spatial Demo</a>
+      <a href="https://github.com/abhinavbarhath-sketch/LastWave-Native" target="_blank">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<main class="container">
+  <section class="hero">
+    <div class="pill" id="ver-pill">Latest Signed Release: v5.5.0.18 • Android 7.0+</div>
+    <h1>YouTube Music for Android, built for <span class="grad">audiophiles & Liquid Glass</span>.</h1>
+    <p class="lead">
+      Stream ad-free YouTube Music with bit-perfect USB DAC bypass, a native C++ 8D spatial DSP engine with HRTF support, lossless FLAC verification &amp; ABX testing, AutoEQ presets, and millisecond-synced lyrics.
+    </p>
+
+    <div class="cta-row">
+      <a class="btn btn-primary" id="dl-btn" href="https://github.com/abhinavbarhath-sketch/LastWave-Native/releases/latest">
+        ⬇ Download APK (v5.5.0.18)
+      </a>
+      <a class="btn btn-secondary" href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/abhinavbarhath-sketch/LastWave-Native">
+        🔄 Add to Obtainium
+      </a>
+      <a class="btn btn-secondary" href="https://github.com/abhinavbarhath-sketch/LastWave-Native" target="_blank">
+        ⭐ Star on GitHub
+      </a>
+    </div>
+
+    <div class="meta-row">
+      <span>Package: <strong>com.lastwave.app.custom</strong></span>
+      <span>Downloads: <strong id="stat-dl">—</strong></span>
+      <span>Stars: <strong id="stat-stars">—</strong></span>
+      <span>License: <strong>GPL-3.0</strong></span>
+      <span>Verified: <strong>SHA-256 checksums</strong></span>
+    </div>
+
+    <img class="banner" src="assets/LastWave_banner_v2_1440p.png" alt="LastWave Banner" />
+  </section>
+
+  <section id="features">
+    <h2>Built for sound quality &amp; speed</h2>
+    <p class="sec-sub">Everything from upstream LastWave, extended with a custom C++ audio stack and forensic lossless tooling.</p>
+
+    <div class="grid-3">
+      <div class="card">
+        <span class="tag">FORK EXCLUSIVE</span>
+        <h3>🎧 Native 8D Spatial DSP</h3>
+        <p>C++17 <code>Spatial8DNode</code> engine with <code>libmysofa</code> HRTF (.sofa) import, 64-bit parametric EQ, true-peak limiting, spatial presets, 3D radar UI, and offline 8D rendering.</p>
+      </div>
+      <div class="card">
+        <span class="tag">AUDIOPHILE</span>
+        <h3>🔌 Bit-Perfect USB DAC</h3>
+        <p>Exclusive direct USB audio driver bypasses Android's mixer so FLAC/Hi-Res streams reach your external DAC unmodified.</p>
+      </div>
+      <div class="card">
+        <span class="tag">FORK EXCLUSIVE</span>
+        <h3>🔬 Lossless Verification &amp; ABX</h3>
+        <p>Sharpness &amp; spectral-truth scoring for streams and downloads, plus a built-in blind ABX test engine to verify quality claims with your own ears.</p>
+      </div>
+      <div class="card">
+        <span class="tag">FORK EXCLUSIVE</span>
+        <h3>🛡️ Resilient Streaming</h3>
+        <p>Opt-in quality policy with safe-mode, DNS-over-HTTPS (DoH), transfer ledger, and no-op download protection for flaky networks.</p>
+      </div>
+      <div class="card">
+        <span class="tag">AUDIO &amp; EQ</span>
+        <h3>🎚️ AutoEQ &amp; Automix</h3>
+        <p>15-band parametric EQ, searchable AutoEQ headphone/IEM calibration presets, smooth Automix crossfade, ReplayGain/LUFS normalization, and tempo/pitch control.</p>
+      </div>
+      <div class="card">
+        <span class="tag">EXPERIENCE</span>
+        <h3>✨ Liquid Glass &amp; Synced Lyrics</h3>
+        <p>Material 3 Expressive with backdrop refraction shaders, AMOLED black mode, LRCLIB millisecond lyrics, romanization, translation, Spotify Canvas &amp; Android Auto.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare">
+    <h2>Why this fork?</h2>
+    <p class="sec-sub">Regularly synced with upstream <a href="https://github.com/Clash-Projects/LastWave-Native" target="_blank">Clash-Projects/LastWave-Native</a>, installed cleanly alongside or independently with its own package ID.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Capability</th>
+            <th>This Fork (<code>abhinavbarhath-sketch</code>)</th>
+            <th>Upstream (<code>Clash-Projects</code>)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Core YouTube Music, Liquid Glass UI, USB DAC, AutoEQ, Lyrics</td>
+            <td class="yes">✓ Included &amp; synced</td>
+            <td class="yes">✓ Included</td>
+          </tr>
+          <tr>
+            <td>Native C++ 8D Spatial Audio + <code>libmysofa</code> HRTF (.sofa)</td>
+            <td class="yes">✓ Built-in + offline renderer</td>
+            <td class="muted">—</td>
+          </tr>
+          <tr>
+            <td>Lossless spectral-truth scoring &amp; built-in ABX test engine</td>
+            <td class="yes">✓ Built-in</td>
+            <td class="muted">—</td>
+          </tr>
+          <tr>
+            <td>Resilient streaming policy, DoH &amp; transfer ledger</td>
+            <td class="yes">✓ Opt-in settings</td>
+            <td class="muted">—</td>
+          </tr>
+          <tr>
+            <td>Signed universal APKs + SHA-256 + dedicated in-app updater</td>
+            <td class="yes">✓ Automated via CI</td>
+            <td class="yes">✓ Upstream releases</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="demo-banner">
+      <div>
+        <h2 style="margin:0 0 6px;">Try the 3D Spatial Polar Dome Demo</h2>
+        <p style="margin:0;color:var(--muted);max-width:560px;">
+          Explore the exact spherical kinematics, world-locked head tracking, and early-reflection room taps that power LastWave's C++ spatial engine — right in your browser.
+        </p>
+      </div>
+      <a class="btn btn-primary" href="spatial-dome.html">Open Interactive Dome →</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="container row">
+    <div>
+      Open-source (GPL-3.0) fork by <a href="https://github.com/abhinavbarhath-sketch" target="_blank">@abhinavbarhath-sketch</a> ·
+      Based on <a href="https://github.com/Clash-Projects/LastWave-Native" target="_blank">LastWave by Clash-Projects</a>.
+    </div>
+    <div style="display:flex;gap:16px;">
+      <a href="https://github.com/abhinavbarhath-sketch/LastWave-Native/releases" target="_blank">Releases</a>
+      <a href="https://github.com/abhinavbarhath-sketch/LastWave-Native/issues" target="_blank">Report Bug</a>
+      <a href="https://github.com/abhinavbarhath-sketch/LastWave-Native/blob/main/docs/credits.md" target="_blank">Credits</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  (async () => {
+    const repo = 'abhinavbarhath-sketch/LastWave-Native';
+    try {
+      const [rRes, relRes] = await Promise.all([
+        fetch(`https://api.github.com/repos/${repo}`),
+        fetch(`https://api.github.com/repos/${repo}/releases/latest`)
+      ]);
+      if (rRes.ok) {
+        const r = await rRes.json();
+        document.getElementById('stat-stars').textContent = r.stargazers_count;
+      }
+      if (relRes.ok) {
+        const rel = await relRes.json();
+        const tag = rel.tag_name;
+        document.getElementById('ver-pill').textContent = `Latest Signed Release: ${tag} • Android 7.0+`;
+        const apk = (rel.assets || []).find(a => a.name.endsWith('.apk'));
+        const btn = document.getElementById('dl-btn');
+        btn.textContent = `⬇ Download APK (${tag})`;
+        if (apk) btn.href = apk.browser_download_url;
+        const dlCount = (rel.assets || []).reduce((sum, a) => sum + (a.download_count || 0), 0);
+        document.getElementById('stat-dl').textContent = `${dlCount} (latest)`;
+      }
+    } catch (_) {
+      // Keep static fallback values if GitHub API is rate-limited
+    }
+  })();
+</script>
+</body>
+</html>
