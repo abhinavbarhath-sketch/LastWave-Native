@@ -173,7 +173,11 @@ internal class UsbVolumeController(
                     attached = volumeControl.attach()
                     featureVolumeAttached = attached
                     hardwareVolume = attached
-                    if (!attached) {
+                    if (attached) {
+                        // Safe startup clamp: prevent 0 dB blasts on DAC attach
+                        // before the user's saved listening level is synced.
+                        runCatching { volumeControl.setNormalized(MIN_REMEMBERED_GAIN) }
+                    } else {
                         runCatching { volumeControl.parkUnityAndUnmute() }
                     }
                 }
