@@ -122,6 +122,14 @@ data class PathCheck(
     val passed: Boolean,
 )
 
+/** Canonical output route hierarchy for honest SignalPath telemetry. */
+enum class AudioOutputRoute {
+    USB_DIRECT_EXCLUSIVE,
+    ANDROID_USB_BIT_PERFECT,
+    INTERNAL_EXCLUSIVE,
+    STANDARD_ANDROID,
+}
+
 data class SignalPathReport(
     val checks: List<PathCheck>,
     val bitPerfect: Boolean,
@@ -174,6 +182,10 @@ data class SignalPathReport(
     val tpdfDitherActive: Boolean = false,
     val spatial8dActive: Boolean = false,
     val masteringStages: List<MasteringStageStatus> = emptyList(),
+    val activeRoute: AudioOutputRoute = AudioOutputRoute.STANDARD_ANDROID,
+    val activeDspStages: List<String> = emptyList(),
+    val bitPerfectBlocker: String? = null,
+    val verdictBadge: String = "MODIFIED / DSP ACTIVE",
 ) {
     companion object {
         fun initial() = SignalPathReport(
@@ -349,7 +361,7 @@ fun evaluateSignalPath(i: SignalPathInput): SignalPathReport {
     }
 
     // 5 — App gain staging (fades, ducking and software volume all scale here).
-    // Under Poweramp definition, volume override does not fail bit-perfect.
+    // Bit-perfect strictly requires unity gain or hardware UAC volume control.
     if ((i.usbExclusiveActive || i.platformBitPerfectConfigured) && i.exclusiveHardwareVolume) {
         checks += PathCheck(
             R.string.signal_label_appvol,
@@ -367,7 +379,7 @@ fun evaluateSignalPath(i: SignalPathInput): SignalPathReport {
             R.string.signal_label_appvol,
             R.string.signal_detail_gain_scaled,
             listOf(i.appVolume.toString()),
-            passed = true,
+            passed = false,
         )
     }
 
@@ -614,11 +626,61 @@ private fun finishReport(
     dac: UsbDacInfo?,
 ): SignalPathReport {
     val internal = i.internalDirect
+    val activeRoute = when {
+        i.usbExclusiveActive -> AudioOutputRoute.USB_DIRECT_EXCLUSIVE
+        i.platformBitPerfectConfigured -> AudioOutputRoute.ANDROID_USB_BIT_PERFECT
+        internal != null -> AudioOutputRoute.INTERNAL_EXCLUSIVE
+        else -> AudioOutputRoute.STANDARD_ANDROID
+    }
+
+    val activeDspStages = buildList {
+        if (i.parametricEqActive) add("Parametric EQ / AutoEQ")
+        if (i.spatialStudioActive) add("8D HRTF Spatial")
+        if (i.crossfadeMixing) add("Automix Crossfade")
+        if (i.speed != 1f) add("Tempo/Pitch ${String.format(java.util.Locale.ROOT, "%.2fx", i.speed)}")
+        if (!i.dspBypassEnabled) add("DSP Processing")
+        if (i.appVolume != 1f && !((i.usbExclusiveActive || i.platformBitPerfectConfigured) && i.exclusiveHardwareVolume)) {
+            val db = 20.0 * kotlin.math.log10(i.appVolume.toDouble().coerceAtLeast(0.0001))
+            add("Software Volume (${String.format(java.util.Locale.ROOT, "%.1f dB", db)})")
+        }
+        if (i.clockFallbackResampled || internal?.resampled == true) add("Sample Rate Conversion")
+    }
+
+    val hasAnyDspOrScaling = activeDspStages.isNotEmpty()
     val isBp = internal == null &&
         i.usbExclusiveActive &&
         !i.clockFallbackResampled &&
+        !hasAnyDspOrScaling &&
         (i.exclusiveClockMatched || i.routeVerified) &&
         checks.all { it.passed }
+
+    val bitPerfectBlocker: String? = if (isBp) null else when {
+        i.parametricEqActive -> "Parametric EQ active"
+        i.spatialStudioActive -> "8D HRTF active"
+        i.crossfadeMixing -> "Automix crossfade active"
+        i.speed != 1f -> "Tempo/pitch changed (${String.format(java.util.Locale.ROOT, "%.2fx", i.speed)})"
+        !i.dspBypassEnabled -> "DSP processing active"
+        i.clockFallbackResampled && src != null && app != null -> "DAC resampled ($src Hz -> $app Hz)"
+        internal?.resampled == true && src != null -> "OS resampled ($src Hz -> ${internal.deviceRateHz} Hz)"
+        i.appVolume != 1f && !((i.usbExclusiveActive || i.platformBitPerfectConfigured) && i.exclusiveHardwareVolume) -> {
+            val db = 20.0 * kotlin.math.log10(i.appVolume.toDouble().coerceAtLeast(0.0001))
+            "Software volume active (${String.format(java.util.Locale.ROOT, "%.1f dB", db)})"
+        }
+        !i.systemVolumeFixed && !i.usbExclusiveActive && i.systemVolumeMax > 0 && i.systemVolume < i.systemVolumeMax ->
+            "System volume below maximum (${i.systemVolume}/${i.systemVolumeMax})"
+        internal != null -> "Internal device output (HAL DSP unverifiable)"
+        !i.usbExclusiveActive && i.exclusiveFailureReason != null -> "USB exclusive unavailable: ${i.exclusiveFailureReason}"
+        !i.usbExclusiveActive && plat != null && src != null && plat != src -> "Device mixer locked to $plat Hz"
+        !i.usbExclusiveActive -> "Standard Android mixer active"
+        !(i.exclusiveClockMatched || i.routeVerified) -> "USB DAC clock mismatch"
+        else -> "Signal path check failed"
+    }
+
+    val verdictBadge = when {
+        isBp -> "BIT-PERFECT"
+        i.isLossless && !hasAnyDspOrScaling && !i.clockFallbackResampled && internal?.resampled != true -> "LOSSLESS CLEAN"
+        else -> "MODIFIED / DSP ACTIVE"
+    }
 
     val engine = when {
         i.usbExclusiveActive -> "USB Exclusive Output"
@@ -760,6 +822,10 @@ private fun finishReport(
         tpdfDitherActive = MasteringChainPolicy.shouldApplyTpdfDither(outBits, isBp),
         spatial8dActive = i.spatialStudioActive,
         masteringStages = stages,
+        activeRoute = activeRoute,
+        activeDspStages = activeDspStages,
+        bitPerfectBlocker = bitPerfectBlocker,
+        verdictBadge = verdictBadge,
     )
 }
 

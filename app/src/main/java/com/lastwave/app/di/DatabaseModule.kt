@@ -326,11 +326,8 @@ object DatabaseModule {
     @Singleton
     fun provideAppDatabase(@ApplicationContext context: Context): AppDatabase =
         Room.databaseBuilder(context, AppDatabase::class.java, "lastwave.db")
-            // PlaylistRepository mirrors playlists to public JSON before
-            // future schema changes can rebuild Room, then restores that
-            // mirror if the database opens empty. Artwork is cache.
-            .fallbackToDestructiveMigration()
-            .fallbackToDestructiveMigrationOnDowngrade()
+            // Explicit migrations protect offline downloads, playlists, and lyrics.
+            // Never silently wipe user tables with fallbackToDestructiveMigration().
             .addMigrations(
                 migration4To5,
                 migration5To6,
@@ -348,6 +345,7 @@ object DatabaseModule {
                 com.lastwave.app.data.local.db.DOWNLOADED_TRACKS_V18_MIGRATION,
                 DSP_CHAIN_PRESETS_V19_MIGRATION,
                 EXPANSION_V20_MIGRATION,
+                com.lastwave.app.data.local.db.DOWNLOADED_TRACKS_V21_MIGRATION,
             )
             .build()
 

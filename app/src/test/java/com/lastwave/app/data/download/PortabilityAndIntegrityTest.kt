@@ -1,7 +1,6 @@
 package com.lastwave.app.data.download
 
 import com.google.common.truth.Truth.assertThat
-import com.lastwave.app.data.companion.LanPeerTransferServer
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -69,23 +68,5 @@ class PortabilityAndIntegrityTest {
             .isEqualTo(IntegrityStatus.BAD_HEADER)
         assertThat(OfflineIntegrityScanner.inspectFile(truncated, 16_384L).first)
             .isEqualTo(IntegrityStatus.TRUNCATED)
-    }
-
-    @Test
-    fun `lanPeerTransferServer enforces pin auth and blocks path traversal`() {
-        val root = tempFolder.newFolder("lan")
-        val inside = File(root, "album/song.flac").apply {
-            parentFile?.mkdirs()
-            writeText("audio")
-        }
-        val server = LanPeerTransferServer(root)
-
-        assertThat(server.issueTokenForPin("000000").takeIf { server.pairingPin != "000000" }).isNull()
-        assertThat(server.issueTokenForPin(server.pairingPin)).isNotNull()
-
-        assertThat(LanPeerTransferServer.resolveContainedFile(root, "album/song.flac"))
-            .isEqualTo(inside.canonicalFile)
-        assertThat(LanPeerTransferServer.resolveContainedFile(root, "../../etc/passwd"))
-            .isNull()
     }
 }

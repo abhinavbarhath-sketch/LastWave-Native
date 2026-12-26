@@ -79,10 +79,11 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          java-version: '17'
+          # InnerTubeX ships Java 21 bytecode, which a JDK 17 test JVM cannot load.
+          java-version: '21'
           distribution: 'temurin'
 
       - name: Setup Gradle
@@ -318,10 +319,11 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          java-version: '17'
+          # InnerTubeX ships Java 21 bytecode, which a JDK 17 test JVM cannot load.
+          java-version: '21'
           distribution: 'temurin'
 
       - name: Setup Gradle
@@ -452,7 +454,8 @@ jobs:
           SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER=$(find "$SDKROOT/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | head -n1)
           if [ -z "$APKSIGNER" ]; then
-            echo "::warning::apksigner not found under $SDKROOT, skipping signature verification"
+            echo "::error::apksigner not found under $SDKROOT; refusing to ship an unverified APK"
+            exit 1
           else
             for apk in final_apk/*.apk; do
               echo "Verifying $apk ..."
@@ -479,10 +482,11 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          java-version: '17'
+          # InnerTubeX ships Java 21 bytecode, which a JDK 17 test JVM cannot load.
+          java-version: '21'
           distribution: 'temurin'
 
       - name: Setup Gradle

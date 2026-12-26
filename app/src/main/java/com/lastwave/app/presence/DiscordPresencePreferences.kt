@@ -54,7 +54,7 @@ class DiscordPresencePreferences @Inject constructor(
 
     private val prefs = dataStore.data.recoverPreferences("DiscordPresencePreferences")
 
-    val enabled: Flow<Boolean> = prefs.map { it.readSafely(Keys.ENABLED) ?: true }
+    val enabled: Flow<Boolean> = prefs.map { it.readSafely(Keys.ENABLED) ?: false }
 
     /**
      * Keep a "Paused" card up for a while after a pause. Default OFF: a frozen

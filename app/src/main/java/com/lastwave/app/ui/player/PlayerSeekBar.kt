@@ -2,8 +2,6 @@
 
 package com.lastwave.app.ui.player
 
-import com.lastwave.app.ui.player.obsidian.ObsidianTokens
-import com.lastwave.app.ui.player.obsidian.SongMapEngine
 import com.lastwave.app.data.local.SeekbarStyle
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -745,22 +743,12 @@ internal fun SeekBar(
         else -> playerForeground.copy(alpha = 0.82f)
     }
 
-    val songSections = remember(boundedDurationMs, telemetry) {
-        SongMapEngine.computeSections(boundedDurationMs, telemetry)
-    }
-
     // Same RTL pin as above: custom Canvas draws LTR, invisible Slider must match it.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Column(modifier = Modifier.fillMaxWidth()) {
         val activeDragFraction = dragFraction
         if (activeDragFraction != null && boundedDurationMs > 0L) {
             val dragMs = (activeDragFraction * boundedDurationMs).toLong().coerceIn(0L, boundedDurationMs)
-            val activeSection = SongMapEngine.sectionAt(activeDragFraction, songSections)
-            val bubbleText = if (activeSection != null) {
-                "${activeSection.label} · ${formatTime(dragMs)}"
-            } else {
-                formatTime(dragMs)
-            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -769,16 +757,16 @@ internal fun SeekBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(ObsidianTokens.PillShape)
-                        .background(ObsidianTokens.CardSurfaceElevated)
-                        .border(BorderStroke(1.dp, ObsidianTokens.SpecularEdgeBrush), ObsidianTokens.PillShape)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), RoundedCornerShape(50))
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
                     Text(
-                        text = bubbleText,
+                        text = formatTime(dragMs),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = ObsidianTokens.TextPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }

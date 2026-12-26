@@ -40,18 +40,18 @@ enum class ThemeMode(val storageValue: String) {
 }
 
 data class ThemePrefs(
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val accentColor: String = "#006B58",
     val accentLight: String = "#5ADBBC",
     val accentMode: AccentMode = AccentMode.DYNAMIC,
-    val amoled: Boolean = false,
+    val amoled: Boolean = true,
     /** Pure-black #000000 dark mode with zero color tint on surfaces. */
-    val neutralOled: Boolean = false,
+    val neutralOled: Boolean = true,
     /** Optional translucent glass chrome. Off by default for clean Material You Expressive surfaces. */
     val liquidGlass: Boolean = false,
     val glassBlurScale: Float = 1.0f,
     val glassAlphaScale: Float = 1.0f,
-    val glassFlatFallback: Boolean = false,
+    val glassFlatFallback: Boolean = true,
     val visualizerStyle: String = "off",
     val loopingVideoBackground: Boolean = false,
     /** Optional compact Material 3 floating dock instead of the standard bottom tabs. */
@@ -101,12 +101,12 @@ class ThemePreferences @Inject constructor(
                 accentColor = p.readSafely(Keys.ACCENT_COLOR) ?: "#006B58",
                 accentLight = p.readSafely(Keys.ACCENT_LIGHT) ?: "#5ADBBC",
                 accentMode = AccentMode.fromStorage(p.readSafely(Keys.ACCENT_MODE)),
-                amoled = p.readSafely(Keys.AMOLED) ?: false,
-                neutralOled = p.readSafely(Keys.NEUTRAL_OLED) ?: false,
+                amoled = p.readSafely(Keys.AMOLED) ?: true,
+                neutralOled = p.readSafely(Keys.NEUTRAL_OLED) ?: true,
                 liquidGlass = p.readSafely(Keys.LIQUID_GLASS) ?: false,
                 glassBlurScale = (p.readSafely(Keys.GLASS_BLUR_SCALE) ?: 1.0f).coerceIn(0f, 1.5f),
                 glassAlphaScale = (p.readSafely(Keys.GLASS_ALPHA_SCALE) ?: 1.0f).coerceIn(0.5f, 1.5f),
-                glassFlatFallback = p.readSafely(Keys.GLASS_FLAT_FALLBACK) ?: false,
+                glassFlatFallback = p.readSafely(Keys.GLASS_FLAT_FALLBACK) ?: true,
                 visualizerStyle = p.readSafely(Keys.VISUALIZER_STYLE) ?: "off",
                 loopingVideoBackground = p.readSafely(Keys.LOOPING_VIDEO_BG) ?: false,
                 md3NavBar = p.readSafely(Keys.MD3_NAV_BAR) ?: false,
