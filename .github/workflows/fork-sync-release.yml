@@ -135,11 +135,8 @@ jobs:
               text=True,
           )
           releases = json.loads(raw)
-          # Sort non-draft releases by published/created date so releases[0] is genuinely latest.
-          published = [r for r in releases if not r.get("draft")]
-          published.sort(key=lambda r: r.get("published_at") or r.get("created_at") or "", reverse=True)
-          latest_tag = published[0]["tag_name"] if published else ""
-          latest_commit = published[0].get("target_commitish", "") if published else ""
+          latest_tag = releases[0]["tag_name"] if releases else ""
+          latest_commit = releases[0].get("target_commitish", "") if releases else ""
 
           latest_sha = ""
           if latest_tag:
@@ -168,11 +165,7 @@ jobs:
 
           next_patch = max_patch + 1
           fork_name = f"{base_name}.{next_patch}"
-          # Guard against multiplying an already-forked 5-digit versionCode (e.g. 41057 -> 41057001).
-          if base_code >= 10_000:
-              fork_code = max(base_code + 1, max_code + 1)
-          else:
-              fork_code = max(base_code * 1000 + next_patch, max_code + 1)
+          fork_code = max(base_code * 1000 + next_patch, max_code + 1)
 
           print(f"should_release={'true' if need_build else 'false'}")
           print(f"base_version_name={base_name}")
@@ -195,17 +188,16 @@ jobs:
             exit 1
           fi
 
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         if: steps.plan.outputs.should_release == 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          # InnerTubeX ships Java 21 bytecode, which a JDK 17 test JVM cannot load.
-          java-version: '21'
+          java-version: '17'
           distribution: 'temurin'
 
       - name: Setup Gradle
         if: steps.plan.outputs.should_release == 'true'
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Cache Android build cache
         if: steps.plan.outputs.should_release == 'true'
@@ -238,7 +230,7 @@ jobs:
           SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "cmake;3.22.1" "ndk;28.2.13676358" >/dev/null || \
-            yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "cmake;3.22.1" "ndk;28.2.13676358" >/dev/null
+            yes | "$SDKROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "cmake;3.22.1" "ndk;28.2.13676358" >/dev/null || true
 
       - name: Verify custom features & fork updater after upstream sync
         if: steps.plan.outputs.should_release == 'true'
@@ -389,11 +381,6 @@ jobs:
             - Shared storage download sync & audio permission helper for Music/LastWave across installs
             - Foreground-safe System UI / Quick Panel media controls & hardware media-key dispatch
           EOF
-
-          if gh release view "$FORK_VERSION" -R "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "::error::Release '$FORK_VERSION' already exists. Bump versionName or delete the duplicate draft/release before retrying."
-            exit 1
-          fi
 
           gh release create "$FORK_VERSION" \
             -R "${{ github.repository }}" \

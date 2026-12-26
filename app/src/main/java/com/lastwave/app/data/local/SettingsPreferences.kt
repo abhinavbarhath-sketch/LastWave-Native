@@ -457,14 +457,14 @@ data class MiscSettings(
     val homeSectionsOrder: List<String> = emptyList(),
     /** Pinned Home screen section IDs. */
     val pinnedHomeSections: Set<String> = emptySet(),
-    /** When true, Animated Album Canvas motion video loops are displayed. Off by default to avoid decoder conflicts. */
-    val canvasEnabled: Boolean = false,
+    /** When true, Animated Album Canvas motion video loops are displayed. */
+    val canvasEnabled: Boolean = true,
     /** When true, portrait motion artwork is displayed edge-to-edge behind player controls. */
-    val canvasFullBleed: Boolean = false,
+    val canvasFullBleed: Boolean = true,
     /** When true, canvas video loops melt into ambient background gradients with a bottom fade. */
     val canvasGradientBlurEnabled: Boolean = false,
     /** When true, canvas video loops may be fetched over cellular data. */
-    val canvasOverCellular: Boolean = false,
+    val canvasOverCellular: Boolean = true,
     /** When false, podcast shelves, screens and episode search stay hidden.
      *  Existing progress is preserved so re-enabling resumes where you left off. */
     val podcastsEnabled: Boolean = true,
@@ -935,10 +935,10 @@ class SettingsPreferences @Inject constructor(
                 httpAddons = resolvedAddons,
                 jioSaavnEnabled = p.readSafely(Keys.JIOSAAVN_ENABLED) ?: true,
                 addonRace = p.readSafely(Keys.ADDON_RACE) ?: true,
-                canvasEnabled = p.readSafely(Keys.CANVAS_ENABLED) ?: false,
-                canvasFullBleed = p.readSafely(Keys.CANVAS_FULL_BLEED) ?: false,
+                canvasEnabled = p.readSafely(Keys.CANVAS_ENABLED) ?: true,
+                canvasFullBleed = p.readSafely(Keys.CANVAS_FULL_BLEED) ?: true,
                 canvasGradientBlurEnabled = p.readSafely(Keys.CANVAS_GRADIENT_BLUR_ENABLED) ?: false,
-                canvasOverCellular = p.readSafely(Keys.CANVAS_OVER_CELLULAR) ?: false,
+                canvasOverCellular = p.readSafely(Keys.CANVAS_OVER_CELLULAR) ?: true,
                 podcastsEnabled = p.readSafely(Keys.PODCASTS_ENABLED) ?: true,
                 stopPlaybackOnTaskRemoved = p.readSafely(Keys.STOP_PLAYBACK_ON_TASK_REMOVED) ?: false,
                 pauseOnZeroVolume = p.readSafely(Keys.PAUSE_ON_ZERO_VOLUME) ?: false,

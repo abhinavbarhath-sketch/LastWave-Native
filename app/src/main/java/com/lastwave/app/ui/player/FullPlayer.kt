@@ -617,6 +617,11 @@ internal fun FullPlayer(
     var showAudioControls by remember { mutableStateOf(false) }
     var showAutoEq by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
+    var showBlindAudioTest by remember { mutableStateOf(false) }
+    var showVibeRadio by remember { mutableStateOf(false) }
+    var showCreditsBrowser by remember { mutableStateOf(false) }
+    var showHearingCheck by remember { mutableStateOf(false) }
+    var showLocalWifiSync by remember { mutableStateOf(false) }
     val usbDac by player.usbDacState.collectAsStateWithLifecycle()
     var isArtworkDragging by remember(track.videoId, track.title) { mutableStateOf(false) }
     var artworkDragX by remember(track.videoId, track.title) { mutableFloatStateOf(0f) }
@@ -2596,6 +2601,44 @@ internal fun FullPlayer(
             onDismiss = { showAudioControls = false },
             onOpenEqualizer = { showEqualizer = true },
             onOpenAutoEq = { showAutoEq = true },
+            onOpenBlindTest = { showBlindAudioTest = true },
+            onOpenVibeRadio = { showVibeRadio = true },
+            onOpenCredits = { showCreditsBrowser = true },
+            onOpenHearingCheck = { showHearingCheck = true },
+            onOpenLocalWifiSync = { showLocalWifiSync = true },
+        )
+    }
+    if (showBlindAudioTest) {
+        com.lastwave.app.ui.player.obsidian.BlindAudioTestSheet(
+            player = player,
+            state = state,
+            onDismiss = { showBlindAudioTest = false },
+        )
+    }
+    if (showVibeRadio) {
+        com.lastwave.app.ui.player.obsidian.VibeRadioSheet(
+            player = player,
+            state = state,
+            onDismiss = { showVibeRadio = false },
+        )
+    }
+    if (showCreditsBrowser) {
+        com.lastwave.app.ui.player.obsidian.CreditsBrowserSheet(
+            track = state.current,
+            onOpenArtist = onOpenArtist,
+            onDismiss = { showCreditsBrowser = false },
+        )
+    }
+    if (showHearingCheck) {
+        com.lastwave.app.ui.player.obsidian.HearingCheckSheet(
+            isPlaying = state.isPlaying,
+            onDismiss = { showHearingCheck = false },
+        )
+    }
+    if (showLocalWifiSync) {
+        com.lastwave.app.ui.player.obsidian.LocalWifiSyncSheet(
+            player = player,
+            onDismiss = { showLocalWifiSync = false },
         )
     }
     if (showEqualizer) {

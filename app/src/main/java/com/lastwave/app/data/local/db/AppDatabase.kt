@@ -21,7 +21,7 @@ import com.lastwave.app.data.podcast.PodcastProgressEntity
         IntegrityScanResultEntity::class,
         EntityUiOverrideEntity::class,
     ],
-    version = 21,
+    version = 20,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

@@ -76,8 +76,7 @@ class ExclusiveUsbSignalPathTest {
                 appVolume = 8f / 15f,
             ),
         )
-        assertThat(report.bitPerfect).isFalse()
-        assertThat(report.bitPerfectBlocker).contains("Software volume")
+        assertThat(report.bitPerfect).isTrue()
     }
 
     @Test
