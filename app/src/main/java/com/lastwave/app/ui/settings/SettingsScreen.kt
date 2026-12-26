@@ -3206,7 +3206,7 @@ fun SettingsScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-                    SettingsGroup(rowCount = 3) { index, position ->
+                    SettingsGroup(rowCount = 4) { index, position ->
                         when (index) {
                             0 -> SettingsActionCard(
                                 icon = Icons.Rounded.CloudDownload,
@@ -3233,6 +3233,21 @@ fun SettingsScreen(
                                 isHighlighted = (highlightedSettingId == "about.check_updates"),
                             )
                             1 -> SettingsActionCard(
+                                icon = Icons.Rounded.Public,
+                                iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                title = stringResource(R.string.settings_website),
+                                subtitle = stringResource(R.string.settings_website_sub),
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(SupportLinks.WEBSITE_URL))
+                                    if (!startActivitySafely(context, intent)) {
+                                        viewModel.showToast(context.getString(R.string.toast_no_browser_plain))
+                                    }
+                                },
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "about.website"),
+                            )
+                            2 -> SettingsActionCard(
                                 icon = Icons.Rounded.Code,
                                 iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,

@@ -8,6 +8,7 @@ internal object SupportLinks {
     // Derived from the build's update repo so fork builds link to the fork,
     // not upstream.
     val GITHUB_REPO_URL = "https://github.com/${BuildConfig.UPDATE_GITHUB_REPO}"
+    const val WEBSITE_URL = "https://abhinavbarhath-sketch.github.io/LastWave-Native/"
     const val BUY_ME_A_COFFEE_URL = "https://buymeacoffee.com/ajisth"
 
     data class CryptoNetwork(@param:StringRes val network: Int, val address: String)
