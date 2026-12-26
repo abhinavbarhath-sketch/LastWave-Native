@@ -607,7 +607,6 @@ dependencies {
 
     // Bit-perfect USB exclusive output: audio_engine UsbAudioDriver.
     implementation(project(":audio:decent-usb-audio-driver"))
-    implementation(project(":projectm-core"))
 }
 
 kotlin {

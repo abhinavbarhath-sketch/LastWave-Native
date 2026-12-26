@@ -609,7 +609,7 @@ private fun RootNavHost(
         composable(Screen.ProjectMStudio.route) { backStackEntry ->
             val onBack: () -> Unit = { navController.safePopBackStack(backStackEntry) }
             PredictiveBackScreen(onBack = onBack) {
-                Scaffold(topBar = { ExpansionTopBar("ProjectM + CarpeLines", onBack) }) { padding ->
+                Scaffold(topBar = { ExpansionTopBar("CarpeLines FX", onBack) }) { padding ->
                     com.lastwave.app.ui.projectm.ProjectMStudioScreen(
                         modifier = Modifier.padding(padding),
                     )

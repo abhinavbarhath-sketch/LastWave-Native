@@ -917,13 +917,6 @@ class NativeProcessingAudioSink(
                 }
             }
             if (com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink === this &&
-                com.lastwave.app.ui.projectm.ProjectMBridge.isAudioTapActive
-            ) {
-                runCatching {
-                    com.lastwave.app.ui.projectm.ProjectMBridge.feedPcm(buffer, configuredFormat)
-                }
-            }
-            if (com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink === this &&
                 com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.isActive
             ) {
                 runCatching {

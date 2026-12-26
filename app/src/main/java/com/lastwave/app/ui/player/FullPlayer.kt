@@ -1069,17 +1069,10 @@ internal fun FullPlayer(
                 }
             }
 
-            // Live sync to libprojectM (LGPL-2.1) + CarpeLines cards, FX & floating lyrics (GPL-3.0).
-            val projectMState by com.lastwave.app.ui.projectm.ProjectMBridge.state.collectAsStateWithLifecycle()
+            // CarpeLines ambient backdrop & FFT spectrum FX (GPL-3.0).
             val carpeFxInPlayer = com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesFxInPlayer()
             val carpeKeepScreenOn = com.lastwave.app.ui.carpelines.lyrics.rememberCarpeLinesKeepScreenOn()
             val carpeSettings = com.lastwave.app.ui.carpelines.lyrics.rememberLyricsDisplaySettings()
-            val carpeTrackKey = remember(track.title, track.artist) {
-                com.lastwave.app.ui.carpelines.lyrics.LyricsOffsetStore.trackKey(track.title, track.artist)
-            }
-            val carpeTrackOffsetMs by remember(carpeTrackKey, context) {
-                com.lastwave.app.ui.carpelines.lyrics.LyricsOffsetStore.offset(context, carpeTrackKey)
-            }.collectAsStateWithLifecycle(initialValue = 0)
             if (carpeKeepScreenOn && isLyricsTab) {
                 com.lastwave.app.ui.carpelines.lyrics.KeepLyricsScreenOn()
             }
@@ -1094,56 +1087,11 @@ internal fun FullPlayer(
                     com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.setSourceActive("full_player", false)
                 }
             }
-            LaunchedEffect(track.title, track.artist, track.artworkUrl, state.isPlaying, ambientPrimary) {
-                val primaryArgb = ambientPrimary?.toArgb()
-                val containerArgb = primaryArgb?.let {
-                    android.graphics.Color.argb(
-                        236,
-                        (android.graphics.Color.red(it) * 0.22f).toInt(),
-                        (android.graphics.Color.green(it) * 0.22f).toInt(),
-                        (android.graphics.Color.blue(it) * 0.22f).toInt(),
-                    )
-                }
-                com.lastwave.app.ui.projectm.ProjectMBridge.updateNowPlaying(
-                    title = track.title,
-                    artist = track.artist,
-                    album = "",
-                    artworkUrl = track.artworkUrl,
-                    isPlaying = state.isPlaying,
-                    albumPrimaryArgb = primaryArgb,
-                    albumContainerArgb = containerArgb,
-                )
-            }
-            LaunchedEffect(progressState, lyricsState, lyricsOffsetMs, carpeTrackOffsetMs) {
-                val lines = (lyricsState as? LyricsUiState.Success)?.lines.orEmpty()
-                if (lines.isEmpty()) {
-                    com.lastwave.app.ui.projectm.ProjectMBridge.updateLyrics(emptyList(), "", "")
-                    return@LaunchedEffect
-                }
-                var lastIdx = -2
-                progressState.collect { progress ->
-                    val idx = activeLineIndex(lines, progress.positionMs + lyricsOffsetMs + carpeTrackOffsetMs)
-                    if (idx != lastIdx) {
-                        lastIdx = idx
-                        com.lastwave.app.ui.projectm.ProjectMBridge.updateLyrics(
-                            lines = lines,
-                            activeLine = lines.getOrNull(idx)?.text.orEmpty(),
-                            secondaryLine = lines.getOrNull(idx + 1)?.text.orEmpty(),
-                        )
-                    }
-                }
-            }
 
             // Glass needs the artwork beneath the scrims to retain its colours.
             // Capture only backgrounds; controls and live video remain siblings.
             Box(Modifier.matchParentSize().liquidGlassSource(if (fullGlass) playerBackdrop else null)) {
-            if (!mediaBackgroundVisible && projectMState.enabledInPlayer) {
-                com.lastwave.app.ui.projectm.ProjectMVisualizerSurface(
-                    frameDivisor = projectMState.frameDivisor,
-                    sourceId = "projectm_player",
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else if (!mediaBackgroundVisible && carpeFxInPlayer) {
+            if (!mediaBackgroundVisible && carpeFxInPlayer) {
                 val isDark = com.lastwave.app.ui.theme.LocalIsDarkTheme.current
                 Box(Modifier.fillMaxSize()) {
                     com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientBackground(

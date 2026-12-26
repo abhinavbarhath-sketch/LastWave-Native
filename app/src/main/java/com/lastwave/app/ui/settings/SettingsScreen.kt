@@ -1165,8 +1165,8 @@ fun SettingsScreen(
                                 icon = Icons.Rounded.AutoAwesome,
                                 iconContainer = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                title = "ProjectM + CarpeLines Studio",
-                                subtitle = "Real libprojectM ES 3.0 MilkDrop visualizer & CarpeLines lyrics cards/overlay",
+                                title = "CarpeLines FX",
+                                subtitle = "Ambient shaders, live FFT spectrum & lyrics timing",
                                 onClick = onOpenProjectMStudio,
                                 position = position,
                             )
