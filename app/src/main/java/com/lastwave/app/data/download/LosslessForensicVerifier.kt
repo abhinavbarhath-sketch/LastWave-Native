@@ -63,14 +63,17 @@ class DownloadWaterfallState(
         .distinctBy { it.providerId to it.trackId }
         .sortedWith(compareBy<DownloadCandidate> { !it.isLossless }.thenBy { it.priorityOrder })
     private val rejected = linkedSetOf<Pair<String, String>>()
+    private val attempted = linkedSetOf<Pair<String, String>>()
     var attempts: Int = 0
         private set
 
     fun nextCandidate(): DownloadCandidate? {
         if (attempts >= maxAttempts) return null
         val candidate = ordered.firstOrNull { c ->
-            (c.providerId to c.trackId) !in rejected && (c.isLossless || allowLossyFallback)
+            val key = c.providerId to c.trackId
+            key !in rejected && key !in attempted && (c.isLossless || allowLossyFallback)
         } ?: return null
+        attempted += (candidate.providerId to candidate.trackId)
         attempts++
         return candidate
     }
