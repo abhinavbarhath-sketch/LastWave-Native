@@ -83,6 +83,7 @@ fun BetterLyricsAmbientBackground(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
     palette: ArtworkPalette? = null,
+    renderOverlay: Boolean = true,
 ) {
     val motionEnabled = remember(isPlaying) {
         isPlaying && ValueAnimator.areAnimatorsEnabled()
@@ -140,18 +141,20 @@ fun BetterLyricsAmbientBackground(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        when (style) {
-            BetterLyricsAmbientStyle.RAINDROP -> RaindropOverlay(
-                motionEnabled = motionEnabled,
-                modifier = Modifier.fillMaxSize(),
-            )
+        if (renderOverlay) {
+            when (style) {
+                BetterLyricsAmbientStyle.RAINDROP -> RaindropOverlay(
+                    motionEnabled = motionEnabled,
+                    modifier = Modifier.fillMaxSize(),
+                )
 
-            BetterLyricsAmbientStyle.SNOW -> SnowOverlay(
-                motionEnabled = motionEnabled,
-                modifier = Modifier.fillMaxSize(),
-            )
+                BetterLyricsAmbientStyle.SNOW -> SnowOverlay(
+                    motionEnabled = motionEnabled,
+                    modifier = Modifier.fillMaxSize(),
+                )
 
-            else -> Unit
+                else -> Unit
+            }
         }
     }
 }

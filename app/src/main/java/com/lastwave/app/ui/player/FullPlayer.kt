@@ -1093,34 +1093,22 @@ internal fun FullPlayer(
             Box(Modifier.matchParentSize().liquidGlassSource(if (fullGlass) playerBackdrop else null)) {
             if (!mediaBackgroundVisible && carpeFxInPlayer) {
                 val isDark = com.lastwave.app.ui.theme.LocalIsDarkTheme.current
-                Box(Modifier.fillMaxSize()) {
-                    com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientBackground(
-                        style = carpeSettings.ambientStyle,
-                        albumArtModel = track.artworkUrl,
-                        colorScheme = MaterialTheme.colorScheme,
-                        isPlaying = state.isPlaying,
-                        modifier = Modifier.fillMaxSize(),
-                        palette = com.lastwave.app.ui.carpelines.lyrics.ArtworkPalette(
-                            dominant = ambientPrimary,
-                            vibrant = ambientPrimary,
-                            seed = ambientPrimary,
-                            isLight = !isDark,
-                        ),
-                    )
-                    if (carpeSettings.spectrumEnabled) {
-                        com.lastwave.app.ui.carpelines.effects.BetterLyricsSpectrumOverlay(
-                            frameFlow = com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.frame,
-                            style = carpeSettings.spectrumStyle,
-                            placement = carpeSettings.spectrumPlacement,
-                            barCount = carpeSettings.spectrumBarCount,
-                            opacity = carpeSettings.spectrumOpacity,
-                            glowEnabled = carpeSettings.spectrumGlowEnabled,
-                            breathingEnabled = carpeSettings.spectrumBreathingEnabled,
-                            color = ambientColor,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
+                com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientBackground(
+                    style = carpeSettings.ambientStyle,
+                    albumArtModel = track.artworkUrl,
+                    colorScheme = MaterialTheme.colorScheme,
+                    isPlaying = state.isPlaying,
+                    modifier = Modifier.fillMaxSize(),
+                    palette = com.lastwave.app.ui.carpelines.lyrics.ArtworkPalette(
+                        dominant = ambientPrimary,
+                        vibrant = ambientPrimary,
+                        seed = ambientPrimary,
+                        isLight = !isDark,
+                    ),
+                    // Overlays render above the full-bleed hero artwork & scrim below so they
+                    // appear on Now Playing too, not only on the Lyrics tab.
+                    renderOverlay = false,
+                )
             } else if (!mediaBackgroundVisible && !isMonetBg && !isMonetColorsBg && !isSolidBg) {
                 FluidArtworkBackground(
                     track = track,
@@ -1461,6 +1449,38 @@ internal fun FullPlayer(
                                     1f to heroBottomScrim.copy(alpha = 0.72f),
                                 )
                             )
+                    )
+                }
+            }
+
+            // CarpeLines overlays sit above full-bleed artwork/canvas/scrim (beneath controls)
+            // so shaders & FFT spectrum show on both Now Playing and Lyrics tabs.
+            if (carpeFxInPlayer) {
+                val overlayMotion = state.isPlaying && android.animation.ValueAnimator.areAnimatorsEnabled()
+                when (carpeSettings.ambientStyle) {
+                    com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientStyle.RAINDROP ->
+                        com.lastwave.app.ui.carpelines.effects.RaindropOverlay(
+                            motionEnabled = overlayMotion,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    com.lastwave.app.ui.carpelines.effects.BetterLyricsAmbientStyle.SNOW ->
+                        com.lastwave.app.ui.carpelines.effects.SnowOverlay(
+                            motionEnabled = overlayMotion,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    else -> Unit
+                }
+                if (carpeSettings.spectrumEnabled) {
+                    com.lastwave.app.ui.carpelines.effects.BetterLyricsSpectrumOverlay(
+                        frameFlow = com.lastwave.app.ui.carpelines.effects.CarpeLinesSpectrumEngine.frame,
+                        style = carpeSettings.spectrumStyle,
+                        placement = carpeSettings.spectrumPlacement,
+                        barCount = carpeSettings.spectrumBarCount,
+                        opacity = carpeSettings.spectrumOpacity,
+                        glowEnabled = carpeSettings.spectrumGlowEnabled,
+                        breathingEnabled = carpeSettings.spectrumBreathingEnabled,
+                        color = ambientColor,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
