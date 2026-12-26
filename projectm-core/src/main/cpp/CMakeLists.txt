@@ -48,41 +48,44 @@ if(NOT EXISTS ${PROJECTM_SOURCE}/CMakeLists.txt OR NOT EXISTS ${PROJECTM_SOURCE}
     message(FATAL_ERROR "projectM sources missing or incomplete at ${PROJECTM_SOURCE}")
 endif()
 
-# Apply johnneerdael/ProjectM-Android's 38 Android GLES 3.0 patches once under a lock.
+# Apply johnneerdael/ProjectM-Android's 38 Android GLES 3.0 patches.
+# Each ABI has its own _deps/projectm_source-src; run `git init` inside it so
+# `git apply` never walks up into the parent LastWave-Native/.git repository
+# (where .cxx/ is gitignored, which caused git apply to skip files).
 find_package(Git REQUIRED)
-set(PROJECTM_PATCH_LOCK ${MODULE_ROOT}/.cxx/projectm-patches.lock)
-file(MAKE_DIRECTORY ${MODULE_ROOT}/.cxx)
-file(LOCK ${PROJECTM_PATCH_LOCK} GUARD FILE RESULT_VARIABLE patch_lock TIMEOUT 600)
-if(NOT patch_lock EQUAL 0)
-    message(FATAL_ERROR "Could not lock projectM checkout for patching: ${patch_lock}")
+if(NOT EXISTS "${PROJECTM_SOURCE}/.git")
+    execute_process(COMMAND ${GIT_EXECUTABLE} init --quiet
+        WORKING_DIRECTORY ${PROJECTM_SOURCE} RESULT_VARIABLE init_rc)
+    if(NOT init_rc EQUAL 0)
+        message(FATAL_ERROR "git init failed in ${PROJECTM_SOURCE}")
+    endif()
 endif()
 
+set(PROJECTM_PATCH_MARKER "${PROJECTM_SOURCE}/.lastwave_patches_applied")
 file(GLOB PROJECTM_PATCHES CONFIGURE_DEPENDS ${MODULE_ROOT}/patches/*.patch)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PROJECTM_PATCHES})
 list(SORT PROJECTM_PATCHES)
-list(GET PROJECTM_PATCHES -1 PROJECTM_LAST_PATCH)
-execute_process(COMMAND ${GIT_EXECUTABLE} apply --reverse --check ${PROJECTM_LAST_PATCH}
-    WORKING_DIRECTORY ${PROJECTM_SOURCE} RESULT_VARIABLE series_applied OUTPUT_QUIET ERROR_QUIET)
-if(NOT series_applied EQUAL 0)
-    set(PROJECTM_PATCHES_NEWEST_FIRST ${PROJECTM_PATCHES})
-    list(REVERSE PROJECTM_PATCHES_NEWEST_FIRST)
-    foreach(patch IN LISTS PROJECTM_PATCHES_NEWEST_FIRST)
-        execute_process(COMMAND ${GIT_EXECUTABLE} apply --reverse --check ${patch}
-            WORKING_DIRECTORY ${PROJECTM_SOURCE} RESULT_VARIABLE applied OUTPUT_QUIET ERROR_QUIET)
-        if(applied EQUAL 0)
-            execute_process(COMMAND ${GIT_EXECUTABLE} apply --reverse ${patch} WORKING_DIRECTORY ${PROJECTM_SOURCE})
-        endif()
-    endforeach()
+
+if(NOT EXISTS "${PROJECTM_PATCH_MARKER}")
     foreach(patch IN LISTS PROJECTM_PATCHES)
-        execute_process(COMMAND ${GIT_EXECUTABLE} apply ${patch}
-            WORKING_DIRECTORY ${PROJECTM_SOURCE} RESULT_VARIABLE result)
+        execute_process(COMMAND ${GIT_EXECUTABLE} apply --whitespace=nowarn ${patch}
+            WORKING_DIRECTORY ${PROJECTM_SOURCE}
+            RESULT_VARIABLE result
+            ERROR_VARIABLE apply_err)
         if(NOT result EQUAL 0)
-            message(FATAL_ERROR "projectM patch failed to apply: ${patch}")
+            message(FATAL_ERROR "projectM patch failed (${result}): ${patch}\n${apply_err}")
         endif()
         message(STATUS "Applied projectM patch ${patch}")
     endforeach()
+    file(WRITE "${PROJECTM_PATCH_MARKER}" "ok\n")
 endif()
-file(LOCK ${PROJECTM_PATCH_LOCK} RELEASE)
+
+# Hard guard: fail fast if patched API declarations are missing.
+file(READ "${PROJECTM_SOURCE}/src/api/include/projectM-4/render_opengl.h" _pm_hdr)
+string(FIND "${_pm_hdr}" "projectm_opengl_set_line_reference_size" _pm_patched)
+if(_pm_patched EQUAL -1)
+    message(FATAL_ERROR "projectM patches did not update render_opengl.h in ${PROJECTM_SOURCE}")
+endif()
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(ENABLE_PLAYLIST OFF CACHE BOOL "" FORCE)
