@@ -23,25 +23,4 @@ object SleepTimerPolicy {
             TickResult(remainingMs = remaining, shouldStop = false)
         }
     }
-
-    data class TrackCountResult(
-        val remainingTracks: Int?,
-        val shouldStop: Boolean,
-    )
-
-    /**
-     * Decrements a track-count sleep timer when a track completes.
-     * Passing `null` or `<= 0` disables the counter cleanly.
-     */
-    fun onTrackFinished(remainingTracks: Int?): TrackCountResult {
-        if (remainingTracks == null || remainingTracks <= 0) {
-            return TrackCountResult(remainingTracks = null, shouldStop = false)
-        }
-        val next = remainingTracks - 1
-        return if (next <= 0) {
-            TrackCountResult(remainingTracks = null, shouldStop = true)
-        } else {
-            TrackCountResult(remainingTracks = next, shouldStop = false)
-        }
-    }
 }

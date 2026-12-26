@@ -583,22 +583,6 @@ class MusicPlayer @Inject constructor(
     private var tailPinnedSinceMs = 0L
     private var sleepTimerDeadlineMs: Long? = null
     private var sleepTimerStep = 0
-    private val _sleepTimerRemainingTracks = MutableStateFlow<Int?>(null)
-    val sleepTimerRemainingTracks: StateFlow<Int?> = _sleepTimerRemainingTracks.asStateFlow()
-    private val _abRepeatState = MutableStateFlow(com.lastwave.app.ui.player.LyricAbRepeatState())
-    val abRepeatState: StateFlow<com.lastwave.app.ui.player.LyricAbRepeatState> = _abRepeatState.asStateFlow()
-    private var lastObservedSleepTrackKey: String = ""
-
-    fun setSleepTimerTracks(count: Int?) {
-        _sleepTimerRemainingTracks.value = count?.takeIf { it > 0 }
-        lastObservedSleepTrackKey = _state.value.current?.let {
-            com.lastwave.app.data.waveform.WaveformPinStore.trackKey(it.videoId, it.title, it.artist)
-        }.orEmpty()
-    }
-
-    fun updateAbRepeat(next: com.lastwave.app.ui.player.LyricAbRepeatState) {
-        _abRepeatState.value = next
-    }
     @Volatile
     internal var crossfadeEnabled = false
     internal var logicalShuffleEnabled = false
@@ -2840,25 +2824,6 @@ class MusicPlayer @Inject constructor(
                     }
                     val sleepEval = SleepTimerPolicy.evaluate(sleepTimerDeadlineMs, SystemClock.elapsedRealtime())
                     val sleepRemaining = sleepEval.remainingMs
-                    // Persistent track-count sleep timer & A-B loop repeat across all screens.
-                    val activeTrack = _state.value.current
-                    val activeTrackKey = activeTrack?.let {
-                        com.lastwave.app.data.waveform.WaveformPinStore.trackKey(it.videoId, it.title, it.artist)
-                    }.orEmpty()
-                    if (lastObservedSleepTrackKey.isNotEmpty() && lastObservedSleepTrackKey != activeTrackKey) {
-                        val trkEval = SleepTimerPolicy.onTrackFinished(_sleepTimerRemainingTracks.value)
-                        _sleepTimerRemainingTracks.value = trkEval.remainingTracks
-                        if (trkEval.shouldStop) {
-                            pause()
-                        }
-                    }
-                    lastObservedSleepTrackKey = activeTrackKey
-                    if (_state.value.isPlaying && activeTrackKey.isNotEmpty()) {
-                        val loopTarget = _abRepeatState.value.seekTargetIfPastEnd(activeTrackKey, _state.value.positionMs)
-                        if (loopTarget != null) {
-                            seekTo(loopTarget)
-                        }
-                    }
                     if (sleepEval.shouldStop) {
                         sleepTimerDeadlineMs = null
                         sleepTimerStep = 0

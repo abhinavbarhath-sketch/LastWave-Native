@@ -129,31 +129,6 @@ fun SignalPathDialog(
                     )
                     VerdictPill(report = report)
                 }
-                // Roon-inspired color-coded signal quality tier bar
-                val (tierLabel, tierColor) = when {
-                    report.bitPerfect -> "Lossless" to Color(0xFFB46BFF)
-                    report.directToHal || (report.sourceBitDepth ?: 0) >= 24 -> "Enhanced" to Color(0xFF4FC3F7)
-                    !report.resamplingMismatch -> "High Quality" to Color(0xFF66BB6A)
-                    else -> "Low Quality" to Color(0xFFFFD54F)
-                }
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(tierColor),
-                    )
-                    Text(
-                        text = tierLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = tierColor,
-                    )
-                }
                 Text(
                     verdictText(report),
                     style = MaterialTheme.typography.bodySmall,

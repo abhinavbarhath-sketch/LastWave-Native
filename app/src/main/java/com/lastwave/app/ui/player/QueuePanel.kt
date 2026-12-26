@@ -481,24 +481,6 @@ internal fun QueuePanel(
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ) {
                 Row(Modifier.padding(horizontal = 4.dp)) {
-                    val queuePlayer = LocalMusicPlayer.current
-                    var showExtrasSheet by remember { mutableStateOf(false) }
-                    IconButton(
-                        onClick = hapticClick { showExtrasSheet = true },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.QueueMusic,
-                            contentDescription = "Saved queues & extras",
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    if (showExtrasSheet) {
-                        PlayerExtrasSheet(
-                            player = queuePlayer,
-                            onDismiss = { showExtrasSheet = false },
-                        )
-                    }
                     if (playerViewModel != null) {
                         IconButton(
                             onClick = hapticClick { showSaveQueueDialog = true },
