@@ -116,8 +116,10 @@ fun CanvasArtworkPlayer(
         val playbackListener = object : Player.Listener {
             override fun onVideoSizeChanged(size: VideoSize) {
                 val effectiveWidth = size.width * size.pixelWidthHeightRatio
-                val ratio = if (effectiveWidth.isFinite() && effectiveWidth > 0f && size.height > 0) {
-                    effectiveWidth / size.height
+                val effectiveHeight = size.height.toFloat()
+                val rotated = size.unappliedRotationDegrees % 180 != 0
+                val ratio = if (effectiveWidth.isFinite() && effectiveWidth > 0f && effectiveHeight > 0f) {
+                    if (rotated) effectiveHeight / effectiveWidth else effectiveWidth / effectiveHeight
                 } else {
                     0f
                 }
