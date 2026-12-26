@@ -1069,10 +1069,58 @@ internal fun FullPlayer(
                 }
             }
 
+            // Live sync to libprojectM (LGPL-2.1) + CarpeLines cards & floating lyrics (GPL-3.0).
+            val projectMState by com.lastwave.app.ui.projectm.ProjectMBridge.state.collectAsStateWithLifecycle()
+            LaunchedEffect(track.title, track.artist, track.artworkUrl, state.isPlaying, ambientPrimary) {
+                val primaryArgb = ambientPrimary?.toArgb()
+                val containerArgb = primaryArgb?.let {
+                    android.graphics.Color.argb(
+                        236,
+                        (android.graphics.Color.red(it) * 0.22f).toInt(),
+                        (android.graphics.Color.green(it) * 0.22f).toInt(),
+                        (android.graphics.Color.blue(it) * 0.22f).toInt(),
+                    )
+                }
+                com.lastwave.app.ui.projectm.ProjectMBridge.updateNowPlaying(
+                    title = track.title,
+                    artist = track.artist,
+                    album = "",
+                    artworkUrl = track.artworkUrl,
+                    isPlaying = state.isPlaying,
+                    albumPrimaryArgb = primaryArgb,
+                    albumContainerArgb = containerArgb,
+                )
+            }
+            LaunchedEffect(progressState, lyricsState, lyricsOffsetMs) {
+                val lines = (lyricsState as? LyricsUiState.Success)?.lines.orEmpty()
+                if (lines.isEmpty()) {
+                    com.lastwave.app.ui.projectm.ProjectMBridge.updateLyrics(emptyList(), "", "")
+                    return@LaunchedEffect
+                }
+                var lastIdx = -2
+                progressState.collect { progress ->
+                    val idx = activeLineIndex(lines, progress.positionMs + lyricsOffsetMs)
+                    if (idx != lastIdx) {
+                        lastIdx = idx
+                        com.lastwave.app.ui.projectm.ProjectMBridge.updateLyrics(
+                            lines = lines,
+                            activeLine = lines.getOrNull(idx)?.text.orEmpty(),
+                            secondaryLine = lines.getOrNull(idx + 1)?.text.orEmpty(),
+                        )
+                    }
+                }
+            }
+
             // Glass needs the artwork beneath the scrims to retain its colours.
             // Capture only backgrounds; controls and live video remain siblings.
             Box(Modifier.matchParentSize().liquidGlassSource(if (fullGlass) playerBackdrop else null)) {
-            if (!mediaBackgroundVisible && !isMonetBg && !isMonetColorsBg && !isSolidBg) {
+            if (!mediaBackgroundVisible && projectMState.enabledInPlayer) {
+                com.lastwave.app.ui.projectm.ProjectMVisualizerSurface(
+                    frameDivisor = projectMState.frameDivisor,
+                    sourceId = "projectm_player",
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (!mediaBackgroundVisible && !isMonetBg && !isMonetColorsBg && !isSolidBg) {
                 FluidArtworkBackground(
                     track = track,
                     // Full-screen artwork fades into this background; only the queue hides it.

@@ -508,6 +508,7 @@ fun SettingsScreen(
     onOpenDspChain: () -> Unit = {},
     onOpenStreamingExpansion: () -> Unit = {},
     onOpenExtraUiExpansion: () -> Unit = {},
+    onOpenProjectMStudio: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
 ) {
@@ -1156,6 +1157,17 @@ fun SettingsScreen(
                                 title = "Extra UI & Appearance",
                                 subtitle = "Opt-in widget, list, badge, row & chrome options",
                                 onClick = onOpenExtraUiExpansion,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "ProjectM + CarpeLines Studio",
+                                subtitle = "Real libprojectM ES 3.0 MilkDrop visualizer & CarpeLines lyrics cards/overlay",
+                                onClick = onOpenProjectMStudio,
                                 position = position,
                             )
                         }

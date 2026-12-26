@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
@@ -472,6 +474,30 @@
         <receiver
             android:name=".data.update.UpdateInstallReceiver"
             android:exported="false" />
+
+        <!-- Real libprojectM OpenGL ES 3.0 Live Wallpaper (LGPL-2.1) -->
+        <service
+            android:name=".ui.projectm.ProjectMWallpaperService"
+            android:exported="true"
+            android:label="ProjectM MilkDrop Wallpaper"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/projectm_wallpaper" />
+        </service>
+
+        <!-- Real CarpeLines Floating Lyrics Overlay (GPL-3.0) -->
+        <service
+            android:name=".ui.carpelines.floatinglyrics.LastWaveFloatingLyricsService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating synced lyrics overlay requested by the user" />
+        </service>
 
         <!-- Retained for the Playlist module's M3U export (SAF/legacy write) -->
         <provider
