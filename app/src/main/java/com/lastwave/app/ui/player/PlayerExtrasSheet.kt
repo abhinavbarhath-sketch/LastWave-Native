@@ -55,7 +55,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lastwave.app.data.waveform.WaveformPinStore
 import com.lastwave.app.playback.MultiQueueStore
 import com.lastwave.app.playback.MusicPlayer
-import com.lastwave.app.playback.SleepTimerPolicy
 import com.lastwave.app.ui.common.GroupGap
 import com.lastwave.app.ui.common.GroupPosition
 import com.lastwave.app.ui.common.groupShape
@@ -93,39 +92,16 @@ fun PlayerExtrasSheet(
     val allPins by WaveformPinStore.pins.collectAsStateWithLifecycle()
     val trackPins = allPins[trackKey].orEmpty()
     val savedQueues by MultiQueueStore.slots.collectAsStateWithLifecycle()
+    val abRepeat by player.abRepeatState.collectAsStateWithLifecycle()
+    val remainingTracksTimer by player.sleepTimerRemainingTracks.collectAsStateWithLifecycle()
 
     var queueDraftName by remember { mutableStateOf("") }
     var showCassette by remember { mutableStateOf(false) }
-    var abRepeat by remember { mutableStateOf(LyricAbRepeatState()) }
-    var remainingTracksTimer by remember { mutableStateOf<Int?>(null) }
-    var lastObservedTrackKey by remember { mutableStateOf(trackKey) }
     var statusText by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(context) {
         WaveformPinStore.ensureLoaded(context)
         MultiQueueStore.ensureLoaded(context)
-    }
-
-    // Track-count sleep timer progression while this sheet is active.
-    LaunchedEffect(trackKey) {
-        if (lastObservedTrackKey.isNotBlank() && lastObservedTrackKey != trackKey) {
-            val res = SleepTimerPolicy.onTrackFinished(remainingTracksTimer)
-            remainingTracksTimer = res.remainingTracks
-            if (res.shouldStop) {
-                player.pause()
-                statusText = "Sleep timer paused playback"
-            }
-        }
-        lastObservedTrackKey = trackKey
-    }
-
-    // Enforce A-B loop while playing.
-    LaunchedEffect(abRepeat, progress.positionMs, state.isPlaying, trackKey) {
-        if (!state.isPlaying) return@LaunchedEffect
-        val target = abRepeat.seekTargetIfPastEnd(trackKey, progress.positionMs)
-        if (target != null) {
-            player.seekTo(target)
-        }
     }
 
     ModalBottomSheet(
@@ -222,14 +198,14 @@ fun PlayerExtrasSheet(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = { abRepeat = abRepeat.withStart(trackKey, progress.positionMs) },
+                        onClick = { player.updateAbRepeat(abRepeat.withStart(trackKey, progress.positionMs)) },
                         modifier = Modifier.weight(1f),
                     ) { Text("Set A") }
                     OutlinedButton(
-                        onClick = { abRepeat = abRepeat.withEnd(trackKey, progress.positionMs) },
+                        onClick = { player.updateAbRepeat(abRepeat.withEnd(trackKey, progress.positionMs)) },
                         modifier = Modifier.weight(1f),
                     ) { Text("Set B") }
-                    TextButton(onClick = { abRepeat = LyricAbRepeatState() }) {
+                    TextButton(onClick = { player.updateAbRepeat(LyricAbRepeatState()) }) {
                         Text("Clear")
                     }
                 }
@@ -246,14 +222,14 @@ fun PlayerExtrasSheet(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = remainingTracksTimer == null,
-                        onClick = { remainingTracksTimer = null },
+                        onClick = { player.setSleepTimerTracks(null) },
                         label = { Text("Off") },
                     )
                     TRACK_TIMER_OPTIONS.forEach { count ->
                         FilterChip(
                             selected = remainingTracksTimer == count,
                             onClick = {
-                                remainingTracksTimer = count
+                                player.setSleepTimerTracks(count)
                                 statusText = "Sleep timer set for $count track${if (count == 1) "" else "s"}"
                             },
                             label = { Text("$count") },
