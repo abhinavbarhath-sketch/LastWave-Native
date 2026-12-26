@@ -1069,10 +1069,57 @@ internal fun FullPlayer(
                 }
             }
 
+            // Live VoxelWall + VoxelVerse sync (backdrop swap, album accent & floating lyrics).
+            val voxelState by com.lastwave.app.ui.player.voxel.VoxelStudioStore.state.collectAsStateWithLifecycle()
+            LaunchedEffect(track.title, track.artist, state.isPlaying, ambientPrimary) {
+                com.lastwave.app.ui.player.voxel.VoxelStudioStore.updateNowPlaying(
+                    title = track.title,
+                    artist = track.artist,
+                    isPlaying = state.isPlaying,
+                    albumAccentArgb = ambientPrimary?.toArgb(),
+                )
+            }
+            LaunchedEffect(progressState, lyricsState, lyricsOffsetMs, voxelState.importedLines, voxelState.trackKey, voxelState.trackTimings) {
+                val lines = voxelState.importedLines.ifEmpty {
+                    (lyricsState as? LyricsUiState.Success)?.lines.orEmpty()
+                }
+                if (lines.isEmpty()) {
+                    com.lastwave.app.ui.player.voxel.VoxelStudioStore.updateLiveLyrics("", "", "")
+                    return@LaunchedEffect
+                }
+                val perTrackOffset = voxelState.activeTrackTiming.offsetMs
+                val wordSpeed = voxelState.activeTrackTiming.wordSpeed.coerceIn(0.5f, 2.0f)
+                progressState.collect { progress ->
+                    val effectivePosMs = progress.positionMs + lyricsOffsetMs + perTrackOffset
+                    val idx = activeLineIndex(lines, effectivePosMs)
+                    val cur = lines.getOrNull(idx)
+                    val nextLine = lines.getOrNull(idx + 1)
+                    val lineDur = cur?.durationMs?.takeIf { it > 0L }
+                        ?: nextLine?.let { (it.timeMs - (cur?.timeMs ?: 0L)).coerceAtLeast(1_000L) }
+                        ?: 4_000L
+                    val rawFrac = if (cur != null) ((effectivePosMs - cur.timeMs).toFloat() / lineDur.toFloat()) else 0f
+                    val progressFrac = (rawFrac * wordSpeed).coerceIn(0f, 1f)
+                    com.lastwave.app.ui.player.voxel.VoxelStudioStore.updateLiveLyrics(
+                        previous = lines.getOrNull(idx - 1)?.text.orEmpty(),
+                        current = cur?.text.orEmpty(),
+                        next = nextLine?.text.orEmpty(),
+                        lineProgress = progressFrac,
+                        positionMs = effectivePosMs,
+                        words = cur?.syllables.orEmpty(),
+                    )
+                }
+            }
+
             // Glass needs the artwork beneath the scrims to retain its colours.
             // Capture only backgrounds; controls and live video remain siblings.
             Box(Modifier.matchParentSize().liquidGlassSource(if (fullGlass) playerBackdrop else null)) {
-            if (!mediaBackgroundVisible && !isMonetBg && !isMonetColorsBg && !isSolidBg) {
+            if (!mediaBackgroundVisible && voxelState.enabledInPlayer) {
+                com.lastwave.app.ui.player.voxel.VoxelWallBackdrop(
+                    state = voxelState,
+                    isPlaying = state.isPlaying && currentTab != FullPlayerTab.QUEUE,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (!mediaBackgroundVisible && !isMonetBg && !isMonetColorsBg && !isSolidBg) {
                 FluidArtworkBackground(
                     track = track,
                     // Full-screen artwork fades into this background; only the queue hides it.

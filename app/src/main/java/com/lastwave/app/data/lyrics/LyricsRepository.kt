@@ -409,9 +409,22 @@ class LyricsRepository @Inject constructor(
         // User-chosen provider order: tried first, automatic fallback to the
         // rest when it returns nothing. Part of the cache key so switching
         // providers never serves the previous provider's result.
-        val defaultPref = runCatching {
+        val settingsPref = runCatching {
             settingsPreferences.settings.first().lyricsProvider
         }.getOrDefault(com.lastwave.app.data.local.LyricsProvider.AUTO)
+        val voxelNetworkPref = when (com.lastwave.app.ui.player.voxel.VoxelStudioStore.state.value.lyricsNetwork) {
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.AUTO -> null
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.LRCLIB -> com.lastwave.app.data.local.LyricsProvider.LRCLIB
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.BETTER_LYRICS -> com.lastwave.app.data.local.LyricsProvider.BETTER_LYRICS
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.APPLE_MUSIC -> com.lastwave.app.data.local.LyricsProvider.APPLE_MUSIC
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.SPOTIFY -> com.lastwave.app.data.local.LyricsProvider.SPOTIFY
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.LYRICS_PLUS -> com.lastwave.app.data.local.LyricsProvider.LYRICS_PLUS
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.NETEASE -> com.lastwave.app.data.local.LyricsProvider.NETEASE
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.KUGOU -> com.lastwave.app.data.local.LyricsProvider.KUGOU
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.GENIUS -> com.lastwave.app.data.local.LyricsProvider.GENIUS
+            com.lastwave.app.ui.player.voxel.VoxelLyricsNetwork.YOUTUBE -> com.lastwave.app.data.local.LyricsProvider.YOUTUBE_MUSIC
+        }
+        val defaultPref = voxelNetworkPref ?: settingsPref
         val preferred = if (excludedProviders.contains(defaultPref)) com.lastwave.app.data.local.LyricsProvider.AUTO else defaultPref
         val effectiveVideoId = videoId?.trim()?.takeIf { it.isNotBlank() }
         val excludedKey = excludedProviders.map { it.id }.sorted().joinToString(",")

@@ -508,6 +508,7 @@ fun SettingsScreen(
     onOpenDspChain: () -> Unit = {},
     onOpenStreamingExpansion: () -> Unit = {},
     onOpenExtraUiExpansion: () -> Unit = {},
+    onOpenVoxelStudio: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
 ) {
@@ -1156,6 +1157,17 @@ fun SettingsScreen(
                                 title = "Extra UI & Appearance",
                                 subtitle = "Opt-in widget, list, badge, row & chrome options",
                                 onClick = onOpenExtraUiExpansion,
+                                position = position,
+                            )
+                        }
+                        add { position ->
+                            SettingsActionCard(
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "VoxelWall + VoxelVerse",
+                                subtitle = "Live 3D scenes, animated lyrics, overlay, wallpaper & MP4 export",
+                                onClick = onOpenVoxelStudio,
                                 position = position,
                             )
                         }

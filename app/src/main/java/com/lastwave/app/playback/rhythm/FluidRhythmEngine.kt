@@ -21,6 +21,23 @@ object FluidRhythmEngine : HapticPulseListener {
     var currentRhythmValue: Float = 0f
         private set
 
+    // Multi-band envelopes consumed by VoxelWall scenes alongside currentRhythmValue.
+    @Volatile
+    var bassEnergy: Float = 0f
+        private set
+
+    @Volatile
+    var vocalEnergy: Float = 0f
+        private set
+
+    @Volatile
+    var kickPulse: Float = 0f
+        private set
+
+    @Volatile
+    var overallEnergy: Float = 0f
+        private set
+
     private val activeSources = java.util.Collections.synchronizedSet(HashSet<String>())
 
     @Volatile
@@ -49,6 +66,9 @@ object FluidRhythmEngine : HapticPulseListener {
     // level) until they are audible.
     private val pendingLevels = ArrayDeque<Pair<Long, Float>>()
     private var target = 0f
+    private var targetBass = 0f
+    private var targetVocal = 0f
+    private var targetKick = 0f
 
     override fun onHapticPulse(
         bassEnergy: Float,
@@ -56,13 +76,24 @@ object FluidRhythmEngine : HapticPulseListener {
         isKick: Boolean,
         isSharpTransient: Boolean,
         leadTimeMs: Long,
-    ) = Unit
+    ) {
+        targetBass = bassEnergy.coerceIn(0f, 1f)
+        targetVocal = vocalEnergy.coerceIn(0f, 1f)
+        if (isKick || isSharpTransient) {
+            targetKick = if (isKick) 1f else max(targetKick, 0.7f)
+        }
+    }
 
     override fun onRhythmLevel(level: Float, leadTimeMs: Long) {
         synchronized(pendingLevels) { pendingLevels.addLast(SystemClock.uptimeMillis() + leadTimeMs to level) }
     }
 
-    override fun onAnalysisFlushed() = synchronized(pendingLevels) { pendingLevels.clear() }
+    override fun onAnalysisFlushed() = synchronized(pendingLevels) {
+        pendingLevels.clear()
+        targetBass = 0f
+        targetVocal = 0f
+        targetKick = 0f
+    }
 
     /** Advanced every animation frame by the UI. */
     fun tick(dtSeconds: Float, isPlaying: Boolean): Float {
@@ -82,8 +113,14 @@ object FluidRhythmEngine : HapticPulseListener {
             }
         }
         val tau = if (target > currentRhythmValue) ATTACK_MS else RELEASE_MS
-        currentRhythmValue = (currentRhythmValue + (target - currentRhythmValue) * (1f - exp(-dtMs / tau)))
+        val step = 1f - exp(-dtMs / tau)
+        currentRhythmValue = (currentRhythmValue + (target - currentRhythmValue) * step)
             .coerceIn(0f, 1f)
+        bassEnergy = (bassEnergy + (targetBass - bassEnergy) * step).coerceIn(0f, 1f)
+        vocalEnergy = (vocalEnergy + (targetVocal - vocalEnergy) * step).coerceIn(0f, 1f)
+        kickPulse = (kickPulse + (targetKick - kickPulse) * (1f - exp(-dtMs / 110f))).coerceIn(0f, 1f)
+        targetKick *= exp(-dtMs / 95f)
+        overallEnergy = max(currentRhythmValue, (bassEnergy * 0.65f + vocalEnergy * 0.35f)).coerceIn(0f, 1f)
         return currentRhythmValue
     }
 }

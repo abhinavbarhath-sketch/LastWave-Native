@@ -359,7 +359,7 @@ private val restoredMotionRoutes = setOf(
     Screen.Downloads.route, Screen.ProviderModules.route, Screen.HomeSections.route,
     Screen.ExcludedSongs.route, Screen.YouTubeImport.route, Screen.YouTubeLogin.route,
     Screen.SpotifyLogin.route, Screen.SpotifyTokenImport.route, Screen.ExternalPlaylistImport.route,
-    Screen.StreamingExpansion.route, Screen.ExtraUiExpansion.route, Screen.NetworkDiagnostics.route,
+    Screen.StreamingExpansion.route, Screen.ExtraUiExpansion.route, Screen.VoxelStudio.route, Screen.NetworkDiagnostics.route,
 )
 
 /** Shared top bar for the opt-in expansion pages. */
@@ -530,6 +530,7 @@ private fun RootNavHost(
                     onOpenDspChain = { navController.navigate(Screen.DspChain.route) },
                     onOpenStreamingExpansion = { navController.navigate(Screen.StreamingExpansion.route) },
                     onOpenExtraUiExpansion = { navController.navigate(Screen.ExtraUiExpansion.route) },
+                    onOpenVoxelStudio = { navController.navigate(Screen.VoxelStudio.route) },
                 )
             }
         }
@@ -599,6 +600,17 @@ private fun RootNavHost(
                         onCopyWidgetStyleJson = vm::copyWidgetStyleJson,
                         onPasteWidgetStyleJson = vm::pasteWidgetStyleJson,
                         onResetDefaults = vm::resetExtraUiDefaults,
+                        modifier = Modifier.padding(padding),
+                    )
+                }
+            }
+        }
+
+        composable(Screen.VoxelStudio.route) { backStackEntry ->
+            val onBack: () -> Unit = { navController.safePopBackStack(backStackEntry) }
+            PredictiveBackScreen(onBack = onBack) {
+                Scaffold(topBar = { ExpansionTopBar("VoxelWall + VoxelVerse", onBack) }) { padding ->
+                    com.lastwave.app.ui.player.voxel.VoxelStudioScreen(
                         modifier = Modifier.padding(padding),
                     )
                 }

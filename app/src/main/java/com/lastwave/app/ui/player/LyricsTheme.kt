@@ -17,7 +17,30 @@ enum class LyricsStyle(val id: String, val displayName: String) {
     FLOW("flow", "Flow"),
     HALO("halo", "Halo"),
     SPRING_ELASTIC("spring_elastic", "Elastic Spring"),
-    SILK_GLIDE("silk_glide", "Silk Glide");
+    SILK_GLIDE("silk_glide", "Silk Glide"),
+    HIGHLIGHTER("highlighter", "Highlighter (VoxelVerse)"),
+    STORYBOARD("storyboard", "Storyboard (VoxelVerse)"),
+    TYPEWRITER("typewriter", "Typewriter (VoxelVerse)"),
+    MINIMAL_FLOAT("minimal_float", "Minimal Float (VoxelVerse)"),
+    FILMSTRIP("filmstrip", "Filmstrip (VoxelVerse)"),
+    MONOLITH("monolith", "Monolith (VoxelVerse)"),
+    ELASTIC_TYPE("elastic_type", "Elastic Type (VoxelVerse)"),
+    BOLD_CLUSTER("bold_cluster", "Bold Cluster (VoxelVerse)"),
+    WAVE_RIBBON("wave_ribbon", "Wave Ribbon (VoxelVerse)"),
+    PULSE_BANNER("pulse_banner", "Pulse Banner (VoxelVerse)"),
+    ECHO_CHAMBER("echo_chamber", "Echo Chamber (VoxelVerse)"),
+    LAYERED_ECHO("layered_echo", "Layered Echo (VoxelVerse)"),
+    KINETIC_GRID("kinetic_grid", "Kinetic Grid (VoxelVerse)"),
+    SPLIT_HORIZON("split_horizon", "Split Horizon (VoxelVerse)"),
+    PRISM_STACK("prism_stack", "Prism Stack (VoxelVerse)"),
+    GLASS_CAPTION("glass_caption", "Glass Caption (VoxelVerse)"),
+    VINYL_SPIN("vinyl_spin", "Vinyl Spin (VoxelVerse)"),
+    IRIS("iris", "Iris (VoxelVerse)"),
+    CONSTELLATION("constellation", "Constellation (VoxelVerse)"),
+    NEON_RIBBON("neon_ribbon", "Neon Ribbon (VoxelVerse)"),
+    SPOTLIGHT("spotlight", "Spotlight (VoxelVerse)"),
+    HORIZON_GLOW("horizon_glow", "Horizon Glow (VoxelVerse)"),
+    AURORA_SCRIPT("aurora_script", "Aurora Script (VoxelVerse)");
 
     companion object {
         fun fromId(id: String?): LyricsStyle =
@@ -332,6 +355,250 @@ fun LyricsStyle.toThemeSpec(): LyricsThemeSpec = when (this) {
         previousBlurDurationMs = 250,
         transitionDelayMs = 0,
         transitionEasing = FastOutSlowInEasing,
+    )
+
+    LyricsStyle.HIGHLIGHTER -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.44f,
+        futureLineAlpha = 0.42f,
+        futureAlphaFalloff = listOf(0.42f, 0.30f, 0.20f),
+        activeLineScale = 1.04f,
+        inactiveScaleFalloff = listOf(0.94f, 0.90f, 0.86f),
+        activeFontWeight = FontWeight.ExtraBold,
+        inactiveFontWeight = FontWeight.Medium,
+        glowActiveWord = true,
+        useAccentForWordGlow = true,
+        activeWordGlowAlpha = 0.85f,
+        activeLineGlowRadiusPx = 20f,
+        activeLineProgressFill = true,
+        transitionDurationMs = 360,
+    )
+
+    LyricsStyle.STORYBOARD -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.26f,
+        futureLineAlpha = 0.32f,
+        futureAlphaFalloff = listOf(0.32f, 0.18f, 0.10f),
+        blurPreviousLines = true,
+        blurRadiusPx = 8f,
+        activeLineScale = 1.0f,
+        inactiveScaleFalloff = listOf(0.90f, 0.86f, 0.82f),
+        activeFontWeight = FontWeight.SemiBold,
+        inactiveFontWeight = FontWeight.Normal,
+        letterSpacing = 0.6.sp,
+        lineHeightMultiplier = 1.30f,
+        transitionDurationMs = 460,
+    )
+
+    LyricsStyle.IRIS -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.30f,
+        futureLineAlpha = 0.34f,
+        futureAlphaFalloff = listOf(0.34f, 0.22f, 0.14f),
+        blurPreviousLines = true,
+        blurRadiusPx = 10f,
+        blurFutureLines = true,
+        futureBlurFalloffPx = listOf(3f, 6f, 9f),
+        activeLineScale = 1.05f,
+        fontSizeMultiplier = 1.04f,
+        romanizedFontStyle = FontStyle.Italic,
+        glowActiveWord = true,
+        useAccentForWordGlow = true,
+        activeLineGlowRadiusPx = 24f,
+        transitionDurationMs = 520,
+    )
+
+    LyricsStyle.CONSTELLATION -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.22f,
+        futureLineAlpha = 0.28f,
+        futureAlphaFalloff = listOf(0.28f, 0.18f, 0.12f),
+        activeLineScale = 1.02f,
+        activeFontWeight = FontWeight.Bold,
+        inactiveFontWeight = FontWeight.Light,
+        letterSpacing = 1.6.sp,
+        lineHeightMultiplier = 1.42f,
+        glowActiveWord = true,
+        useAccentForWordGlow = true,
+        activeWordGlowAlpha = 0.90f,
+        activeLineGlowRadiusPx = 22f,
+        wordGlideEffect = true,
+        transitionDurationMs = 540,
+    )
+
+    LyricsStyle.TYPEWRITER -> LyricsThemeSpec(
+        fontFamily = FontFamily.Monospace,
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.36f,
+        futureLineAlpha = 0.30f,
+        activeLineProgressFill = true,
+        transitionDurationMs = 260,
+    )
+
+    LyricsStyle.MINIMAL_FLOAT -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.24f,
+        futureLineAlpha = 0.24f,
+        activeFontWeight = FontWeight.Medium,
+        inactiveFontWeight = FontWeight.Light,
+        transitionDurationMs = 500,
+    )
+
+    LyricsStyle.FILMSTRIP -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.32f,
+        futureLineAlpha = 0.32f,
+        blurPreviousLines = true,
+        blurRadiusPx = 6f,
+        letterSpacing = 0.5.sp,
+        transitionDurationMs = 420,
+    )
+
+    LyricsStyle.MONOLITH -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.25f,
+        futureLineAlpha = 0.28f,
+        activeLineScale = 1.08f,
+        activeFontWeight = FontWeight.Black,
+        inactiveFontWeight = FontWeight.SemiBold,
+        fontSizeMultiplier = 1.08f,
+        transitionDurationMs = 340,
+    )
+
+    LyricsStyle.ELASTIC_TYPE -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        activeLineScale = 1.08f,
+        useSpringForScale = true,
+        wordLiftEffect = true,
+        glowActiveWord = true,
+        useAccentForWordGlow = true,
+        transitionDurationMs = 380,
+    )
+
+    LyricsStyle.BOLD_CLUSTER -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        activeLineScale = 1.06f,
+        activeFontWeight = FontWeight.ExtraBold,
+        inactiveFontWeight = FontWeight.Medium,
+        lineHeightMultiplier = 1.18f,
+        transitionDurationMs = 320,
+    )
+
+    LyricsStyle.WAVE_RIBBON -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        wordWobbleEffect = true,
+        glowActiveWord = true,
+        activeLineGlowRadiusPx = 16f,
+        transitionDurationMs = 420,
+    )
+
+    LyricsStyle.PULSE_BANNER -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        activeLineProgressFill = true,
+        glowActiveWord = true,
+        useAccentForWordGlow = true,
+        transitionDurationMs = 340,
+    )
+
+    LyricsStyle.ECHO_CHAMBER -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.48f,
+        futureLineAlpha = 0.34f,
+        blurPreviousLines = true,
+        blurRadiusPx = 12f,
+        transitionDurationMs = 560,
+    )
+
+    LyricsStyle.LAYERED_ECHO -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        glowActiveWord = true,
+        activeLineGlowRadiusPx = 24f,
+        wordWobbleEffect = true,
+        transitionDurationMs = 380,
+    )
+
+    LyricsStyle.KINETIC_GRID -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        fontFamily = FontFamily.Monospace,
+        activeFontWeight = FontWeight.Bold,
+        letterSpacing = 0.8.sp,
+        transitionDurationMs = 300,
+    )
+
+    LyricsStyle.SPLIT_HORIZON -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.30f,
+        futureLineAlpha = 0.38f,
+        tintNextLineWithAccent = true,
+        transitionDurationMs = 420,
+    )
+
+    LyricsStyle.PRISM_STACK -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        activeLineScale = 1.04f,
+        glowActiveWord = true,
+        useAccentForWordGlow = true,
+        wordLiftEffect = true,
+        transitionDurationMs = 400,
+    )
+
+    LyricsStyle.GLASS_CAPTION -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.34f,
+        futureLineAlpha = 0.34f,
+        blurPreviousLines = true,
+        blurRadiusPx = 8f,
+        romanizedBackgroundAlpha = 0.25f,
+        transitionDurationMs = 440,
+    )
+
+    LyricsStyle.VINYL_SPIN -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        fontFamily = FontFamily.Serif,
+        activeFontWeight = FontWeight.Bold,
+        wordGlideEffect = true,
+        transitionDurationMs = 480,
+    )
+
+    LyricsStyle.NEON_RIBBON -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        activeLineProgressFill = true,
+        glowActiveWord = true,
+        useAccentForWordGlow = true,
+        activeLineGlowRadiusPx = 22f,
+        transitionDurationMs = 360,
+    )
+
+    LyricsStyle.SPOTLIGHT -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        previousLineAlpha = 0.16f,
+        futureLineAlpha = 0.18f,
+        blurPreviousLines = true,
+        blurFutureLines = true,
+        blurRadiusPx = 10f,
+        futureBlurFalloffPx = listOf(4f, 8f, 12f),
+        glowActiveWord = true,
+        activeLineGlowRadiusPx = 26f,
+        transitionDurationMs = 480,
+    )
+
+    LyricsStyle.HORIZON_GLOW -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        glowActiveWord = true,
+        useAccentForWordGlow = true,
+        activeWordGlowAlpha = 0.80f,
+        transitionDurationMs = 500,
+    )
+
+    LyricsStyle.AURORA_SCRIPT -> LyricsThemeSpec(
+        activeLineAlpha = 1.0f,
+        fontFamily = FontFamily.Cursive,
+        romanizedFontStyle = FontStyle.Italic,
+        fontSizeMultiplier = 1.12f,
+        glowActiveWord = true,
+        useAccentForWordGlow = true,
+        wordGlideEffect = true,
+        transitionDurationMs = 560,
     )
 
 }

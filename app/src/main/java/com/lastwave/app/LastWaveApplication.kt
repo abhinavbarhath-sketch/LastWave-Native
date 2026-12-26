@@ -79,6 +79,7 @@ class LastWaveApplication : Application(), ImageLoaderFactory {
         // inside keeps it in sync with DataStore afterwards.
         runCatching { appLocaleManager.get().start() }
         runCatching { com.lastwave.app.playback.PlaybackDiagnostics.install(this) }
+        runCatching { com.lastwave.app.ui.player.voxel.VoxelStudioStore.init(this) }
         runCatching { com.lastwave.app.data.music.potoken.BotGuardTokenGenerator.initialize(this) }
         // Both touch disk or build heavy statics (SimpleCache scans its directory and opens
         // SQLite; LyricsTranslation's initialiser compiles ICU regexes), so they stay off the
