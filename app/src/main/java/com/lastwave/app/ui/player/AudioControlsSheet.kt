@@ -383,6 +383,7 @@ internal fun AudioControlsSheet(
     var auditionUp by remember { mutableStateOf(false) }
     var auditionVerdict by remember { mutableStateOf("") }
     var showProfilesDialog by remember { mutableStateOf(false) }
+    var showPlayerExtrasSheet by remember { mutableStateOf(false) }
     var testToneMode by remember { mutableIntStateOf(0) }
     var dspPanelTab by remember { mutableStateOf(0) }
     var spectrumBands by remember { mutableStateOf(FloatArray(com.lastwave.app.playback.NativeAudioEngine.SPECTRUM_BAND_COUNT)) }
@@ -874,6 +875,55 @@ internal fun AudioControlsSheet(
                         player.setMasteringConfig(next)
                     },
                     onDismiss = { showMasteringSheet = false },
+                )
+            }
+
+            // Player Extras hub: Cassette Screensaver, Waveform Pins, A-B Repeat, Track Sleep Timer & Multi-Queue
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showPlayerExtrasSheet = true },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Player Extras",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Cassette tape, waveform pins, A-B loop & saved queues",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = "Open",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (showPlayerExtrasSheet) {
+                PlayerExtrasSheet(
+                    player = player,
+                    onDismiss = { showPlayerExtrasSheet = false },
                 )
             }
 
