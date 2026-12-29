@@ -860,6 +860,19 @@ fun PlayerHost(
                     .align(Alignment.BottomCenter)
                     .zIndex(100f),
             )
+
+            // App-wide NetherFlow song-synced corner & edge lighting (pass-through visual layer).
+            val edgeLightSettings = com.lastwave.app.ui.edgelight.rememberEdgeLightingSettings()
+            if (edgeLightSettings.enabled && edgeLightSettings.scope == com.lastwave.app.ui.edgelight.EdgeLightScope.APP_WIDE) {
+                val busArtworkColor by com.lastwave.app.ui.edgelight.EdgeLightingPaletteBus.primaryColor.collectAsStateWithLifecycle()
+                com.lastwave.app.ui.edgelight.NetherFlowEdgeOverlay(
+                    settings = edgeLightSettings,
+                    isPlaying = state.isPlaying,
+                    primaryColor = busArtworkColor ?: MaterialTheme.colorScheme.primary,
+                    sourceId = "app_wide_edge",
+                    modifier = Modifier.fillMaxSize().zIndex(99f),
+                )
+            }
         }
     }
     }

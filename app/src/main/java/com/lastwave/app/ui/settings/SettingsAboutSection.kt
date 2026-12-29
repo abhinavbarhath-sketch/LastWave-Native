@@ -748,6 +748,22 @@ internal fun AboutCard(
                     }
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Edge lighting based on NetherFlow by Volodya.rua (GPL-3.0)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .clip(ExpressivePillShape)
+                    .clickable {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/volodya-rua/NetherFlow"))
+                        if (!startActivitySafely(context, intent)) {
+                            android.widget.Toast.makeText(context, context.getString(R.string.toast_no_browser_plain), android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
         }
     }
 }

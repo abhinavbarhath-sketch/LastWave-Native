@@ -506,6 +506,7 @@ fun SettingsScreen(
     onOpenSoundQuality: () -> Unit = {},
     onOpenStreamingExpansion: () -> Unit = {},
     onOpenProjectMStudio: () -> Unit = {},
+    onOpenEdgeLighting: () -> Unit = {},
     onOpenOssExtras: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     jamViewModel: LastWaveJamViewModel = hiltViewModel(),
@@ -1909,7 +1910,7 @@ fun SettingsScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SectionLabel(stringResource(R.string.settings_section_accent))
-                                SettingsGroup(rowCount = 3) { index, position ->
+                                SettingsGroup(rowCount = 4) { index, position ->
                                     when (index) {
                                         0 -> SettingsActionCard(
                                             icon = Icons.Rounded.ColorLens,
@@ -1922,6 +1923,15 @@ fun SettingsScreen(
                                             isHighlighted = highlightedSettingId == "appearance.accent_preset",
                                         )
                                         1 -> SettingsActionCard(
+                                            icon = Icons.Rounded.BlurOn,
+                                            iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            title = "Edge Lighting",
+                                            subtitle = "NetherFlow song-synced corner rim, comet trace & 8 ambient looks",
+                                            onClick = onOpenEdgeLighting,
+                                            position = position,
+                                        )
+                                        2 -> SettingsActionCard(
                                             icon = Icons.Rounded.AutoAwesome,
                                             iconContainer = MaterialTheme.colorScheme.tertiaryContainer,
                                             iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1930,7 +1940,7 @@ fun SettingsScreen(
                                             onClick = onOpenProjectMStudio,
                                             position = position,
                                         )
-                                        2 -> SettingsActionCard(
+                                        3 -> SettingsActionCard(
                                             icon = Icons.Rounded.Tune,
                                             iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                                             iconTint = MaterialTheme.colorScheme.onSecondaryContainer,

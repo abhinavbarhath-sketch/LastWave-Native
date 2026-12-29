@@ -711,6 +711,9 @@ internal fun FullPlayer(
         animationSpec = tween(700),
         label = "playerAmbientColor",
     )
+    LaunchedEffect(ambientPrimary) {
+        com.lastwave.app.ui.edgelight.EdgeLightingPaletteBus.publishArtworkPrimary(ambientPrimary)
+    }
 
     val isSolidBg = nowPlayingBackgroundStyle == NowPlayingBackgroundStyle.SOLID
     val isMonetColorsBg = nowPlayingBackgroundStyle == NowPlayingBackgroundStyle.MONET_COLORS
@@ -1503,6 +1506,18 @@ internal fun FullPlayer(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+            }
+
+            val edgeLightSettings = com.lastwave.app.ui.edgelight.rememberEdgeLightingSettings()
+            if (edgeLightSettings.enabled && edgeLightSettings.scope == com.lastwave.app.ui.edgelight.EdgeLightScope.PLAYER_ONLY) {
+                com.lastwave.app.ui.edgelight.NetherFlowEdgeOverlay(
+                    settings = edgeLightSettings,
+                    isPlaying = state.isPlaying,
+                    primaryColor = ambientColor,
+                    sourceId = "full_player_edge",
+                    inLyrics = isLyricsTab,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             // Player Lyrics puts white text over the art: a scrim keeps it

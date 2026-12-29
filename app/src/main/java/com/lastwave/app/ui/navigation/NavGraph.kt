@@ -359,7 +359,7 @@ private val restoredMotionRoutes = setOf(
     Screen.Downloads.route, Screen.ProviderModules.route, Screen.HomeSections.route,
     Screen.ExcludedSongs.route, Screen.YouTubeImport.route, Screen.YouTubeLogin.route,
     Screen.SpotifyLogin.route, Screen.SpotifyTokenImport.route, Screen.ExternalPlaylistImport.route,
-    Screen.StreamingExpansion.route, Screen.ProjectMStudio.route, Screen.NetworkDiagnostics.route,
+    Screen.StreamingExpansion.route, Screen.ProjectMStudio.route, Screen.EdgeLighting.route, Screen.OssExtras.route, Screen.NetworkDiagnostics.route,
 )
 
 /** Shared top bar for the opt-in expansion pages. */
@@ -528,6 +528,7 @@ private fun RootNavHost(
                     onOpenSoundQuality = { navController.navigate(Screen.SoundQuality.route) },
                     onOpenStreamingExpansion = { navController.navigate(Screen.StreamingExpansion.route) },
                     onOpenProjectMStudio = { navController.navigate(Screen.ProjectMStudio.route) },
+                    onOpenEdgeLighting = { navController.navigate(Screen.EdgeLighting.route) },
                     onOpenOssExtras = { navController.navigate(Screen.OssExtras.route) },
                 )
             }
@@ -572,6 +573,17 @@ private fun RootNavHost(
             PredictiveBackScreen(onBack = onBack) {
                 Scaffold(topBar = { ExpansionTopBar("CarpeLines FX", onBack) }) { padding ->
                     com.lastwave.app.ui.projectm.ProjectMStudioScreen(
+                        modifier = Modifier.padding(padding),
+                    )
+                }
+            }
+        }
+
+        composable(Screen.EdgeLighting.route) { backStackEntry ->
+            val onBack: () -> Unit = { navController.safePopBackStack(backStackEntry) }
+            PredictiveBackScreen(onBack = onBack) {
+                Scaffold(topBar = { ExpansionTopBar("Edge Lighting", onBack) }) { padding ->
+                    com.lastwave.app.ui.edgelight.EdgeLightingStudioScreen(
                         modifier = Modifier.padding(padding),
                     )
                 }
