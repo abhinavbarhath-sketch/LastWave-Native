@@ -13,6 +13,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonShapes
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconButtonShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -77,8 +79,8 @@ object ExpressiveButtonTokens {
         ButtonDefaults.shapes(shape = CircleShape, pressedShape = pressedShape)
 
     @Composable
-    fun iconShapes(pressedShape: RoundedCornerShape = CompactPressedShape): ButtonShapes =
-        ButtonDefaults.shapes(shape = CircleShape, pressedShape = pressedShape)
+    fun iconShapes(pressedShape: RoundedCornerShape = CompactPressedShape): IconButtonShapes =
+        IconButtonDefaults.shapes(shape = CircleShape, pressedShape = pressedShape)
 }
 
 @Composable

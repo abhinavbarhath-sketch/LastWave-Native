@@ -23,8 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 @OptIn(UnstableApi::class)
 object SpatialFlowEffectsController {
 
-    private var repo: EffectsPreferencesRepository? = null
-    private var autoEqRepo: AutoEqRepository? = null
+    private var appContextRef: Context? = null
     private val chains = CopyOnWriteArrayList<SpatialFlowEffectsChain>()
 
     private val _state = MutableStateFlow(EffectsSettingsState())
@@ -43,13 +42,11 @@ object SpatialFlowEffectsController {
 
     fun ensureInitialized(context: Context) {
         val appCtx = context.applicationContext
-        if (repo == null) {
+        if (appContextRef == null) {
             synchronized(this) {
-                if (repo == null) {
-                    val created = EffectsPreferencesRepository(appCtx)
-                    repo = created
-                    autoEqRepo = AutoEqRepository(appCtx)
-                    val loaded = created.load()
+                if (appContextRef == null) {
+                    appContextRef = appCtx
+                    val loaded = EffectsPreferencesRepository.load(appCtx)
                     _state.value = loaded
                     val active = computeActive(loaded)
                     _hasAnyActiveEffect.value = active
@@ -57,11 +54,6 @@ object SpatialFlowEffectsController {
                 }
             }
         }
-    }
-
-    fun autoEqRepository(context: Context): AutoEqRepository {
-        ensureInitialized(context)
-        return autoEqRepo!!
     }
 
     fun createChain(): SpatialFlowEffectsChain {
@@ -116,10 +108,8 @@ object SpatialFlowEffectsController {
         val nextActive = computeActive(nextState)
         _hasAnyActiveEffect.value = nextActive
         chains.forEach { it.applySettings(nextState) }
-        if (immediatePersist) {
-            repo?.saveImmediate(nextState)
-        } else {
-            repo?.saveDebounced(nextState)
+        appContextRef?.let { ctx ->
+            EffectsPreferencesRepository.save(ctx, nextState)
         }
         if (prevActive != nextActive) {
             onActiveStateChanged?.invoke(nextActive)
@@ -204,11 +194,6 @@ object SpatialFlowEffectsController {
             autoEqBands = emptyList(),
             autoEqPreampDb = 0f,
         )
-    }
-    fun importAutoEqUri(context: Context, uri: Uri): AutoEqProfile? {
-        val profile = autoEqRepository(context).importFromUri(uri) ?: return null
-        applyAutoEqProfile(profile)
-        return profile
     }
 
     // ─── Sound Enhancers ────────────────────────────────────────────────────

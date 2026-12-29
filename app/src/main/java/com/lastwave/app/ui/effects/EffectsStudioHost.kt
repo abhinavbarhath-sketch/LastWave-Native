@@ -46,7 +46,6 @@ fun SpatialFlowEffectsStudio(
     }
 
     val state by SpatialFlowEffectsController.state.collectAsStateWithLifecycle()
-    val autoEqRepo = remember(context) { SpatialFlowEffectsController.autoEqRepository(context) }
     var currentRoute by remember { mutableStateOf(EffectsRoutes.HUB) }
 
     BackHandler {
@@ -73,24 +72,21 @@ fun SpatialFlowEffectsStudio(
                     EffectsRoutes.EQUALIZER -> EqualizerDetailScreen(
                         state = state,
                         isLockedByBitPerfect = isLockedByBitPerfect,
-                        autoEqRepository = autoEqRepo,
                         onNavigateUp = { currentRoute = EffectsRoutes.HUB },
                         onOpenAudioSettings = onOpenAudioSettings,
                         onEqToggle = SpatialFlowEffectsController::setEqualizerEnabled,
-                        onEqModeChange = SpatialFlowEffectsController::setEqMode,
+                        onModeChange = SpatialFlowEffectsController::setEqMode,
                         onPreampChange = SpatialFlowEffectsController::setEqPreampDb,
                         onBand10Change = SpatialFlowEffectsController::setBand10,
                         onBand20Change = SpatialFlowEffectsController::setBand20,
                         onParametricBandChange = SpatialFlowEffectsController::setParametricBand,
-                        onPresetSelect = SpatialFlowEffectsController::applyPreset,
+                        onApplyPreset = SpatialFlowEffectsController::applyPreset,
                         onSaveCustomPreset = SpatialFlowEffectsController::saveCustomPreset,
                         onDeleteCustomPreset = SpatialFlowEffectsController::deleteCustomPreset,
-                        onResetEq = SpatialFlowEffectsController::resetEqualizer,
+                        onApplyAutoEq = SpatialFlowEffectsController::applyAutoEqProfile,
                         onAutoEqToggle = SpatialFlowEffectsController::setAutoEqEnabled,
                         onAutoEqStrengthChange = SpatialFlowEffectsController::setAutoEqStrength,
-                        onAutoEqApply = SpatialFlowEffectsController::applyAutoEqProfile,
-                        onAutoEqClear = SpatialFlowEffectsController::clearAutoEqProfile,
-                        onAutoEqImportUri = { uri -> SpatialFlowEffectsController.importAutoEqUri(context, uri) },
+                        onClearAutoEq = SpatialFlowEffectsController::clearAutoEqProfile,
                     )
                     EffectsRoutes.ENHANCERS -> EnhancersDetailScreen(
                         state = state,

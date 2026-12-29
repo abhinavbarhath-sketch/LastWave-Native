@@ -428,7 +428,7 @@ private fun presetLabel(s: EffectsSettingsState): String {
 @Preview(showBackground = true, widthDp = 390, heightDp = 844, name = "Effects Hub Phone")
 @Composable
 private fun EffectsHubPhonePreview() {
-    MaterialTheme(darkTheme = true) {
+    MaterialTheme {
         EffectsHubScreen(
             state = EffectsSettingsState(isEqualizerEnabled = true, activePresetId = "balanced", isDeepBassEnabled = true),
             isLockedByBitPerfect = false,
@@ -441,7 +441,7 @@ private fun EffectsHubPhonePreview() {
 @Preview(showBackground = true, widthDp = 840, heightDp = 900, name = "Effects Hub Tablet Locked")
 @Composable
 private fun EffectsHubTabletLockedPreview() {
-    MaterialTheme(darkTheme = true) {
+    MaterialTheme {
         EffectsHubScreen(
             state = EffectsSettingsState(isEqualizerEnabled = true, isSpatialAudioEnabled = true),
             isLockedByBitPerfect = true,
