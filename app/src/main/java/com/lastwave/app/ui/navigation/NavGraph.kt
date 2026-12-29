@@ -359,7 +359,7 @@ private val restoredMotionRoutes = setOf(
     Screen.Downloads.route, Screen.ProviderModules.route, Screen.HomeSections.route,
     Screen.ExcludedSongs.route, Screen.YouTubeImport.route, Screen.YouTubeLogin.route,
     Screen.SpotifyLogin.route, Screen.SpotifyTokenImport.route, Screen.ExternalPlaylistImport.route,
-    Screen.StreamingExpansion.route, Screen.ProjectMStudio.route, Screen.EdgeLighting.route, Screen.OssExtras.route, Screen.NetworkDiagnostics.route,
+    Screen.StreamingExpansion.route, Screen.ProjectMStudio.route, Screen.EdgeLighting.route, Screen.SpatialFlowEffects.route, Screen.OssExtras.route, Screen.NetworkDiagnostics.route,
 )
 
 /** Shared top bar for the opt-in expansion pages. */
@@ -587,6 +587,17 @@ private fun RootNavHost(
                         modifier = Modifier.padding(padding),
                     )
                 }
+            }
+        }
+
+        composable(Screen.SpatialFlowEffects.route) { backStackEntry ->
+            val onBack: () -> Unit = { navController.safePopBackStack(backStackEntry) }
+            PredictiveBackScreen(onBack = onBack) {
+                com.lastwave.app.ui.effects.SpatialFlowEffectsStudio(
+                    isLockedByBitPerfect = false,
+                    onBack = onBack,
+                    onOpenAudioSettings = { navController.navigate(Screen.SoundQuality.route) },
+                )
             }
         }
 

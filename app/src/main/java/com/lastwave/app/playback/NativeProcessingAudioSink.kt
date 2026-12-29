@@ -90,6 +90,7 @@ class NativeProcessingAudioSink(
     /** Real-time 8D binaural orbit; only touches the processed (non-bit-perfect) output. */
     private val spatial8d: com.lastwave.app.spatial.Spatial8dProcessor? = null,
 ) : AudioSink {
+    private val spatialFlowChain = com.lastwave.app.effects.dsp.SpatialFlowEffectsController.createChain()
     private var activeDelegate: DefaultAudioSink = fallbackDelegate
     // Read on the main thread for the signal-path verdict, written on the
     // renderer thread — volatile so bypass/stale reads never go stale.
@@ -1414,6 +1415,21 @@ class NativeProcessingAudioSink(
         // Bit-Perfect promises an untouched signal even on its compat path.
         if (bitPerfectRequested) return
         loudness?.process(output, outputChannelCount, processor.nativeOutputSampleRate)
+        if (spatialFlowChain.hasActiveEffect() && output.hasRemaining()) {
+            val savedPos = output.position()
+            val savedLimit = output.limit()
+            val processed = spatialFlowChain.process(
+                inputBuffer = output.duplicate(),
+                sampleRate = processor.nativeOutputSampleRate,
+                channelCount = outputChannelCount,
+                encoding = C.ENCODING_PCM_FLOAT,
+            )
+            if (processed !== output && processed.remaining() == (savedLimit - savedPos)) {
+                output.put(processed)
+                output.position(savedPos)
+                output.limit(savedLimit)
+            }
+        }
         val isLiveDeck = com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink === this
         if (processor.isAvailable) {
             // Native Spatial8DNode already ran inside DspProcessor (processed
@@ -2420,6 +2436,7 @@ class NativeProcessingAudioSink(
 
     override fun flush() {
         directEq.reset()
+        spatialFlowChain.flush()
         directEqBuffer = null
         eqCopySource = null
         downmixCopySource = null
@@ -2472,6 +2489,7 @@ class NativeProcessingAudioSink(
 
     override fun reset() {
         directEq.reset()
+        spatialFlowChain.reset()
         directEqBuffer = null
         eqCopySource = null
         eqCopy = null

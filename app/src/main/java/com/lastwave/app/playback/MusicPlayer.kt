@@ -2335,7 +2335,10 @@ class MusicPlayer @Inject constructor(
                         builtPlayerRef != null -> builtPlayerRef === live
                         else -> handleAudioFocus
                     }
-                    createdSink.setBitPerfectRequested(!isSpatial && bitPerfectEnabled && !spatialStudioEnabled)
+                    createdSink.setBitPerfectRequested(
+                        !isSpatial && bitPerfectEnabled && !spatialStudioEnabled &&
+                            !com.lastwave.app.effects.dsp.SpatialFlowEffectsController.hasAnyActiveEffect.value
+                    )
                     createdSink.syncExclusiveUsb(isLiveDeck && exclusiveUsbWanted())
                     createdSink.syncInternalDirect(isLiveDeck && !isSpatial && internalDirectWanted())
                     audioSinks.add(createdSink)
@@ -3191,6 +3194,24 @@ class MusicPlayer @Inject constructor(
                         applyDacRoutingFor(currentSourceRateHz())
                         updateSignalPath()
                     }
+                }
+            }
+        }
+
+        com.lastwave.app.effects.dsp.SpatialFlowEffectsController.apply {
+            ensureInitialized(appContext)
+            onActiveStateChanged = {
+                onMain {
+                    updateBitPerfectState()
+                    applyDacRoutingFor(currentSourceRateHz())
+                    updateSignalPath()
+                }
+            }
+            onSpeedChanged = { enabled, speed, pitchMatched ->
+                onMain {
+                    val targetSpeed = if (enabled) speed else 1.0f
+                    val targetPitch = if (enabled && !pitchMatched) speed else 1.0f
+                    setPlaybackParameters(targetSpeed, targetPitch)
                 }
             }
         }

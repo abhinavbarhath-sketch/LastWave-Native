@@ -817,6 +817,58 @@ internal fun AudioControlsSheet(
                 }
             }
 
+            var showSpatialFlowEffects by remember { mutableStateOf(false) }
+            val sfEffectsActive by com.lastwave.app.effects.dsp.SpatialFlowEffectsController.hasAnyActiveEffect.collectAsStateWithLifecycle()
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                onClick = { showSpatialFlowEffects = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "SpatialFlow Effects Studio",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "EQ, AutoEQ, Enhancers, 3D/8D, Crossfeed, Reverb & Dynamics",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = if (sfEffectsActive) "Active" else "Off",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (sfEffectsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (showSpatialFlowEffects) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showSpatialFlowEffects = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    com.lastwave.app.ui.effects.SpatialFlowEffectsStudio(
+                        isLockedByBitPerfect = false,
+                        onBack = { showSpatialFlowEffects = false },
+                        onOpenAudioSettings = { showSpatialFlowEffects = false },
+                        onOpenSpatialDome = {
+                            showSpatialFlowEffects = false
+                            showSpatialStudio = true
+                        },
+                    )
+                }
+            }
+
             var showMasteringSheet by remember { mutableStateOf(false) }
             var masteringConfig by remember { mutableStateOf(com.lastwave.app.playback.MasteringChainConfig()) }
             val bitPerfectActive = player.bitPerfectEnabled || player.isUsbExclusiveActive

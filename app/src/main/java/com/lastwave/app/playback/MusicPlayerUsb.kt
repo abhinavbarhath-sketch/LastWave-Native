@@ -294,8 +294,8 @@ internal fun MusicPlayer.checkExclusiveHealth(driftPpm: Double?) {
 internal fun MusicPlayer.internalDirectWanted(): Boolean {
         if (isTvAudioOnly || isCasting) return false
         if (!internalDirectPrefEnabled) return false
-        // Internal Direct skips NativePcmAudioProcessor/DspProcessor where Spatial Studio runs.
-        if (spatialStudioEnabled) return false
+        // Internal Direct skips NativePcmAudioProcessor/DspProcessor where Spatial Studio & SpatialFlow Effects run.
+        if (spatialStudioEnabled || com.lastwave.app.effects.dsp.SpatialFlowEffectsController.hasAnyActiveEffect.value) return false
         return !isSpatialAudioCodec(_state.value.audioCodec)
     }
 

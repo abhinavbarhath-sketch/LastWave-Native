@@ -37,6 +37,7 @@ sealed class Screen(val route: String) {
     data object ExtraUiExpansion : Screen("extra_ui_expansion")
     data object ProjectMStudio : Screen("projectm_studio")
     data object EdgeLighting : Screen("edge_lighting")
+    data object SpatialFlowEffects : Screen("spatialflow_effects")
     data object OssExtras : Screen("oss_extras")
     data object NetworkDiagnostics : Screen("network_diagnostics")
     data object YouTubeImport : Screen("youtube_import")
