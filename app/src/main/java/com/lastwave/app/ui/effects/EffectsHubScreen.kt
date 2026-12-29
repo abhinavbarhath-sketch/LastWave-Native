@@ -206,8 +206,8 @@ fun EffectsHubScreen(
                     }
                 }
 
-                // Connected Segmented List: Spatial, Dynamics, Balance & Speed, Audio Output (+ optional 9D/12D Dome)
-                val rowCount = if (onOpenSpatialDome != null) 5 else 4
+                // Connected Segmented List: Spatial, Dynamics & Volume, Dolby Atmos, Balance & Speed (+ optional 9D/12D Dome), Audio Output
+                val rowCount = if (onOpenSpatialDome != null) 6 else 5
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(EffectsSegmentedGap)
@@ -230,23 +230,39 @@ fun EffectsHubScreen(
                         shape = effectsSegmentedShape(1, rowCount),
                         onClick = { onNavigateToRoute(EffectsRoutes.DYNAMICS) }
                     )
+                    val atmosEnabled by com.lastwave.app.effects.dolby.DolbyAtmosManager.isAtmosEnabledByUser.collectAsStateWithLifecycle()
+                    val atmosActive by com.lastwave.app.effects.dolby.DolbyAtmosManager.isAtmosActive.collectAsStateWithLifecycle()
+                    val atmosDiag by com.lastwave.app.effects.dolby.DolbyAtmosManager.liveDiagnostics.collectAsStateWithLifecycle()
+                    EffectsConnectedListItem(
+                        icon = Icons.Rounded.Speaker,
+                        title = "Dolby Atmos & Headroom",
+                        subtitle = when {
+                            atmosActive -> "Active • -2.16 dBFS Guard"
+                            atmosEnabled -> atmosDiag.capability.name.replace('_', ' ').lowercase(Locale.US).replaceFirstChar { it.uppercase() }
+                            else -> "Off"
+                        },
+                        active = atmosEnabled && !isLockedByBitPerfect,
+                        enabled = interactionEnabled,
+                        shape = effectsSegmentedShape(2, rowCount),
+                        onClick = { onNavigateToRoute(EffectsRoutes.DOLBY_ATMOS) }
+                    )
                     EffectsConnectedListItem(
                         icon = Icons.Rounded.Tune,
                         title = "Balance & Speed",
                         subtitle = playbackSummary,
                         active = playbackLabels.isNotEmpty() && !isLockedByBitPerfect,
                         enabled = interactionEnabled,
-                        shape = effectsSegmentedShape(2, rowCount),
+                        shape = effectsSegmentedShape(3, rowCount),
                         onClick = { onNavigateToRoute(EffectsRoutes.PLAYBACK) }
                     )
                     if (onOpenSpatialDome != null) {
                         EffectsConnectedListItem(
                             icon = Icons.Rounded.AutoAwesome,
                             title = "9D / 12D Dome & SOFA",
-                            subtitle = "Polar Dome, Head-Tracking & Ambisonics",
+                            subtitle = "LastWave C++ Polar Dome, Head-Tracking & Ambisonics",
                             active = false,
                             enabled = interactionEnabled,
-                            shape = effectsSegmentedShape(3, rowCount),
+                            shape = effectsSegmentedShape(4, rowCount),
                             onClick = onOpenSpatialDome
                         )
                     }

@@ -10,4 +10,5 @@ object EffectsRoutes {
     const val SPATIAL = "effects/spatial"
     const val DYNAMICS = "effects/dynamics"
     const val PLAYBACK = "effects/playback"
+    const val DOLBY_ATMOS = "effects/dolby_atmos"
 }

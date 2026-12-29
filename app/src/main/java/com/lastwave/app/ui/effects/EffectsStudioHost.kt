@@ -38,6 +38,7 @@ fun SpatialFlowEffectsStudio(
     val context = LocalContext.current
     LaunchedEffect(context) {
         SpatialFlowEffectsController.ensureInitialized(context)
+        com.lastwave.app.effects.dolby.DolbyAtmosManager.init(context)
     }
     LaunchedEffect(Unit) {
         SnackbarController.messages.collect { msg ->
@@ -123,6 +124,11 @@ fun SpatialFlowEffectsStudio(
                         onApplyCompressorPreset = SpatialFlowEffectsController::applyCompressorPreset,
                         onSmartVolumeChange = SpatialFlowEffectsController::setSmartVolume,
                         onReplayGainChange = SpatialFlowEffectsController::setReplayGain,
+                    )
+                    EffectsRoutes.DOLBY_ATMOS -> DolbyAtmosDetailScreen(
+                        isLockedByBitPerfect = isLockedByBitPerfect,
+                        onNavigateUp = { currentRoute = EffectsRoutes.HUB },
+                        onOpenAudioSettings = onOpenAudioSettings,
                     )
                     EffectsRoutes.PLAYBACK -> PlaybackFxDetailScreen(
                         state = state,

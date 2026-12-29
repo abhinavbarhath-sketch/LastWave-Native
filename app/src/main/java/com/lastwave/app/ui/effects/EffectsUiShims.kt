@@ -51,8 +51,12 @@ object UsbDacManager {
     private val _liveDacStats = MutableStateFlow(HardwareDacStats())
     val liveDacStats: StateFlow<HardwareDacStats> = _liveDacStats.asStateFlow()
 
+    private val _isDacConnected = MutableStateFlow(false)
+    val isDacConnected: StateFlow<Boolean> = _isDacConnected.asStateFlow()
+
     fun update(stats: HardwareDacStats) {
         _liveDacStats.value = stats
+        _isDacConnected.value = stats.isUsbDac
     }
 }
 

@@ -3198,6 +3198,7 @@ class MusicPlayer @Inject constructor(
             }
         }
 
+        com.lastwave.app.effects.dolby.DolbyAtmosManager.init(appContext)
         com.lastwave.app.effects.dsp.SpatialFlowEffectsController.apply {
             ensureInitialized(appContext)
             onActiveStateChanged = {
