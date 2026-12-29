@@ -546,7 +546,7 @@ fun NetherFlowEdgeOverlay(
             EdgeLightLook.RIM -> drawRimLook(
                 rimShader = rimShader,
                 fx = fx,
-                snapshot = snapshot,
+                o = snapshot,
                 cfg = cfg,
                 w = w,
                 h = h,
@@ -1252,8 +1252,8 @@ fun EdgeLookGlyph(
                     quadraticTo(w * 0.28f, h * 0.22f, w * 0.52f, h * 0.56f)
                     quadraticTo(w * 0.76f, h * 0.88f, w, h * 0.32f)
                 }
-                drawPath(p, primary.copy(alpha = 0.35f), style = Stroke(6.5f, StrokeCap.Round))
-                drawPath(p, Color.White, style = Stroke(1.8f, StrokeCap.Round))
+                drawPath(p, primary.copy(alpha = 0.35f), style = Stroke(width = 6.5f, cap = StrokeCap.Round))
+                drawPath(p, Color.White, style = Stroke(width = 1.8f, cap = StrokeCap.Round))
             }
             EdgeLightLook.SPIKES -> {
                 val p = Path().apply {
