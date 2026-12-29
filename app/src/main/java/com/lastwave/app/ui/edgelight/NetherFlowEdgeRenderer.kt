@@ -167,6 +167,7 @@ fun NetherFlowEdgeOverlay(
     val addPaint = remember { createAdditivePaint() }
     var frameTick by remember(sourceId) { mutableLongStateOf(0L) }
     val lastNanosRef = remember(sourceId) { LongArray(1) }
+    val lastDtRef = remember(sourceId) { floatArrayOf(1f / 60f) }
 
     val active = resumed == 1L && (isPlaying || simulatePulse || settings.look == EdgeLightLook.RIM)
     LaunchedEffect(active, settings.look, settings.reactiveBeatPulse, simulatePulse) {
@@ -177,6 +178,7 @@ fun NetherFlowEdgeOverlay(
                 val prev = lastNanosRef[0]
                 lastNanosRef[0] = nanos
                 val dt = if (prev == 0L) 1f / 60f else ((nanos - prev) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                lastDtRef[0] = dt
                 NetherFlowAudioEngine.step(
                     state = hearing,
                     out = audioSnap,
@@ -247,7 +249,7 @@ fun NetherFlowEdgeOverlay(
             beat = audioSnap.beatFired,
             kick = audioSnap.kick,
             nowMs = (nowNanos / 1_000_000.0),
-            dt = audioSnap.dtSec.coerceIn(0.001f, 0.1f),
+            dt = lastDtRef[0].coerceIn(0.001f, 0.1f),
         )
         NetherFlowLooks.draw(
             fx = fx,

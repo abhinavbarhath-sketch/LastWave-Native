@@ -50,6 +50,7 @@ object NetherFlowLooks {
 
     data class Pos(val x: Float, val y: Float) {
         operator fun plus(v: Vec) = Pos(x + v.x, y + v.y)
+        operator fun minus(v: Vec) = Pos(x - v.x, y - v.y)
         operator fun minus(p: Pos) = Vec(x - p.x, y - p.y)
     }
 
@@ -196,7 +197,7 @@ object NetherFlowLooks {
         val totalVertices: Int get() = normal.vertCount + add.vertCount
     }
 
-    private data class TrailSample(val went: Double, val clock: Double, val lvl: Float)
+    internal data class TrailSample(val went: Double, val clock: Double, val lvl: Float)
 
     /** Persistent per-instance animation state (`looks::Fx`). */
     class Fx {
