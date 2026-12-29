@@ -25,20 +25,20 @@ import kotlinx.coroutines.flow.map
 
 private val Context.edgeLightDataStore by preferencesDataStore(name = "netherflow_edge_prefs")
 
-/** All 8 authentic NetherFlow edge & corner ambient lighting styles. */
+/** All 8 NetherFlow edge & corner ambient lighting looks, in exact upstream order (`pc/src/edges/looks.rs`). */
 enum class EdgeLightLook(val label: String, val tagline: String) {
-    RIM("Rim", "Corner-hugging Gaussian rim"),
-    TRACE("Trace", "Comet tracer orbiting corners"),
-    AURORA("Aurora", "Swaying curtains of light"),
-    GLOW("Glow", "Deep bass side wash"),
-    WAVE("Wave", "Layered spectrum crest"),
-    BARS("Bars", "Centered glow capsules"),
-    NEON("Neon", "Electric multi-pass line"),
-    SPIKES("Spikes", "Sharp gradient peaks");
+    WAVE("Wave", "Wave"),
+    BARS("Bars", "Bars"),
+    NEON("Neon", "Neon"),
+    GLOW("Glow", "Glow"),
+    AURORA("Aurora", "Aurora"),
+    SPIKES("Spikes", "Spikes"),
+    RIM("Rim", "Rim"),
+    TRACE("Trace", "Trace");
 
     companion object {
         fun fromStorage(raw: String?): EdgeLightLook =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: RIM
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: WAVE
     }
 }
 
@@ -112,7 +112,7 @@ enum class RimMix(val label: String, val primaryShare: Float) {
 data class EdgeLightingSettings(
     val enabled: Boolean = false,
     val scope: EdgeLightScope = EdgeLightScope.PLAYER_ONLY,
-    val look: EdgeLightLook = EdgeLightLook.RIM,
+    val look: EdgeLightLook = EdgeLightLook.WAVE,
     val size: EdgeLightSize = EdgeLightSize.MEDIUM,
     val intensity: Float = 0.88f,
     val colorMode: EdgeColorMode = EdgeColorMode.ARTWORK,
