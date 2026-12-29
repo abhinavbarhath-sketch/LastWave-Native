@@ -170,6 +170,13 @@ fun NetherFlowEdgeOverlay(
     val lastDtRef = remember(sourceId) { floatArrayOf(1f / 60f) }
 
     val active = resumed == 1L && (isPlaying || simulatePulse || settings.look == EdgeLightLook.RIM)
+    DisposableEffect(sourceId, resumed, isPlaying) {
+        val listening = resumed == 1L && isPlaying
+        NetherFlowAudioEngine.setSourceActive(sourceId, listening)
+        onDispose {
+            NetherFlowAudioEngine.setSourceActive(sourceId, false)
+        }
+    }
     LaunchedEffect(active, settings.look, settings.reactiveBeatPulse, simulatePulse) {
         if (!active) return@LaunchedEffect
         lastNanosRef[0] = 0L

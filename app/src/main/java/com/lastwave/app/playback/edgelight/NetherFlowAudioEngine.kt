@@ -291,7 +291,7 @@ object NetherFlowAudioEngine {
         }
 
         if (activeLive != null) {
-            val f = activeLive!!
+            val f = activeLive
             val binHz = (sampleRate * 0.5f) / HALF_FFT
             for (k in 0 until BAND_COUNT) {
                 val lo = (bandHz(k) / binHz).coerceIn(0f, (HALF_FFT - 2).toFloat())
@@ -337,8 +337,8 @@ object NetherFlowAudioEngine {
                 state.avg[i] += (f[i] - state.avg[i]) * ease60(0.15f, dt)
             }
             val flux = kickRise / max(1, kEnd - kStart + 1) + 2f * clickRise / max(1, cEnd - cStart + 1)
-            // Scaled to 0..1 normalized magnitudes (NetherFlow used 0..255 bytes: 0.5/255 ≈ 0.002).
-            val limit = state.flux + state.dev * 2.5f + 0.015f
+            // Scaled to 0..1 normalized magnitudes matching NetherFlow cover.rs (`0.5 / 255 ≈ 0.002`).
+            val limit = state.flux + state.dev * 2.5f + 0.002f
             if (flux > limit && kickSum > 0.45f && nowMs - state.lastBeatMs > MIN_BEAT_INTERVAL_MS) {
                 state.lastBeatMs = nowMs
                 if (reactiveBeatPulse) {
