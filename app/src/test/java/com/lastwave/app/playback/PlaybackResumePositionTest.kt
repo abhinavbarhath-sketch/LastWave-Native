@@ -73,7 +73,9 @@ class PlaybackResumePositionTest {
             segBridge = mockk(relaxed = true),
             settingsPreferences = settingsPreferences,
             equalizerPreferences = equalizerPreferences,
-            discoverRepository = mockk(relaxed = true),
+            discoverRepository = mockk(relaxed = true) {
+                every { feed } returns MutableStateFlow(emptyList())
+            },
             playlistRepository = mockk(relaxed = true),
             nativeAudioEngine = Lazy { mockk(relaxed = true) },
             audioEffectsEngine = mockk(relaxed = true),
@@ -84,11 +86,23 @@ class PlaybackResumePositionTest {
             },
             exclusiveUsbOutput = mockk(relaxed = true),
             songPlayStatsRepository = Lazy { mockk(relaxed = true) },
-            internalDirectOutput = mockk(relaxed = true),
+            internalDirectOutput = mockk(relaxed = true) {
+                every { availability } returns MutableStateFlow(
+                    InternalDirectAvailability(InternalRoute.UNKNOWN, "Unknown", InternalDirectReason.CHECKING),
+                )
+                every { session } returns MutableStateFlow(null)
+                every { deviceChanges } returns MutableStateFlow(0)
+            },
             podcastProgressStore = mockk(relaxed = true),
-            autoEqController = mockk(relaxed = true),
+            autoEqController = mockk(relaxed = true) {
+                every { currentDevice } returns MutableStateFlow(null)
+            },
             lyricsRepository = Lazy { mockk(relaxed = true) },
-            jamRepository = Lazy { mockk(relaxed = true) },
+            jamRepository = Lazy {
+                mockk(relaxed = true) {
+                    every { sessionState } returns MutableStateFlow(com.lastwave.app.data.jam.JamSessionState.Disconnected)
+                }
+            },
             autoMixCoordinator = Lazy { autoMixCoordinator },
             musicHapticsController = mockk(relaxed = true),
             networkMonitor = networkMonitor,
