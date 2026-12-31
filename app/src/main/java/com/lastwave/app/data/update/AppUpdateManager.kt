@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.lastwave.app.BuildConfig
+import com.lastwave.core.update.ReleaseChecks
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -117,6 +117,8 @@ class AppUpdateManager @Inject constructor(
     }
 
     fun checkForUpdate(isSilent: Boolean = false) {
+        // A public release would update the personal installation beside the preview.
+        if (BuildConfig.APPLICATION_ID == "com.lastwave.app.setup") return
         scope.launch {
             _updateInfo.update {
                 it.copy(
@@ -456,21 +458,7 @@ class AppUpdateManager @Inject constructor(
             )
         }
 
-        /** [digest] is GitHub's asset digest, "sha256:<64 hex>". Anything else never matches. */
-        fun digestMatches(file: File, digest: String): Boolean {
-            val expected = digest.takeIf { it.matches(Regex("sha256:[0-9a-fA-F]{64}")) }
-                ?.removePrefix("sha256:") ?: return false
-            val md = MessageDigest.getInstance("SHA-256")
-            file.inputStream().buffered().use { input ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    md.update(buffer, 0, count)
-                }
-            }
-            return md.digest().joinToString("") { "%02x".format(it) }.equals(expected, ignoreCase = true)
-        }
+        fun digestMatches(file: File, digest: String): Boolean = ReleaseChecks.digestMatches(file, digest)
 
         fun classifyAsset(name: String): ApkVariant {
             val lower = name.lowercase()
@@ -497,7 +485,8 @@ class AppUpdateManager @Inject constructor(
             val tvAssets = assets.filter { isTvAsset(it) && it.name.endsWith(".apk", true) && it.downloadUrl.isNotBlank() }
             // A TV update must never replace the remote UI with a phone APK (or vice versa).
             if (isTv) return tvAssets.firstOrNull()
-            val apkAssets = assets.filter { !isTvAsset(it) &&
+            // The watch app is another file in the same release and does not run on phones.
+            val apkAssets = assets.filter { !isTvAsset(it) && !it.name.contains("wear", ignoreCase = true) &&
                 it.name.endsWith(".apk", ignoreCase = true) && it.downloadUrl.isNotBlank() &&
                     (classifyAsset(it.name) == ApkVariant.VIVO_ORIGIN) == isVivoOrigin
             }

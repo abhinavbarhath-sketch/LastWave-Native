@@ -89,8 +89,10 @@ class NativeProcessingAudioSink(
     private val loudness: LoudnessStage? = null,
     /** Real-time 8D binaural orbit; only touches the processed (non-bit-perfect) output. */
     private val spatial8d: com.lastwave.app.spatial.Spatial8dProcessor? = null,
+    spatialisation: () -> Boolean = { false },
 ) : AudioSink {
     private val spatialFlowChain = com.lastwave.app.effects.dsp.SpatialFlowEffectsController.createChain()
+    private val spatial = SpatialStage(spatialisation)
     private var activeDelegate: DefaultAudioSink = fallbackDelegate
     // Read on the main thread for the signal-path verdict, written on the
     // renderer thread — volatile so bypass/stale reads never go stale.
@@ -178,6 +180,10 @@ class NativeProcessingAudioSink(
     @Volatile private var lastWriteElapsedMs = 0L
     @Volatile private var lastAudiblePcmElapsedMs = 0L
     @Volatile private var sawAudiblePcmSinceReset = false
+
+    /** When the renderer last offered audio. It does so on every pass until its source has no more. */
+    @Volatile var lastInputAtMs = 0L
+        private set
 
     private var endOfStreamQueued = false
     private var endOfStreamOutput: ByteBuffer? = null
@@ -865,6 +871,7 @@ class NativeProcessingAudioSink(
         bufferPresentationTimeUs: Long,
         encodedAccessUnitCount: Int,
     ): Boolean {
+        lastInputAtMs = SystemClock.elapsedRealtime()
         playbackLooper = Looper.myLooper()
         maybeAdoptExclusiveUsb()
         // A queue can enter DoP after CAN_DUCK; its carrier must never play or be PCM-scaled.
@@ -1458,6 +1465,7 @@ class NativeProcessingAudioSink(
         autoMixTaps.kicks.process(output, outputChannelCount, processor.nativeOutputSampleRate, mediaUs)
         autoMixTaps.eq.process(output, outputChannelCount, processor.nativeOutputSampleRate, mediaUs)
         autoMixTaps.level.process(output, outputChannelCount, processor.nativeOutputSampleRate)
+        spatial.process(output, outputChannelCount, processor.nativeOutputSampleRate)
     }
 
     override fun playToEndOfStream() {
@@ -2450,6 +2458,7 @@ class NativeProcessingAudioSink(
         spatial8d?.reset()
         autoMixTaps.eq.resetFilter()
         autoMixTaps.kicks.reset()
+        spatial.flush()
         clearPending()
         clearEndOfStream()
         exclusiveEnded = false

@@ -36,6 +36,8 @@
 #include "spatial/SpatialDspCore.h"
 #include "Spatial8DNode.h"
 #include "VdcParser.h"
+#include "Reverb.h"
+#include "SoundGraph.h"
 
 namespace lastwave::audio {
 
@@ -157,7 +159,6 @@ public:
     static void broadcastClarityTrims(const float* trimsDb, std::size_t trimCount);
     static void broadcastClarityPreset(int preset);
     static void broadcastClarityAtmosBypass(bool bypass);
-
     // 18-stage C++20 mastering chain controls (all enhancement stages OFF by default).
     void setMasteringConfig(
         bool enabled,
@@ -249,6 +250,11 @@ public:
     static void broadcastLiveprogSlider(std::size_t idx, float value);
     static bool broadcastReadTelemetry(float* out, std::size_t count);
     static bool broadcastReadGraphTelemetry(float* out, std::size_t count);
+    /** type is one of Reverb's; amount 0..1, zero is off. */
+    void setReverb(int type, float amount) noexcept { reverb_.setTarget(type, amount); }
+    /** The sound module, which plays before the listener's own effects. */
+    [[nodiscard]] SoundModule& soundModule() noexcept { return module_; }
+    [[nodiscard]] const SoundModule& soundModule() const noexcept { return module_; }
     void process(
         float* interleaved,
         std::int32_t frameCount,
@@ -576,6 +582,8 @@ private:
     // the correction, so it is applied and the verdict reports "Direct + EQ".
     ParametricEq parametricEq_{};
     spatial::SpatialDspCore spatialCore_{};
+    Reverb reverb_{};
+    SoundModule module_;
 
     // Rebuilds one trimmed stage from its design spec plus the smoothed
     // trim value. Peaking/shelf stages keep filter state (coefficients

@@ -291,6 +291,8 @@ void DspProcessor::configure(double sampleRate) noexcept {
     dynamicEq_.configure(sampleRate_);
     liveprog_.configure(sampleRate_);
     spatial8d_.configure(sampleRate_);
+    reverb_.configure(sampleRate_);
+    module_.configure(sampleRate_);
     reset();
 }
 
@@ -351,6 +353,8 @@ void DspProcessor::reset() noexcept {
     dynamicEq_.reset();
     liveprog_.reset();
     spatial8d_.reset();
+    reverb_.clear();
+    module_.clear();
     limiterGain_ = 1.0F;
     nightEnvelope_ = 0.0F;
     prevOutL_.fill(0.0F);
@@ -1502,6 +1506,8 @@ void DspProcessor::process(
             }
         }
     }
+    const bool reverbActive = reverb_.beginBlock();
+    const bool moduleActive = module_.beginBlock();
     const bool enhancementTargeted = target > 0.0F ||
         targetEqualizerHasGain ||
         crossfeedTarget > 0.0F ||
@@ -1516,7 +1522,9 @@ void DspProcessor::process(
         channelMode != 0 ||
         polarityInvert ||
         abDryTarget > 0.0F ||
-        spatialTargeted;
+        spatialTargeted ||
+        reverb_.isOn() ||
+        module_.isOn();
     const bool enhancementStateActive = currentWet_ > 0.0F ||
         currentCrossfeedWet_ > 0.0F ||
         std::abs(currentStereoWidth_ - 1.0F) >= 0.001F ||
@@ -1528,6 +1536,8 @@ void DspProcessor::process(
         currentIsoWet_ > 0.0F ||
         currentTubeWarmth_ > 0.001F ||
         currentAbDryWet_ > 0.0F ||
+        reverbActive ||
+        moduleActive ||
         activeEqualizerBands_ != 0U ||
         std::abs(currentPreampGain_ - 1.0F) >= 0.00001F ||
         std::abs(limiterGain_ - 1.0F) >= 0.00001F ||
@@ -1542,6 +1552,8 @@ void DspProcessor::process(
         (enhancementTargeted || enhancementStateActive || masteringOn);
     const bool controlsBypassed = !enhancementTargeted && !protectionRequired && !masteringOn && !spatialOn;
     const bool stateBypassed = !enhancementStateActive &&
+        !reverbActive &&
+        !moduleActive &&
         std::abs(currentReplayGainLinear_ - 1.0F) < 0.00001F &&
         std::abs(currentHeadroomLinear_ - 1.0F) < 0.00001F;
     // With every enhancement disabled, decoded PCM stays transparent.
@@ -1560,6 +1572,8 @@ void DspProcessor::process(
         if (telemetryRequested) updateTelemetry(samples, frameCount, channelCount, 0.0F);
         return;
     }
+
+    if (moduleActive) module_.process(samples, frameCount, channelCount);
 
     // Reconfigure crossfeed if intensity or topology changed.
     const float desiredCfIntensity = std::clamp(
@@ -1892,6 +1906,8 @@ void DspProcessor::process(
             outputLeft += (wetLeft - dryLeft) * clarityMix;
             outputRight += (wetRight - dryRight) * clarityMix;
         }
+
+        if (reverbActive) reverb_.process(outputLeft, outputRight);
 
         // Mid/Side Soundstage Width (skip at neutral 1.0x)
         if (channelCount == 2 && std::abs(currentStereoWidth_ - 1.0F) > 0.0005F) {

@@ -1,5 +1,6 @@
 package com.lastwave.app.data.backup
 
+import com.lastwave.app.data.local.migrateRetiredFont
 import androidx.datastore.core.DataStore
 import android.content.Context
 import androidx.datastore.preferences.core.MutablePreferences
@@ -288,6 +289,7 @@ class BackupRepository @Inject constructor(
             dataStore.edit { mutablePrefs ->
                 mutablePrefs.clear()
                 mutablePrefs.applySnapshot(backup.prefs)
+                mutablePrefs.migrateRetiredFont()
                 mutablePrefs.applyExcludedValues(preservedSessionValues)
                 if (preserveSignedInSession) {
                     preservedAuthStrings.forEach { (name, value) ->

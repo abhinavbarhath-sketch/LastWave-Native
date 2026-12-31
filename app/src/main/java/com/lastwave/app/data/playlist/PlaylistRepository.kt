@@ -476,6 +476,7 @@ class PlaylistRepository @Inject constructor(
                             album = track.album ?: match.album,
                             artworkUrl = track.artworkUrl ?: match.artworkUrl,
                             url = "https://music.youtube.com/watch?v=${match.videoId}",
+                            isExplicit = match.isExplicit,
                         )
                     } ?: track
                 } catch (error: CancellationException) {

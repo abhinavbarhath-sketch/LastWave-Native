@@ -2,6 +2,9 @@
 
 package com.lastwave.app.ui.settings
 
+import com.lastwave.app.ui.common.roundedViewport
+import com.lastwave.app.ui.skin.SkinCard
+import com.lastwave.app.ui.skin.SkinCornerShape
 import com.lastwave.app.ui.common.PredictiveBackScreen
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -31,9 +34,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,10 +69,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import com.lastwave.app.ui.theme.ThemedFilledTonalButton as FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
+import com.lastwave.app.ui.theme.ThemedIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -146,10 +151,12 @@ internal fun DownloadedSongsList(
     onCheckFlacQuality: (DownloadedTrackEntity) -> Unit = {},
     onInspectSpectrogram: (DownloadedTrackEntity) -> Unit = {},
     onRedownloadFlac: (DownloadedTrackEntity) -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val haptic = LocalHapticFeedback.current
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(
             start = 14.dp,
             end = 14.dp,
@@ -157,7 +164,7 @@ internal fun DownloadedSongsList(
             bottom = FloatingNavDefaults.contentBottomPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().roundedViewport(gutter = 14.dp),
     ) {
         // Active ongoing downloads
         if (activeDownloads.isNotEmpty()) {
@@ -314,7 +321,7 @@ internal fun DownloadedArtistsList(
             bottom = FloatingNavDefaults.contentBottomPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().roundedViewport(gutter = 14.dp),
     ) {
         if (artists.isNotEmpty()) {
             item {
@@ -352,7 +359,7 @@ internal fun DownloadedArtistsList(
                 key = { _, item -> item.name },
                 contentType = { _, _ -> "artist" },
             ) { index, artist ->
-                Card(
+                SkinCard(
                     shape = groupShape(groupPositionFor(index, artists.size)),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                     modifier = Modifier
@@ -466,7 +473,7 @@ internal fun DownloadedAlbumsList(
             bottom = FloatingNavDefaults.contentBottomPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().roundedViewport(gutter = 14.dp),
     ) {
         if (albums.isNotEmpty()) {
             item {
@@ -504,7 +511,7 @@ internal fun DownloadedAlbumsList(
                 key = { _, item -> "${item.title}_${item.artist}" },
                 contentType = { _, _ -> "album" },
             ) { index, album ->
-                Card(
+                SkinCard(
                     shape = groupShape(groupPositionFor(index, albums.size)),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                     modifier = Modifier
@@ -525,7 +532,7 @@ internal fun DownloadedAlbumsList(
                                 fallbackIcon = Icons.Rounded.Album,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(12.dp)),
+                                    .clip(SkinCornerShape(12.dp)),
                             )
                         }
 
@@ -630,12 +637,12 @@ internal fun ArtistDetailView(
             bottom = FloatingNavDefaults.contentBottomPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().roundedViewport(gutter = 14.dp),
     ) {
         // Artist Hero Card
         item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
+            SkinCard(
+                shape = SkinCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -727,8 +734,8 @@ internal fun ArtistDetailView(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     itemsIndexed(albums, key = { index, album -> "${album.artist}_${album.title}_$index" }, contentType = { _, _ -> "album" }) { _, album ->
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
+                        SkinCard(
+                            shape = SkinCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                             modifier = Modifier
                                 .width(130.dp)
@@ -738,7 +745,7 @@ internal fun ArtistDetailView(
                                 Box(
                                     modifier = Modifier
                                         .size(114.dp)
-                                        .clip(RoundedCornerShape(12.dp)),
+                                        .clip(SkinCornerShape(12.dp)),
                                 ) {
                                     ArtworkImage(
                                         name = album.title,
@@ -840,12 +847,12 @@ internal fun AlbumDetailView(
             bottom = FloatingNavDefaults.contentBottomPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().roundedViewport(gutter = 14.dp),
     ) {
         // Album Hero Card
         item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
+            SkinCard(
+                shape = SkinCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -863,8 +870,8 @@ internal fun AlbumDetailView(
                             fallbackIcon = Icons.Rounded.Album,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(18.dp))
-                                .shadow(10.dp, RoundedCornerShape(18.dp)),
+                                .clip(SkinCornerShape(18.dp))
+                                .shadow(10.dp, SkinCornerShape(18.dp)),
                         )
                     }
 

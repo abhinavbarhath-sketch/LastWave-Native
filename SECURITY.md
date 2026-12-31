@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes and diagnostic-redaction updates are provided for the latest release line (`5.4.x`) built from `main`.
+Security fixes and diagnostic-redaction updates are provided for the latest release line (`6.0.x`) built from `main`.
 
 ## Reporting a Vulnerability
 

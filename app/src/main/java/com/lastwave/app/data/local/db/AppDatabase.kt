@@ -13,6 +13,8 @@ import com.lastwave.app.data.podcast.PodcastProgressEntity
         DownloadedTrackEntity::class,
         SongPlayStatsEntity::class,
         ListeningHistoryEntity::class,
+        ListeningHistoryImportMatch::class,
+        PendingScrobbleEntity::class,
         RelatedGraphEdgeEntity::class,
         PodcastProgressEntity::class,
         DspChainPresetEntity::class,
@@ -21,7 +23,7 @@ import com.lastwave.app.data.podcast.PodcastProgressEntity
         IntegrityScanResultEntity::class,
         EntityUiOverrideEntity::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

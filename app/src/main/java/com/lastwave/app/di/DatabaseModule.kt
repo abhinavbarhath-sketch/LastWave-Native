@@ -348,6 +348,7 @@ object DatabaseModule {
                 com.lastwave.app.data.local.db.DOWNLOADED_TRACKS_V18_MIGRATION,
                 DSP_CHAIN_PRESETS_V19_MIGRATION,
                 EXPANSION_V20_MIGRATION,
+                com.lastwave.app.data.local.db.UPSTREAM_V6_SYNC_V21_MIGRATION,
             )
             .build()
 

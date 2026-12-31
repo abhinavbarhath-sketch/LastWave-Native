@@ -1,5 +1,7 @@
 package com.lastwave.app.ui.playlist
 
+import com.lastwave.app.ui.skin.SkinCard
+import com.lastwave.app.ui.skin.SkinCornerShape
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,7 +48,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.foundation.clickable
@@ -73,11 +77,11 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
+import com.lastwave.app.ui.skin.SkinDropdownMenu as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.lastwave.app.ui.theme.ThemedIcon as Icon
+import com.lastwave.app.ui.theme.ThemedIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -139,9 +143,7 @@ internal fun PlaylistCard(
     playlist: SavedPlaylist,
     isNewest: Boolean,
     position: com.lastwave.app.ui.common.GroupPosition,
-    currentTrack: com.lastwave.app.playback.PlayableTrack?,
-    isPlaying: Boolean,
-    playbackSource: String,
+    isThisPlaylistPlaying: Boolean,
     onClick: () -> Unit,
     onExport: () -> Unit,
     onRename: () -> Unit,
@@ -157,7 +159,6 @@ internal fun PlaylistCard(
 ) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val isThisPlaylistPlaying = isPlaying && playbackSource == playlist.title
     var menuExpanded by remember { mutableStateOf(false) }
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -187,7 +188,7 @@ internal fun PlaylistCard(
         label = "cardBg",
     )
 
-    Card(
+    SkinCard(
         shape = com.lastwave.app.ui.common.groupShape(position),
         colors = CardDefaults.cardColors(containerColor = cardBackground),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -218,11 +219,7 @@ internal fun PlaylistCard(
         ) {
             Box(Modifier.size(60.dp)) {
                 PlaylistCover(playlist = playlist, modifier = Modifier.fillMaxSize(), cornerRadius = 14.dp)
-                if (isThisPlaylistPlaying) {
-                    com.lastwave.app.ui.player.PlayingWaveBars(
-                        Modifier.align(Alignment.BottomEnd).padding(4.dp).size(24.dp, 18.dp),
-                    )
-                }
+                if (isThisPlaylistPlaying) LibraryPlayingBadge()
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -298,7 +295,7 @@ internal fun PlaylistCard(
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
-                    shape = RoundedCornerShape(22.dp),
+                    shape = SkinCornerShape(22.dp),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     tonalElevation = 4.dp,
                     shadowElevation = 10.dp,
@@ -359,6 +356,15 @@ internal fun PlaylistCard(
     }
 }
 
+@Composable
+private fun BoxScope.LibraryPlayingBadge(compact: Boolean = false) {
+    com.lastwave.app.ui.player.PlayingWaveBars(
+        Modifier.align(Alignment.BottomEnd).then(
+            if (compact) Modifier.padding(3.dp).size(20.dp, 16.dp) else Modifier.padding(4.dp).size(24.dp, 18.dp)
+        ),
+    )
+}
+
 /** Shared hero card for Library's top shortcuts (Local songs & Downloads) using consistent theme accent colors. */
 @Composable
 private fun LibraryHeroCard(
@@ -368,7 +374,7 @@ private fun LibraryHeroCard(
     shape: androidx.compose.ui.graphics.Shape,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    badgeOverlay: (@Composable BoxScope.() -> Unit)? = null,
+    playing: Boolean,
 ) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -380,7 +386,7 @@ private fun LibraryHeroCard(
     )
     val contentColor = MaterialTheme.colorScheme.onSurface
 
-    Card(
+    SkinCard(
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -403,7 +409,7 @@ private fun LibraryHeroCard(
         ) {
             Box(Modifier.size(48.dp)) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = SkinCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -416,7 +422,7 @@ private fun LibraryHeroCard(
                         )
                     }
                 }
-                badgeOverlay?.invoke(this)
+                if (playing) LibraryPlayingBadge(compact = true)
             }
 
             Spacer(Modifier.width(10.dp))
@@ -446,15 +452,17 @@ private fun LibraryHeroCard(
 /** Library's Downloads entry: side-by-side hero card opening the Downloads screen. */
 @Composable
 internal fun DownloadsHeroCard(
+    isThisPlaylistPlaying: Boolean,
     downloadedCount: Int,
     onClick: () -> Unit,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(GroupOuterRadius),
+    shape: androidx.compose.ui.graphics.Shape = SkinCornerShape(GroupOuterRadius),
     modifier: Modifier = Modifier,
 ) {
     LibraryHeroCard(
         title = "Downloads",
         subtitle = if (downloadedCount > 0) stringResource(R.string.pd_track_count, downloadedCount) else "0 tracks",
         icon = Icons.Rounded.Download,
+        playing = isThisPlaylistPlaying,
         shape = shape,
         onClick = onClick,
         modifier = modifier,
@@ -464,14 +472,12 @@ internal fun DownloadsHeroCard(
 @Composable
 internal fun LocalSongsHeroCard(
     playlist: SavedPlaylist,
-    isPlaying: Boolean,
-    playbackSource: String,
+    isThisPlaylistPlaying: Boolean,
     onClick: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onPlay: () -> Unit = {},
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(GroupOuterRadius),
+    shape: androidx.compose.ui.graphics.Shape = SkinCornerShape(GroupOuterRadius),
     modifier: Modifier = Modifier,
 ) {
-    val isThisPlaylistPlaying = isPlaying && playbackSource == playlist.title
     LibraryHeroCard(
         title = "Local songs",
         subtitle = if (playlist.tracks.isNotEmpty()) {
@@ -483,19 +489,14 @@ internal fun LocalSongsHeroCard(
         shape = shape,
         onClick = onClick,
         modifier = modifier,
-        badgeOverlay = if (isThisPlaylistPlaying) {
-            {
-                com.lastwave.app.ui.player.PlayingWaveBars(
-                    Modifier.align(Alignment.BottomEnd).padding(3.dp).size(20.dp, 16.dp),
-                )
-            }
-        } else null,
+        playing = isThisPlaylistPlaying,
     )
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun SpotifyPlaylistCard(
+    isThisPlaylistPlaying: Boolean,
     playlist: com.lastwave.app.data.playlist.SpotifyUserPlaylist,
     position: com.lastwave.app.ui.common.GroupPosition = com.lastwave.app.ui.common.GroupPosition.SINGLE,
     onClick: () -> Unit,
@@ -510,7 +511,7 @@ internal fun SpotifyPlaylistCard(
         label = "spCardScale",
     )
 
-    Card(
+    SkinCard(
         shape = com.lastwave.app.ui.common.groupShape(position),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -538,7 +539,7 @@ internal fun SpotifyPlaylistCard(
             Box(
                 modifier = Modifier
                     .size(60.dp)
-                    .clip(RoundedCornerShape(14.dp)),
+                    .clip(SkinCornerShape(14.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (isLiked) {
@@ -584,6 +585,7 @@ internal fun SpotifyPlaylistCard(
                         )
                     }
                 }
+                if (isThisPlaylistPlaying) LibraryPlayingBadge()
             }
 
             Spacer(Modifier.width(14.dp))
@@ -616,6 +618,7 @@ internal fun SpotifyPlaylistCard(
 
 @Composable
 internal fun OfflinePlaylistCard(
+    isThisPlaylistPlaying: Boolean,
     playlist: com.lastwave.app.data.localmusic.LocalOfflineRepository.OfflinePlaylist,
     firstTrack: GeneratedTrack?,
     position: com.lastwave.app.ui.common.GroupPosition,
@@ -658,15 +661,18 @@ internal fun OfflinePlaylistCard(
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ArtworkImage(
-                name = firstTrack?.name ?: playlist.name,
-                artist = firstTrack?.artist ?: "",
-                embeddedUrl = firstTrack?.artworkUrl,
-                fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic,
-                modifier = Modifier
-                    .size(60.dp)
-                    .clip(RoundedCornerShape(14.dp)),
-            )
+            Box(Modifier.size(60.dp)) {
+                ArtworkImage(
+                    name = firstTrack?.name ?: playlist.name,
+                    artist = firstTrack?.artist ?: "",
+                    embeddedUrl = firstTrack?.artworkUrl,
+                    fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic,
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(SkinCornerShape(14.dp)),
+                )
+                if (isThisPlaylistPlaying) LibraryPlayingBadge()
+            }
 
             Spacer(Modifier.width(14.dp))
 
@@ -714,6 +720,206 @@ internal fun OfflinePlaylistCard(
                         onClick = {
                             menuExpanded = false
                             onDelete()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SavedAlbumCard(
+    album: com.lastwave.app.data.playlist.SavedLibraryCollections.SavedLibraryAlbum,
+    position: com.lastwave.app.ui.common.GroupPosition,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cardScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "savedAlbumScale",
+    )
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    SkinCard(
+        shape = com.lastwave.app.ui.common.groupShape(position),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick)
+                        onClick()
+                    },
+                )
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ArtworkImage(
+                name = album.title,
+                artist = album.artist,
+                embeddedUrl = album.artworkUrl,
+                fallbackIcon = Icons.Rounded.Album,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(SkinCornerShape(14.dp)),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = album.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                val kind = if (album.fromYouTube) "YouTube Music" else stringResource(R.string.pl_saved_album)
+                val sub = listOfNotNull(kind, album.artist.takeIf { it.isNotBlank() }, album.year?.takeIf { it.isNotBlank() })
+                    .joinToString(" • ")
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box {
+                IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.pl_options_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.pl_remove_from_library), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuExpanded = false
+                            onRemove()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SavedArtistCard(
+    artist: com.lastwave.app.data.playlist.SavedLibraryCollections.SavedLibraryArtist,
+    position: com.lastwave.app.ui.common.GroupPosition,
+    onClick: () -> Unit,
+    onUnfollow: () -> Unit,
+) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cardScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "savedArtistScale",
+    )
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    SkinCard(
+        shape = com.lastwave.app.ui.common.groupShape(position),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick)
+                        onClick()
+                    },
+                )
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ArtworkImage(
+                name = artist.name,
+                artist = artist.name,
+                embeddedUrl = artist.artworkUrl,
+                fallbackIcon = Icons.Rounded.Person,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = artist.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                val sub = if (artist.fromYouTube) {
+                    "YouTube Music • ${stringResource(R.string.pl_saved_artist)}"
+                } else {
+                    stringResource(R.string.pl_saved_artist)
+                }
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box {
+                IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.pl_options_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.pl_unfollow), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuExpanded = false
+                            onUnfollow()
                         },
                     )
                 }

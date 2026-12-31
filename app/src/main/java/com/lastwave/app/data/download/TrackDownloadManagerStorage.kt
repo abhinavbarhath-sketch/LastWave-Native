@@ -664,7 +664,7 @@ private suspend fun TrackDownloadManager.scanStorageDownloadsLocked(
 
                 val ext = file.extension.lowercase()
                 val isFlac = ext == "flac" || ext == "wav"
-                val badge = formatBadgeForExtension(ext, bitrateKbps)
+                val badge = if (ext == "m4a" || ext == "mp4" || ext == "aac") m4aBadge(context, Uri.fromFile(file)) else formatBadgeForExtension(ext, bitrateKbps)
 
                 val existingMatch = existingByKey[trackKey] ?: existingById ?: knownKeyFor(title, artist)
                 if (existingMatch != null) {
@@ -790,7 +790,7 @@ private suspend fun TrackDownloadManager.scanStorageDownloadsLocked(
             if (activeKeys.contains(trackKey)) continue
 
             val isFlac = ext == "flac" || ext == "wav" || entry.mimeType.contains("flac", ignoreCase = true)
-            val badge = formatBadgeForExtension(ext, bitrateKbps)
+            val badge = if (ext == "m4a" || ext == "mp4" || ext == "aac") m4aBadge(context, entry.uri) else formatBadgeForExtension(ext, bitrateKbps)
             val existingMatch = existingByKey[trackKey] ?: knownKeyFor(title, artist)
             if (existingMatch != null && !shouldReplaceExistingScanEntry(existingMatch, isFlac, entry.sizeBytes, bitrateKbps, entry.name, badge)) {
                 continue
@@ -975,7 +975,12 @@ private suspend fun TrackDownloadManager.scanStorageDownloadsLocked(
                         if (activeKeys.contains(trackKey)) continue
 
                         val isFlac = mime.contains("flac") || ext == "flac" || ext == "wav"
-                        val badge = if (ext.isNotBlank()) formatBadgeForExtension(ext, bitrateKbps) else formatBadgeForMime(mime)
+                        val badge = when {
+                            ext == "m4a" || ext == "mp4" || ext == "aac" ||
+                                (ext.isBlank() && (mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac"))) -> m4aBadge(context, uri)
+                            ext.isNotBlank() -> formatBadgeForExtension(ext, bitrateKbps)
+                            else -> formatBadgeForMime(mime)
+                        }
                         val existingMatch = existingByKey[trackKey] ?: existingById ?: knownKeyFor(title, artist)
                         if (existingMatch != null) {
                             if (existingMatch.filePath == uriStr || existingMatch.mediaStoreUri == uriStr) continue
@@ -1474,3 +1479,9 @@ internal suspend fun TrackDownloadManager.deleteOrphanFilesImpl(paths: List<Stri
             deleteUnwantedFileImpl(path) == UnwantedFileDeleteResult.Deleted
         }
     }
+
+/** Dolby and AAC share the .m4a extension and MIME type; only the track inside tells them apart. */
+private fun m4aBadge(context: Context, uri: Uri): String {
+    val mime = com.lastwave.app.playback.AudioHeaderInspector.audioTrackMime(context, uri).orEmpty()
+    return if (mime.startsWith("audio/eac3") || mime.startsWith("audio/ac4")) "DOLBY ATMOS" else "M4A AAC"
+}

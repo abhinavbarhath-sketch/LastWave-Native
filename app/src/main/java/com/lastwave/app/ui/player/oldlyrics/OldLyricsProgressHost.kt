@@ -68,8 +68,10 @@ internal fun OldSyncedLyricsProgressHost(
     // exactly on the next line boundary, so focus still moves on time.
     // Word-synced lyrics keep the per-frame clock for the karaoke wipe.
     val stage = remember(lines) { buildLyricsStage(lines) }
-    val lineSyncedOnly = remember(stage) {
-        stage.items.none { it is LyricLineGroup && it.isWordSynced }
+    val hasRomanization = subLines?.any { !it.isNullOrBlank() } == true ||
+        (displayMode.showsRomanization && lines.any { !it.transliteration.isNullOrBlank() })
+    val lineSyncedOnly = remember(stage, hasRomanization) {
+        stage.items.none { it is LyricLineGroup && it.isWordSynced } && !hasRomanization
     }
     val clock = remember(progressFlow, stage, state.current?.mediaIdKey()) {
         LyricsPlaybackClock(progressInitial.positionMs, System.nanoTime())

@@ -1,5 +1,14 @@
 package com.lastwave.app.ui.common
 
+import com.lastwave.app.ui.theme.segmentSurface
+import com.lastwave.app.ui.theme.LocalIosTheme
+import com.lastwave.app.ui.theme.iosPressScale
+import com.lastwave.app.ui.skin.LocalSkin
+import com.kyant.shapes.UnevenRoundedRectangle
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.runtime.ReadOnlyComposable
+import com.lastwave.app.ui.skin.SkinCard
+import com.lastwave.app.ui.skin.SkinCornerShape
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -18,16 +27,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
+import com.lastwave.app.ui.theme.ThemedIcon as Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
+import com.lastwave.app.ui.theme.ThemedSwitch as Switch
 import androidx.compose.material3.ripple
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -68,22 +76,38 @@ import androidx.compose.ui.unit.dp
 enum class GroupPosition { SINGLE, TOP, MIDDLE, BOTTOM }
 
 val GroupOuterRadius = 22.dp
-val GroupInnerRadius = 6.dp
-val GroupGap = 3.dp
-internal val GroupIconBadgeShape = RoundedCornerShape(14.dp)
+val GroupInnerRadius @Composable @ReadOnlyComposable get() = if (LocalIosTheme.current) 8.dp else 6.dp
+val GroupGap @Composable @ReadOnlyComposable get() = if (LocalIosTheme.current) 5.dp else 3.dp
 
+// Kyant's continuous corners match Rapleify's ExpressiveCards. Cache all four list shapes.
+private val iosGroupShapes = GroupPosition.entries.associateWith { position ->
+    val top = if (position == GroupPosition.TOP || position == GroupPosition.SINGLE) 22.dp else 8.dp
+    val bottom = if (position == GroupPosition.BOTTOM || position == GroupPosition.SINGLE) 22.dp else 8.dp
+    UnevenRoundedRectangle(top, top, bottom, bottom)
+}
+
+internal val groupContainer
+    @Composable @ReadOnlyComposable get() = if (LocalIosTheme.current) MaterialTheme.colorScheme.segmentSurface
+        else MaterialTheme.colorScheme.surfaceContainer
+
+internal val GroupIconBadgeShape @Composable @ReadOnlyComposable get() = SkinCornerShape(14.dp)
+
+@Composable
+@ReadOnlyComposable
 fun groupShape(
     position: GroupPosition,
     outerRadius: Dp = GroupOuterRadius,
     innerRadius: Dp = GroupInnerRadius,
-): RoundedCornerShape = when (position) {
-    GroupPosition.SINGLE -> RoundedCornerShape(outerRadius)
-    GroupPosition.TOP -> RoundedCornerShape(
+): Shape = if (LocalIosTheme.current && LocalSkin.current == null) {
+    iosGroupShapes.getValue(position)
+} else when (position) {
+    GroupPosition.SINGLE -> SkinCornerShape(outerRadius)
+    GroupPosition.TOP -> SkinCornerShape(
         topStart = outerRadius, topEnd = outerRadius,
         bottomStart = innerRadius, bottomEnd = innerRadius,
     )
-    GroupPosition.MIDDLE -> RoundedCornerShape(innerRadius)
-    GroupPosition.BOTTOM -> RoundedCornerShape(
+    GroupPosition.MIDDLE -> SkinCornerShape(innerRadius)
+    GroupPosition.BOTTOM -> SkinCornerShape(
         topStart = innerRadius, topEnd = innerRadius,
         bottomStart = outerRadius, bottomEnd = outerRadius,
     )
@@ -120,6 +144,7 @@ fun ExpressiveGroup(
 // Returns State so callers read it inside graphicsLayer: a plain Float recomposed the whole row every spring frame.
 @Composable
 fun rememberGroupPressScale(interactionSource: MutableInteractionSource): State<Float> {
+    if (LocalIosTheme.current) return iosPressScale(interactionSource, 0.985f)
     val pressed by interactionSource.collectIsPressedAsState()
     return animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
@@ -137,6 +162,12 @@ fun GroupIconBadge(
     size: Dp = 44.dp,
     iconSize: Dp = 22.dp,
 ) {
+    if (LocalIosTheme.current) {
+        val ink = if (container == MaterialTheme.colorScheme.errorContainer) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.primary
+        Icon(icon, null, modifier.size(24.dp), ink)
+        return
+    }
     Box(
         modifier
             .size(size)
@@ -169,10 +200,10 @@ fun ExpressiveGroupRow(
     val titleColor = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     val shape = groupShape(position)
 
-    Card(
+    SkinCard(
         onClick = onClick,
         shape = shape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(containerColor = groupContainer),
         // 0dp deliberately: Material3's Card blends a primary-tinted alpha
         // layer on top of containerColor above 0dp tonalElevation, which
         // read as a second, unintended layer behind these rows' own tonal
@@ -252,6 +283,7 @@ fun ExpressiveGroupTrackRow(
      *  the caller already knows the count and no lookup is wanted. */
     badgeArtist: String? = null,
     badgePlays: Long? = null,
+    isExplicit: Boolean = false,
     leading: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -261,10 +293,10 @@ fun ExpressiveGroupTrackRow(
     val shape = groupShape(position)
     val playingContainer = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
 
-    Card(
+    SkinCard(
         shape = shape,
         colors = CardDefaults.cardColors(
-            containerColor = if (isPlaying) playingContainer else MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = if (isPlaying) playingContainer else groupContainer,
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = modifier
@@ -274,7 +306,8 @@ fun ExpressiveGroupTrackRow(
                 scaleX = scale
                 scaleY = scale
             }
-            .combinedClickable(
+            .trackClicks(
+                track = queueTrack,
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 onClick = onClick,
@@ -297,6 +330,7 @@ fun ExpressiveGroupTrackRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    ExplicitTitle(isExplicit) {
                     Text(
                         title,
                         style = MaterialTheme.typography.bodyLarge,
@@ -307,6 +341,7 @@ fun ExpressiveGroupTrackRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    }
                     // One popularity chip at most, only for songs the user has
                     // actually played — never-played rows stay clean.
                     if (badgeArtist != null || badgePlays != null) {

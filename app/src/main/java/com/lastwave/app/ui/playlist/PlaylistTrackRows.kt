@@ -44,11 +44,8 @@ internal fun playlistTrackDisplayIndices(
     return sorted.filter { tracks[it].name.lowercase().contains(clean) || tracks[it].artist.lowercase().contains(clean) }
 }
 
-/**
- * Stable item keys aligned to display order rather than mutable source indices,
- * so Compose keeps each row alive while dragging across neighbors.
- */
-internal fun playlistTrackDisplayKeys(tracks: List<GeneratedTrack>): List<String> {
+/** One stable, unique key per row; repeats of a song get an occurrence number. */
+internal fun playlistTrackKeys(tracks: List<GeneratedTrack>): List<String> {
     val counts = HashMap<String, Int>(tracks.size)
     return tracks.map { track ->
         val base = if (track.url.isNotBlank()) {
@@ -61,6 +58,10 @@ internal fun playlistTrackDisplayKeys(tracks: List<GeneratedTrack>): List<String
         "$base#$n"
     }
 }
+
+/** Alias kept for fork callers/tests expecting display-order key helper. */
+internal fun playlistTrackDisplayKeys(tracks: List<GeneratedTrack>): List<String> =
+    playlistTrackKeys(tracks)
 
 internal data class PlaylistLayoutItemSlot(
     val key: Any,
@@ -91,7 +92,6 @@ internal fun findPlaylistDragSwapTarget(
     }
     return null
 }
-
 internal fun selectedPlaylistTrackIndex(tracks: List<GeneratedTrack>, sourceIndex: Int, selected: GeneratedTrack): Int? {
     fun GeneratedTrack.matchesSelected() = this == selected || (selected.url.isNotBlank() && url == selected.url)
     if (tracks.getOrNull(sourceIndex)?.matchesSelected() == true) return sourceIndex
