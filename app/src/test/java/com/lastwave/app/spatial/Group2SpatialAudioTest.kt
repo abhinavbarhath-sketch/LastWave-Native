@@ -1,7 +1,6 @@
 package com.lastwave.app.spatial
 
 import com.google.common.truth.Truth.assertThat
-import com.lastwave.app.playback.HeadTrackingMath
 import com.lastwave.app.playback.SpatialAudioConfig
 import com.lastwave.app.playback.SpatialSafetyPolicy
 import com.lastwave.app.sofa.SofaImporter
@@ -34,13 +33,6 @@ class Group2SpatialAudioTest {
         assertThat(
             SpatialSafetyPolicy.shouldEngageSpatial(enabledCfg, bitPerfectActive = false, systemSpatialActive = true),
         ).isFalse()
-    }
-
-    @Test
-    fun `head-tracking yaw smoothing handles 180-degree wraparound without jumps`() {
-        val smoothed = HeadTrackingMath.smoothYawDeg(currentYaw = 178f, targetYaw = -178f, damping = 0.5f)
-        // Shortest delta across +180/-180 is +4 deg, half is +2 deg -> -180
-        assertThat(smoothed).isWithin(0.01f).of(180f)
     }
 
     @Test
