@@ -208,8 +208,7 @@ void DspProcessor::configure(double sampleRate) noexcept {
     nightRelease_ = static_cast<float>(1.0 - std::exp(-1.0 / (sampleRate_ * 0.350)));
     equalizerGainSmoothing_ = static_cast<float>(1.0 - std::exp(
         -static_cast<double>(kEqCoefficientIntervalFrames) / (sampleRate_ * 0.010)));
-    limiterRelease_ = static_cast<float>(
-        1.0 - std::exp(-1.0 / (sampleRate_ * 0.150)));
+    limiterRelease_ = 1.0 - std::exp(-1.0 / (sampleRate_ * 0.150));
     dcBlockerR_ = static_cast<float>(
         std::exp(-2.0 * kPi * 10.0 / sampleRate_));
     microFadeFrameCount_ = std::max(
@@ -256,7 +255,7 @@ void DspProcessor::configure(double sampleRate) noexcept {
     equalizerUpdateCountdown_ = 0;
     equalizerHeadroomCountdown_ = 0;
     appliedEqualizerRevision_ = targetEqualizerRevision_.load(std::memory_order_acquire);
-    limiterGain_ = 1.0F;
+    limiterGain_ = 1.0;
     clarityChainActive_ = currentWet_ > 0.0F;
     currentCrossfeedWet_ = targetCrossfeedEnabled_.load(std::memory_order_acquire) ? 1.0F : 0.0F;
     crossfeedChainActive_ = currentCrossfeedWet_ > 0.0F;
@@ -315,7 +314,7 @@ void DspProcessor::reset() noexcept {
     mbEnv_.fill(0.0F);
     prevTpSampleL_.fill(0.0F);
     prevTpSampleR_.fill(0.0F);
-    truePeakGain_ = 1.0F;
+    truePeakGain_ = 1.0;
     roomDelayL_.fill(0.0F);
     roomDelayR_.fill(0.0F);
     roomWriteIdx_ = 0;
@@ -355,7 +354,7 @@ void DspProcessor::reset() noexcept {
     spatial8d_.reset();
     reverb_.clear();
     module_.clear();
-    limiterGain_ = 1.0F;
+    limiterGain_ = 1.0;
     nightEnvelope_ = 0.0F;
     prevOutL_.fill(0.0F);
     prevOutR_.fill(0.0F);
@@ -1540,7 +1539,7 @@ void DspProcessor::process(
         moduleActive ||
         activeEqualizerBands_ != 0U ||
         std::abs(currentPreampGain_ - 1.0F) >= 0.00001F ||
-        std::abs(limiterGain_ - 1.0F) >= 0.00001F ||
+        std::abs(limiterGain_ - 1.0) >= 0.00001 ||
         spatialChainActive_ ||
         spatialCore_.isActive();
     // Peak protection is needed while an enhancement is active or releasing,
@@ -2085,14 +2084,17 @@ void DspProcessor::process(
             prevTpSampleL_[0] = prevTpSampleL_[1]; prevTpSampleL_[1] = outputLeft;
             prevTpSampleR_[0] = prevTpSampleR_[1]; prevTpSampleR_[1] = outputRight;
             const float tpMax = std::max(tpL, tpR);
-            const float reqTp = tpMax > kTruePeakCeiling ? (kTruePeakCeiling / tpMax) : 1.0F;
+            const double reqTp = tpMax > kTruePeakCeiling ? static_cast<double>(kTruePeakCeiling / tpMax) : 1.0;
             if (reqTp < truePeakGain_) {
                 truePeakGain_ = reqTp;
             } else {
-                truePeakGain_ += (1.0F - truePeakGain_) * limiterRelease_;
+                // Track in double so ULP rounding near 1.0 never stalls release.
+                truePeakGain_ += (1.0 - truePeakGain_) * limiterRelease_;
+                if (1.0 - truePeakGain_ < 0.00001) truePeakGain_ = 1.0;
             }
-            outputLeft *= truePeakGain_;
-            outputRight *= truePeakGain_;
+            const float tpGain = static_cast<float>(truePeakGain_);
+            outputLeft *= tpGain;
+            outputRight *= tpGain;
         }
 
         // 4x Oversampled True-Peak estimation (Catmull-Rom inter-sample check)
@@ -2122,16 +2124,18 @@ void DspProcessor::process(
         }
         // Envelope true-peak limiter for extreme overloads (> 1.05 true-peak)
         constexpr float kLimiterEngageThreshold = 1.05F;
-        const float requiredLimiterGain = protectionRequired && peak > kLimiterEngageThreshold
-            ? kLimiterEngageThreshold / peak
-            : 1.0F;
+        const double requiredLimiterGain = protectionRequired && peak > kLimiterEngageThreshold
+            ? static_cast<double>(kLimiterEngageThreshold / peak)
+            : 1.0;
         if (requiredLimiterGain < limiterGain_) {
             limiterGain_ = requiredLimiterGain;
         } else {
-            limiterGain_ += (1.0F - limiterGain_) * limiterRelease_;
-            if (1.0F - limiterGain_ < 0.00001F) limiterGain_ = 1.0F;
+            // Track in double so float32 ULP rounding near 1.0F never stalls
+            // limiterGain_ (at 48 kHz, (1 - 0.999785) * 1.39e-4 < 0.5 ulp).
+            limiterGain_ += (1.0 - limiterGain_) * limiterRelease_;
+            if (1.0 - limiterGain_ < 0.00001) limiterGain_ = 1.0;
         }
-        float finalGain = limiterGain_;
+        float finalGain = static_cast<float>(limiterGain_);
         if (microFadePosition_ < microFadeFrameCount_) {
             const double phase = kPi * static_cast<double>(microFadePosition_ + 1) /
                 static_cast<double>(microFadeFrameCount_);
@@ -2170,7 +2174,7 @@ void DspProcessor::process(
             dcYPrev_[ch] = 0.0;
         }
     }
-    if (!std::isfinite(limiterGain_)) limiterGain_ = 1.0F;
+    if (!std::isfinite(limiterGain_)) limiterGain_ = 1.0;
     if (!std::isfinite(currentPreampGain_)) currentPreampGain_ = 1.0F;
     crossfeed_.settle();
     for (auto& band : equalizerBands_) band.settle();
@@ -2225,7 +2229,7 @@ void DspProcessor::process(
     graph_.recordNodeMetrics(DspNodeType::kParametricEq, 0.0f, linearPhaseGeq_.latencySamples());
     graph_.recordNodeMetrics(DspNodeType::kLimiter, 0.0f, truePeakLimiter_.latencySamples());
     smoothVolume_.process(samples, frameCount, channelCount);
-    const float legacyGrDb = -20.0F * std::log10(std::max(limiterGain_, 1.0e-4F));
+    const float legacyGrDb = -20.0F * std::log10(std::max(static_cast<float>(limiterGain_), 1.0e-4F));
     const float reductionDb = std::max(legacyGrDb, truePeakLimiter_.gainReductionDb());
     graph_.sanitizeAndMeterOutput(samples, frameCount, channelCount, inputPeakLinear, reductionDb, false);
     if (telemetryRequested) {

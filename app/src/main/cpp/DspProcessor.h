@@ -402,9 +402,9 @@ private:
     float currentPreampDb_{0.0F};
     float currentPreampGain_{1.0F};
     float equalizerMaximumBoostDb_{0.0F};
-    float limiterGain_{1.0F};
+    double limiterGain_{1.0};
     float equalizerGainSmoothing_{0.1F};
-    float limiterRelease_{0.001F};
+    double limiterRelease_{0.001};
     // One-pole DC blocker (10 Hz). Removes stream DC offset so peaks keep the
     // full symmetric headroom; transparent for DC-free program material.
     float dcBlockerR_{0.999F};
@@ -626,7 +626,7 @@ private:
     std::array<float, 3> mbEnv_{};
     std::array<float, 2> prevTpSampleL_{};
     std::array<float, 2> prevTpSampleR_{};
-    float truePeakGain_{1.0F};
+    double truePeakGain_{1.0};
     static constexpr std::size_t kRoomDelayLen = 4096;
     std::array<float, kRoomDelayLen> roomDelayL_{};
     std::array<float, kRoomDelayLen> roomDelayR_{};
