@@ -889,6 +889,20 @@ class PlaylistViewModel @Inject constructor(
      * renders the Room flow, so there is no optimistic copy for a reload to
      * fight. YouTube-only playlists have no remote move API, so they stay locked.
      */
+    fun moveTrack(playlistId: Long, fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex) return
+        if (playlistId < 0L) {
+            _uiState.update { it.copy(toastMessage = "Reorder works for local playlists") }
+            return
+        }
+        val current = _uiState.value.detailPlaylist?.takeIf { it.id == playlistId } ?: return
+        if (fromIndex !in current.tracks.indices || toIndex !in current.tracks.indices) return
+        val reordered = current.tracks.toMutableList().apply {
+            add(toIndex, removeAt(fromIndex))
+        }
+        persistOrder(playlistId, reordered)
+    }
+
     fun persistOrder(playlistId: Long, orderedTracks: List<GeneratedTrack>) {
         if (playlistId < 0L) {
             _uiState.update { it.copy(toastMessage = "Reorder works for local playlists") }

@@ -85,12 +85,14 @@ internal fun SkinDetailTrackRow(
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     queueTrack: (() -> PlayableTrack)? = null,
     isExplicit: Boolean = false,
+    badgeArtist: String? = null,
+    badgePlays: Long? = null,
     leading: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val layout = skinDetailLayout()
     if (layout == SkinDetailLayout.DEFAULT) {
-        ExpressiveGroupTrackRow(title, subtitle, position, onClick, modifier, isPlaying, onLongClick, contentPadding, queueTrack, isExplicit, leading, trailing)
+        ExpressiveGroupTrackRow(title, subtitle, position, onClick, modifier, isPlaying, onLongClick, contentPadding, queueTrack, isExplicit, badgeArtist, badgePlays, leading, trailing)
         return
     }
     val colors = MaterialTheme.colorScheme

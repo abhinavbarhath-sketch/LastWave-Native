@@ -79,8 +79,6 @@ open class MainShellActivity : androidx.fragment.app.FragmentActivity() {
     lateinit var sdui: dagger.Lazy<com.lastwave.app.data.sdui.SduiRepository>
 
     private var lastForegroundSyncElapsedMs = 0L
-
-    private var launchSplash by mutableStateOf<SplashScreenViewProvider?>(null)
     private val launchIcon by lazy { AppIconManager.currentIcon(this) }
 
     private val audioPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->

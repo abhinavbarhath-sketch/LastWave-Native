@@ -7228,7 +7228,7 @@ class MusicPlayer @Inject constructor(
         val usbActive = exclusiveUsbOutput.isActive()
         val internalActive = internalDirectOutput.isActive()
         val internalAlive = !internalActive || internalDirectOutput.isAlive()
-        val systemMusicActive = directOutputBypass || cachedMusicActive
+        val systemMusicActive = directOutputBypass || cachedMusicActive != false
         val sinkWriteStalled = activeSink?.isWriteStalled(nowMs, SINK_WRITE_STALL_TIMEOUT_MS) == true
         val sinkDigitalSilence = activeSink?.isDigitalSilenceStalled(nowMs, SILENT_PCM_TIMEOUT_MS) == true
         val durNow = effectiveDuration(player.duration, player, snapshot.durationMs)

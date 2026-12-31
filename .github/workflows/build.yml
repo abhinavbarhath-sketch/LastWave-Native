@@ -104,14 +104,22 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Wconversion -Wshadow -Iapp/src/main/cpp \
             app/src/test/cpp/ReverbTest.cpp app/src/main/cpp/DspProcessor.cpp app/src/main/cpp/ParametricEq.cpp \
-            app/src/main/cpp/SoundGraph.cpp -o "$RUNNER_TEMP/reverb"
+            app/src/main/cpp/SoundGraph.cpp \
+            app/src/main/cpp/Spatial8DNode.cpp app/src/main/cpp/DspGraph.cpp app/src/main/cpp/ConvolverNode.cpp \
+            app/src/main/cpp/DynamicsNodes.cpp app/src/main/cpp/ColorationNodes.cpp app/src/main/cpp/AdvancedNodes.cpp \
+            app/src/main/cpp/VdcParser.cpp app/src/main/cpp/spatial/SpatialDspCore.cpp \
+            app/src/test/cpp/SofaHrtfConvolverStub.cpp -o "$RUNNER_TEMP/reverb"
           "$RUNNER_TEMP/reverb"
 
       - name: Test the sound module engine
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Wconversion -Wshadow -Iapp/src/main/cpp \
             app/src/test/cpp/SoundGraphTest.cpp app/src/main/cpp/DspProcessor.cpp app/src/main/cpp/ParametricEq.cpp \
-            app/src/main/cpp/SoundGraph.cpp -o "$RUNNER_TEMP/sound"
+            app/src/main/cpp/SoundGraph.cpp \
+            app/src/main/cpp/Spatial8DNode.cpp app/src/main/cpp/DspGraph.cpp app/src/main/cpp/ConvolverNode.cpp \
+            app/src/main/cpp/DynamicsNodes.cpp app/src/main/cpp/ColorationNodes.cpp app/src/main/cpp/AdvancedNodes.cpp \
+            app/src/main/cpp/VdcParser.cpp app/src/main/cpp/spatial/SpatialDspCore.cpp \
+            app/src/test/cpp/SofaHrtfConvolverStub.cpp -o "$RUNNER_TEMP/sound"
           "$RUNNER_TEMP/sound"
 
       # The modules live in their own repository. This says how they do in this app; it never fails the build.

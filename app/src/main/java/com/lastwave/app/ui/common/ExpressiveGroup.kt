@@ -278,12 +278,12 @@ fun ExpressiveGroupTrackRow(
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     /** The song this row plays; enables [swipeToQueue]. Leave null for albums, folders and episodes. */
     queueTrack: (() -> com.lastwave.app.playback.PlayableTrack)? = null,
+    isExplicit: Boolean = false,
     /** Artist used only to look up this song's popularity chip (your play
      *  count). Leave null on non-song rows; pass [badgePlays] instead when
      *  the caller already knows the count and no lookup is wanted. */
     badgeArtist: String? = null,
     badgePlays: Long? = null,
-    isExplicit: Boolean = false,
     leading: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
