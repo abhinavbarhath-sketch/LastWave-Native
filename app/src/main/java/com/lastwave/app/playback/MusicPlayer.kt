@@ -258,7 +258,7 @@ class MusicPlayer @Inject constructor(
     /** Bit-Perfect, exclusive USB and "System Audio Effects" all take the app's own effects out of the sound. */
     val isReverbBypassed: Boolean
         get() = isUsbExclusiveActive || systemEffectsEffective ||
-            (nativeBitPerfectApplied && bitPerfectEnabled && !isSpatialAudioCodec(_state.value.audioCodec))
+            (nativeBitPerfectApplied && bitPerfectEnabled && !softwareEffectsActive && !isSpatialAudioCodec(_state.value.audioCodec))
 
     /** [save] is false while a slider is still moving: heard at once, written when it stops. */
     fun setReverb(reverb: ReverbSettings, save: Boolean = true) {
@@ -633,6 +633,11 @@ class MusicPlayer @Inject constructor(
     /** The listener's length, unless the sound module that is on brings its own. */
     internal val effectiveCrossfadeMs: Long
         get() = soundModules.active.value?.transitions?.crossfadeMs ?: crossfadeDurationMs
+    internal val soundModuleActive: Boolean
+        get() = soundModules.active.value != null
+    internal val softwareEffectsActive: Boolean
+        get() = soundModuleActive ||
+            com.lastwave.app.effects.dsp.SpatialFlowEffectsController.hasAnyActiveEffect.value
     internal val onPhoneSpeaker: Boolean
         get() = autoEqController.currentDevice.value?.key == "speaker"
     /**
@@ -2417,8 +2422,7 @@ class MusicPlayer @Inject constructor(
                         else -> handleAudioFocus
                     }
                     createdSink.setBitPerfectRequested(
-                        !isSpatial && bitPerfectEnabled &&
-                            !com.lastwave.app.effects.dsp.SpatialFlowEffectsController.hasAnyActiveEffect.value
+                        !isSpatial && bitPerfectEnabled && !softwareEffectsActive
                     )
                     createdSink.syncExclusiveUsb(isLiveDeck && exclusiveUsbWanted())
                     createdSink.syncInternalDirect(isLiveDeck && !isSpatial && internalDirectWanted())
@@ -3307,6 +3311,21 @@ class MusicPlayer @Inject constructor(
                     val targetSpeed = if (enabled) speed else 1.0f
                     val targetPitch = if (enabled && !pitchMatched) speed else 1.0f
                     setPlaybackParameters(targetSpeed, targetPitch)
+                }
+            }
+        }
+        applicationScope.launch {
+            var lastActive = soundModuleActive
+            soundModules.active.collect { spec ->
+                val active = spec != null
+                if (active == lastActive) return@collect
+                lastActive = active
+                onMain {
+                    // Sound modules run inside DspProcessor, so Bit-Perfect and
+                    // Internal Direct must stand down while a module is active.
+                    updateBitPerfectState()
+                    applyDacRoutingFor(currentSourceRateHz())
+                    updateSignalPath()
                 }
             }
         }

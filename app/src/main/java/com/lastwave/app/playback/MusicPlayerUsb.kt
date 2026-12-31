@@ -294,8 +294,8 @@ internal fun MusicPlayer.checkExclusiveHealth(driftPpm: Double?) {
 internal fun MusicPlayer.internalDirectWanted(): Boolean {
         if (isTvAudioOnly || isCasting) return false
         if (!internalDirectPrefEnabled) return false
-        // Internal Direct skips NativePcmAudioProcessor/DspProcessor where SpatialFlow Effects run.
-        if (com.lastwave.app.effects.dsp.SpatialFlowEffectsController.hasAnyActiveEffect.value) return false
+        // Internal Direct skips NativePcmAudioProcessor/DspProcessor where Sound Modules & SpatialFlow Effects run.
+        if (softwareEffectsActive) return false
         return !isSpatialAudioCodec(_state.value.audioCodec)
     }
 
@@ -388,7 +388,7 @@ internal fun MusicPlayer.applyDacRoutingFor(sourceRateHz: Int?, streamCodec: Str
         // Both decks share the endpoint; only the playing one may hold it.
         val liveSink = activePlayer?.let { playerToSink[it] }
         audioSinks.forEach { sink ->
-            sink.setBitPerfectRequested(!isSpatial && bitPerfectEnabled)
+            sink.setBitPerfectRequested(!isSpatial && bitPerfectEnabled && !softwareEffectsActive)
             sink.syncExclusiveUsb(exclusiveWanted && sink === liveSink)
             sink.syncInternalDirect(internalWanted && sink === liveSink)
         }
@@ -478,7 +478,7 @@ internal fun MusicPlayer.applyDacRoutingFor(sourceRateHz: Int?, streamCodec: Str
         usbDacMonitor.setRouteRequested(exclusive || device != null)
         exclusiveUsbOutput.syncListeningGain()
         audioSinks.forEach { sink -> runCatching { sink.syncPlatformListeningGain() } }
-        manageDacSystemVolume(!isSpatial && bitPerfectEnabled)
+        manageDacSystemVolume(!isSpatial && bitPerfectEnabled && !softwareEffectsActive)
         updateSystemEffectsState()
     }
 
