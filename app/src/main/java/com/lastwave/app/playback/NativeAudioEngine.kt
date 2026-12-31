@@ -1141,8 +1141,8 @@ class NativeAudioEngine @Inject constructor(
                 stereoWidth = effective.stereoWidth,
                 tubeSaturationEnabled = effective.tubeSaturationEnabled,
                 tubeDrive = effective.tubeDrive,
-                roomReverbEnabled = effective.roomReverbEnabled,
-                roomMix = effective.roomMix,
+                roomReverbEnabled = false,
+                roomMix = 0f,
                 truePeakLimiterEnabled = effective.truePeakLimiterEnabled,
             )
         } catch (_: LinkageError) {

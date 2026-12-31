@@ -23,4 +23,23 @@ object SleepTimer {
         val index = MINUTES.indexOf(minutes).coerceAtLeast(0)
         return if (index >= MINUTES.lastIndex) END_OF_TRACK else MINUTES[index + 1]
     }
+
+    data class TickResult(
+        val remainingMs: Long?,
+        val shouldStop: Boolean,
+    )
+
+    fun deadlineForMinutes(minutes: Int, elapsedRealtimeMs: Long): Long? =
+        minutes.takeIf { it > 0 }?.let { elapsedRealtimeMs + it * 60_000L }
+
+    /** Shared across ExoPlayer, Cast, exclusive USB DAC, and idle playback paths. */
+    fun evaluate(deadlineMs: Long?, elapsedRealtimeMs: Long): TickResult {
+        if (deadlineMs == null) return TickResult(remainingMs = null, shouldStop = false)
+        val remaining = deadlineMs - elapsedRealtimeMs
+        return if (remaining <= 0L) {
+            TickResult(remainingMs = null, shouldStop = true)
+        } else {
+            TickResult(remainingMs = remaining, shouldStop = false)
+        }
+    }
 }

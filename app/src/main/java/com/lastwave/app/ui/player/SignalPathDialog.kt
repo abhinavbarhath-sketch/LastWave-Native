@@ -263,9 +263,9 @@ fun SignalPathDialog(
                         val activeCount = report.masteringStages.count { it.active }
                         Text(
                             text = if (report.bitPerfect) {
-                                "18-Stage Mastering: Bypassed (Bit-Perfect)"
+                                "17-Stage Mastering: Bypassed (Bit-Perfect)"
                             } else {
-                                "18-Stage Mastering: $activeCount/18 active · Resampler: ${if (report.resamplerActive) "Active" else "Off"} · TPDF Dither: ${if (report.tpdfDitherActive) "Single-pass" else "Off"}"
+                                "17-Stage Mastering: $activeCount/17 active · Resampler: ${if (report.resamplerActive) "Active" else "Off"} · TPDF Dither: ${if (report.tpdfDitherActive) "Single-pass" else "Off"}"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
@@ -425,78 +425,6 @@ fun SignalPathDialog(
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (bt.isLossyFallback) Color(0xFFFFB74D) else MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                }
-
-                // Spatial Studio Live Telemetry Card (250ms poll while visible)
-                if (nativeAudioEngine != null) {
-                    val spatialContext = androidx.compose.ui.platform.LocalContext.current
-                    val spatialStore = androidx.compose.runtime.remember(spatialContext) {
-                        com.lastwave.app.playback.spatial.SpatialStudioStore(spatialContext.applicationContext)
-                    }
-                    val spatialBundle by spatialStore.bundle.collectAsStateWithLifecycle(
-                        initialValue = com.lastwave.app.playback.spatial.SpatialStudioBundle(),
-                    )
-                    var spatialSnap by androidx.compose.runtime.remember {
-                        androidx.compose.runtime.mutableStateOf(com.lastwave.app.playback.spatial.SpatialTelemetrySnapshot())
-                    }
-                    androidx.compose.runtime.LaunchedEffect(nativeAudioEngine) {
-                        val buf = FloatArray(15)
-                        while (true) {
-                            if (nativeAudioEngine.getSpatialTelemetry(buf)) {
-                                spatialSnap = com.lastwave.app.playback.spatial.SpatialTelemetrySnapshot.fromFloatArray(buf)
-                            }
-                            kotlinx.coroutines.delay(250L)
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp),
-                    ) {
-                        val cfg = spatialBundle.config
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(
-                                    "Spatial Studio Chain",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    when {
-                                        spatialSnap.bypassedBitPerfect || report.bitPerfect -> "BYPASSED (BIT-PERFECT)"
-                                        cfg.enabled && (report.usbExclusiveActive || report.internalDirectActive) -> "BYPASSED (DIRECT)"
-                                        cfg.enabled && report.spatial8dActive -> "${cfg.presetId.label} • Active"
-                                        cfg.enabled -> cfg.presetId.label
-                                        else -> "Off"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (spatialSnap.bypassedBitPerfect || report.bitPerfect || (cfg.enabled && (report.usbExclusiveActive || report.internalDirectActive))) {
-                                        MaterialTheme.colorScheme.tertiary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
-                            }
-                            Text(
-                                "Bass-Mono: ${if (cfg.bassMonoHz == 0) "Off" else "${cfg.bassMonoHz} Hz"} -> Bus: ${cfg.busMode.label} -> HRTF: ${cfg.activeSofaName}${if (spatialSnap.pinnaFallbackActive) " (Pinna-Notch)" else ""}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "Pos: θ ${"%+.1f".format(spatialSnap.thetaDeg)}° φ ${"%+.1f".format(spatialSnap.phiDeg)}° r ${"%.2f".format(spatialSnap.radius)} | HT: Y ${"%+.1f".format(spatialSnap.headYawDeg)}° P ${"%+.1f".format(spatialSnap.headPitchDeg)}° R ${"%+.1f".format(spatialSnap.headRollDeg)}°",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                "Corr: ${"%+.2f".format(spatialSnap.correlation)} | GR: -${"%.1f".format(spatialSnap.limiterGrDb)} dB | Xruns: ${spatialSnap.xrunCount} | CPU: ${"%.1f".format(spatialSnap.cpuLoadPercent)}%",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (spatialSnap.correlation < 0f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             )
                         }
                     }

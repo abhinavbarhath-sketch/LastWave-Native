@@ -25,15 +25,12 @@ import com.lastwave.app.effects.dsp.SpatialFlowEffectsController
 
 /**
  * Self-contained host for the verbatim SpatialFlow Effects Suite (Hub + 5 detail screens).
- * Keeps LastWave's existing DSP/Spatial Studio accessible inside the unified Effects Hub
- * without replacing OG LastWave screens.
  */
 @Composable
 fun SpatialFlowEffectsStudio(
     isLockedByBitPerfect: Boolean = false,
     onBack: () -> Unit,
     onOpenAudioSettings: () -> Unit = onBack,
-    onOpenSpatialDome: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     LaunchedEffect(context) {
@@ -149,7 +146,6 @@ fun SpatialFlowEffectsStudio(
                             if (next == "audio_settings") onOpenAudioSettings() else currentRoute = next
                         },
                         onOpenAudioSettings = onOpenAudioSettings,
-                        onOpenSpatialDome = onOpenSpatialDome,
                     )
                 }
             }

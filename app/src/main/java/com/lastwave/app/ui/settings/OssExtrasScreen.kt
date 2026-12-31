@@ -177,7 +177,7 @@ fun OssExtrasScreen(
             }
         }
 
-        // OuterTune: Skip Silence + Pitch & Speed
+        // OuterTune: Skip Silence
         OssSection("Playback Tuning (OuterTune)") {
             OssToggleRow(
                 title = "Skip Silence",
@@ -190,68 +190,6 @@ fun OssExtrasScreen(
                     }
                 },
             )
-            OssDivider()
-            OssToggleRow(
-                title = "Custom Pitch & Speed",
-                subtitle = "Independent tempo & pitch presets (Slowed, Nightcore, Normal)",
-                checked = settings.pitchSpeedEnabled,
-                onCheckedChange = { on ->
-                    scope.launch {
-                        val sp = if (on) settings.playbackSpeed else 1f
-                        val pt = if (on) settings.playbackPitch else 1f
-                        OssExtrasPrefs.setPitchSpeed(context, on, settings.playbackSpeed, settings.playbackPitch)
-                        viewModel.musicPlayer.setPlaybackParameters(sp, pt)
-                    }
-                },
-            )
-            AnimatedVisibility(visible = settings.pitchSpeedEnabled) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = settings.playbackSpeed == 1f && settings.playbackPitch == 1f,
-                            onClick = {
-                                scope.launch {
-                                    OssExtrasPrefs.setPitchSpeed(context, true, 1f, 1f)
-                                    viewModel.musicPlayer.setPlaybackParameters(1f, 1f)
-                                }
-                            },
-                            label = { Text("Normal") },
-                        )
-                        FilterChip(
-                            selected = settings.playbackSpeed in 0.80f..0.88f,
-                            onClick = {
-                                scope.launch {
-                                    OssExtrasPrefs.setPitchSpeed(context, true, 0.85f, 0.88f)
-                                    viewModel.musicPlayer.setPlaybackParameters(0.85f, 0.88f)
-                                }
-                            },
-                            label = { Text("Slowed") },
-                        )
-                        FilterChip(
-                            selected = settings.playbackSpeed >= 1.20f,
-                            onClick = {
-                                scope.launch {
-                                    OssExtrasPrefs.setPitchSpeed(context, true, 1.25f, 1.18f)
-                                    viewModel.musicPlayer.setPlaybackParameters(1.25f, 1.18f)
-                                }
-                            },
-                            label = { Text("Nightcore") },
-                        )
-                    }
-                    OssSliderRow("Speed", "${"%.2f".format(settings.playbackSpeed)}×", settings.playbackSpeed, 0.5f..2.0f) { v ->
-                        scope.launch {
-                            OssExtrasPrefs.setPitchSpeed(context, true, v, settings.playbackPitch)
-                            viewModel.musicPlayer.setPlaybackParameters(v, settings.playbackPitch)
-                        }
-                    }
-                    OssSliderRow("Pitch", "${"%.2f".format(settings.playbackPitch)}×", settings.playbackPitch, 0.5f..1.5f) { v ->
-                        scope.launch {
-                            OssExtrasPrefs.setPitchSpeed(context, true, settings.playbackSpeed, v)
-                            viewModel.musicPlayer.setPlaybackParameters(settings.playbackSpeed, v)
-                        }
-                    }
-                }
-            }
         }
 
         // Namida: Miniplayer Party Glow

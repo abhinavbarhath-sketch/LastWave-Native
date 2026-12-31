@@ -18,7 +18,6 @@ class Group3MasteringDspTest {
             multibandEnabled = true,
             stereoWidenerEnabled = true,
             tubeSaturationEnabled = true,
-            roomReverbEnabled = true,
             truePeakLimiterEnabled = true,
         )
         val effective = MasteringChainPolicy.effectiveConfig(activeCfg, bitPerfectActive = true)
@@ -56,7 +55,7 @@ class Group3MasteringDspTest {
     }
 
     @Test
-    fun `signal path stage description reports all 18 stages accurately`() {
+    fun `signal path stage description reports all 17 stages accurately`() {
         val stages = MasteringChainPolicy.describeStages(
             config = MasteringChainConfig(enabled = false),
             bitPerfectActive = false,
@@ -67,7 +66,7 @@ class Group3MasteringDspTest {
             outputRateHz = 48_000,
             outputBits = 32,
         )
-        assertThat(stages).hasSize(18)
+        assertThat(stages).hasSize(17)
         assertThat(stages.none { it.active }).isTrue()
     }
 }

@@ -53,7 +53,7 @@ fun MasteringDspSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "18-Stage C++20 Mastering",
+                        text = "17-Stage C++20 Mastering",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -141,13 +141,6 @@ fun MasteringDspSheet(
                 checked = config.tubeSaturationEnabled,
                 enabled = controlsEnabled,
                 onCheckedChange = { onConfigChange(config.copy(tubeSaturationEnabled = it)) },
-            )
-            MasteringToggleRow(
-                title = "Room Reverb",
-                subtitle = "Subtle early reflections for out-of-head realism",
-                checked = config.roomReverbEnabled,
-                enabled = controlsEnabled,
-                onCheckedChange = { onConfigChange(config.copy(roomReverbEnabled = it)) },
             )
             MasteringToggleRow(
                 title = "Oversampled True-Peak Limiter (-1.0 dBTP)",

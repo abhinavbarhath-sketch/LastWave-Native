@@ -131,7 +131,6 @@ import com.lastwave.app.playback.usb.UsbExclusivePrefs
 import com.lastwave.app.widget.WidgetUpdater
 import kotlinx.coroutines.flow.first
 import dagger.hilt.android.qualifiers.ApplicationContext
-import com.lastwave.app.playback.spatial.applySpatialConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -698,8 +697,6 @@ class MusicPlayer @Inject constructor(
     internal val loudnessStage: LoudnessStage by lazy { LoudnessStage(loudnessPrefs.settings, loudnessAlbumKey) }
     /** Real-time 8D binaural orbit stage shared across playback decks. */
     internal val spatial8dStage = com.lastwave.app.spatial.Spatial8dStage()
-    /** Mirrors Spatial Studio DataStore/UI state so Internal Direct won't bypass it. */
-    @Volatile internal var spatialStudioEnabled = false
 
     fun updateSpatial8d(
         enabled: Boolean = spatial8dStage.config.value.enabled,
@@ -2420,7 +2417,7 @@ class MusicPlayer @Inject constructor(
                         else -> handleAudioFocus
                     }
                     createdSink.setBitPerfectRequested(
-                        !isSpatial && bitPerfectEnabled && !spatialStudioEnabled &&
+                        !isSpatial && bitPerfectEnabled &&
                             !com.lastwave.app.effects.dsp.SpatialFlowEffectsController.hasAnyActiveEffect.value
                     )
                     createdSink.syncExclusiveUsb(isLiveDeck && exclusiveUsbWanted())
@@ -2922,7 +2919,7 @@ class MusicPlayer @Inject constructor(
                         usagePositionMs = playhead
                         usageTickMs = usageNow
                     }
-                    val sleepEval = SleepTimerPolicy.evaluate(sleepTimerDeadlineMs, SystemClock.elapsedRealtime())
+                    val sleepEval = SleepTimer.evaluate(sleepTimerDeadlineMs, SystemClock.elapsedRealtime())
                     val sleepRemaining = sleepEval.remainingMs
                     if (sleepEval.shouldStop) {
                         sleepTimerDeadlineMs = null
@@ -3291,27 +3288,6 @@ class MusicPlayer @Inject constructor(
                     }
                     runCatching { nativeAudioEngine.get().setOutputVolume(if (bitPerfectEnabled) 1f else vol) }
                     runCatching { autoMixCoordinator.get().setBaseVolume(vol) }
-                }
-            }
-        }
-
-        applicationScope.launch {
-            val spatialStore = com.lastwave.app.playback.spatial.SpatialStudioStore(appContext)
-            spatialStore.bundle.collect { bundle ->
-                val cfg = bundle.config
-                val active = cfg.enabled &&
-                    cfg.trajectoryMode != com.lastwave.app.playback.spatial.TrajectoryModeId.OFF
-                val changed = spatialStudioEnabled != active
-                spatialStudioEnabled = active
-                runCatching { nativeAudioEngine.get().applySpatialConfig(cfg) }
-                if (changed) {
-                    onMain {
-                        // Engine bit-perfect must follow the Studio toggle too:
-                        // its flag vetoes the native spatial core in-process.
-                        updateBitPerfectState()
-                        applyDacRoutingFor(currentSourceRateHz())
-                        updateSignalPath()
-                    }
                 }
             }
         }
@@ -5412,7 +5388,7 @@ class MusicPlayer @Inject constructor(
         sleepTimerStep = SleepTimer.MINUTES.indexOf(minutes).coerceAtLeast(0)
         sleepTimerEndOfTrack = false
         val now = SystemClock.elapsedRealtime()
-        sleepTimerDeadlineMs = SleepTimerPolicy.deadlineForMinutes(minutes, now)
+        sleepTimerDeadlineMs = SleepTimer.deadlineForMinutes(minutes, now)
         _state.update {
             it.copy(
                 sleepTimerMode = currentSleepTimerMode(),

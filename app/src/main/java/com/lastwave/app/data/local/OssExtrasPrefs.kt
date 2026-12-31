@@ -3,7 +3,6 @@ package com.lastwave.app.data.local
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -16,9 +15,6 @@ private val Context.ossExtrasDataStore by preferencesDataStore(name = "oss_extra
 data class OssExtrasSettings(
     // OuterTune
     val skipSilenceEnabled: Boolean = false,
-    val pitchSpeedEnabled: Boolean = false,
-    val playbackSpeed: Float = 1f,
-    val playbackPitch: Float = 1f,
     // Namida
     val miniplayerPartyGlow: Boolean = false,
     // LibreTube / Tubular
@@ -62,9 +58,6 @@ data class OssExtrasSettings(
 
 object OssExtrasPrefs {
     private val KEY_SKIP_SILENCE = booleanPreferencesKey("skip_silence_enabled")
-    private val KEY_PITCH_SPEED = booleanPreferencesKey("pitch_speed_enabled")
-    private val KEY_SPEED = floatPreferencesKey("playback_speed")
-    private val KEY_PITCH = floatPreferencesKey("playback_pitch")
     private val KEY_MINI_GLOW = booleanPreferencesKey("miniplayer_party_glow")
     private val KEY_SB_ENABLED = booleanPreferencesKey("sponsorblock_enabled")
     private val KEY_SB_CATS = stringSetPreferencesKey("sponsorblock_categories")
@@ -82,9 +75,6 @@ object OssExtrasPrefs {
         context.applicationContext.ossExtrasDataStore.data.map { p ->
             OssExtrasSettings(
                 skipSilenceEnabled = p[KEY_SKIP_SILENCE] ?: false,
-                pitchSpeedEnabled = p[KEY_PITCH_SPEED] ?: false,
-                playbackSpeed = (p[KEY_SPEED] ?: 1f).coerceIn(0.5f, 2.0f),
-                playbackPitch = (p[KEY_PITCH] ?: 1f).coerceIn(0.5f, 1.5f),
                 miniplayerPartyGlow = p[KEY_MINI_GLOW] ?: false,
                 sponsorBlockEnabled = p[KEY_SB_ENABLED] ?: false,
                 sponsorBlockCategories = p[KEY_SB_CATS] ?: OssExtrasSettings.DEFAULT_SB_CATEGORIES,
@@ -102,14 +92,6 @@ object OssExtrasPrefs {
 
     suspend fun setSkipSilence(context: Context, enabled: Boolean) {
         context.applicationContext.ossExtrasDataStore.edit { it[KEY_SKIP_SILENCE] = enabled }
-    }
-
-    suspend fun setPitchSpeed(context: Context, enabled: Boolean, speed: Float, pitch: Float) {
-        context.applicationContext.ossExtrasDataStore.edit {
-            it[KEY_PITCH_SPEED] = enabled
-            it[KEY_SPEED] = speed.coerceIn(0.5f, 2.0f)
-            it[KEY_PITCH] = pitch.coerceIn(0.5f, 1.5f)
-        }
     }
 
     suspend fun setMiniplayerPartyGlow(context: Context, enabled: Boolean) {

@@ -5,8 +5,9 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Configuration for the 18-stage C++20 mastering chain.
+ * Configuration for the 17-stage C++20 mastering chain.
  * All enhancement stages start OFF / bypassed by default.
+ * Room reverb is handled by the player's built-in Reverb card (Reverb.h).
  */
 @Immutable
 data class MasteringChainConfig(
@@ -20,8 +21,6 @@ data class MasteringChainConfig(
     val stereoWidth: Float = 1.15f,
     val tubeSaturationEnabled: Boolean = false,
     val tubeDrive: Float = 0.20f,
-    val roomReverbEnabled: Boolean = false,
-    val roomMix: Float = 0.12f,
     val truePeakLimiterEnabled: Boolean = true,
 )
 
@@ -50,8 +49,6 @@ object MasteringChainPolicy {
             stereoWidth = 1.0f,
             tubeSaturationEnabled = false,
             tubeDrive = 0f,
-            roomReverbEnabled = false,
-            roomMix = 0f,
             truePeakLimiterEnabled = false,
         )
     }
@@ -114,10 +111,9 @@ object MasteringChainPolicy {
             MasteringStageStatus(12, "M/S Stereo Widener (>250 Hz)", on && eff.stereoWidenerEnabled, if (on && eff.stereoWidenerEnabled) "Mono bass <150 Hz" else bpTag),
             MasteringStageStatus(13, "Tube Soft Saturation", on && eff.tubeSaturationEnabled, if (on && eff.tubeSaturationEnabled) "Warm harmonic" else bpTag),
             MasteringStageStatus(14, "8D / Binaural Spatializer", spatialActive && !bitPerfectActive, if (spatialActive && !bitPerfectActive) "Active" else bpTag),
-            MasteringStageStatus(15, "Room Reverb", on && eff.roomReverbEnabled, if (on && eff.roomReverbEnabled) "Early reflections" else bpTag),
-            MasteringStageStatus(16, "libsoxr Sinc Resampler", resampled, if (resampled) "${sourceRateHz} → $outputRateHz Hz" else "Bypassed (rate matched)"),
-            MasteringStageStatus(17, "TPDF Dither", dithered, if (dithered) "Single-pass $outputBits-bit" else "Bypassed (Float/Bit-Perfect)"),
-            MasteringStageStatus(18, "True-Peak Limiter (-1 dBTP)", on && eff.truePeakLimiterEnabled, if (on && eff.truePeakLimiterEnabled) "4x Oversampled" else bpTag),
+            MasteringStageStatus(15, "libsoxr Sinc Resampler", resampled, if (resampled) "${sourceRateHz} → $outputRateHz Hz" else "Bypassed (rate matched)"),
+            MasteringStageStatus(16, "TPDF Dither", dithered, if (dithered) "Single-pass $outputBits-bit" else "Bypassed (Float/Bit-Perfect)"),
+            MasteringStageStatus(17, "True-Peak Limiter (-1 dBTP)", on && eff.truePeakLimiterEnabled, if (on && eff.truePeakLimiterEnabled) "4x Oversampled" else bpTag),
         )
     }
 }
