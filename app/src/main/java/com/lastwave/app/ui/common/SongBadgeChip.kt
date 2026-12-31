@@ -214,6 +214,20 @@ fun SongBadgeChip(
         SongStatsSnapshot(userPlays = knownPlays)
     } else {
         if (artist.isNullOrBlank() || title.isBlank()) return
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val isHiltHost = remember(context) {
+            var cur: android.content.Context? = context
+            var found = false
+            while (cur is android.content.ContextWrapper) {
+                if (cur is dagger.hilt.internal.GeneratedComponentManager<*>) {
+                    found = true
+                    break
+                }
+                cur = cur.baseContext
+            }
+            found || cur is dagger.hilt.internal.GeneratedComponentManager<*>
+        }
+        if (!isHiltHost) return
         val viewModel: SongBadgeViewModel = hiltViewModel()
         val statsByKey by viewModel.cache.statsByKey.collectAsStateWithLifecycle()
         val stat = statsByKey[listeningTrackKey(title, artist)]

@@ -79,7 +79,9 @@ class PlaybackResumePositionTest {
             audioEffectsEngine = mockk(relaxed = true),
             applicationScope = scope,
             downloadedTrackDao = Lazy { mockk(relaxed = true) },
-            usbDacMonitor = mockk(relaxed = true),
+            usbDacMonitor = mockk(relaxed = true) {
+                every { state } returns MutableStateFlow(com.lastwave.app.playback.UsbDacMonitor.State())
+            },
             exclusiveUsbOutput = mockk(relaxed = true),
             songPlayStatsRepository = Lazy { mockk(relaxed = true) },
             internalDirectOutput = mockk(relaxed = true),

@@ -315,10 +315,10 @@ class ListeningHistoryDaoTest {
                 old.durationMs, old.source, old.sourceAccount,
             ))
             it.execSQL("DROP TABLE pending_scrobbles")
-            it.version = 17
+            it.version = 20
         }
         val after = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
-            .addMigrations(LISTENING_HISTORY_VIDEO_ID_MIGRATION, PENDING_SCROBBLES_MIGRATION).allowMainThreadQueries().build()
+            .addMigrations(UPSTREAM_V6_SYNC_V21_MIGRATION).allowMainThreadQueries().build()
         database = after
         val dao = after.listeningHistoryDao()
         assertThat(after.songPlayStatsDao().find(stats.trackKey)).isEqualTo(stats)

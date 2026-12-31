@@ -45,6 +45,7 @@ class DownloadsEntryTest {
         every { downloads.useAlbumArtistForFolders } returns MutableStateFlow(false)
         every { downloads.primaryArtistOnly } returns MutableStateFlow(false)
         every { downloads.isOnline } returns MutableStateFlow(false)
+        every { downloads.flacQualityChecks } returns MutableStateFlow(emptyMap())
         every { downloads.deleteEvents } returns MutableSharedFlow()
         val player = mockk<MusicPlayer>()
         every { player.chromeState } returns MutableStateFlow(PlaybackChromeState())

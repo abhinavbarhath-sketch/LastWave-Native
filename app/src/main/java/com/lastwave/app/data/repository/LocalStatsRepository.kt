@@ -247,7 +247,11 @@ class LocalStatsRepository @Inject constructor(
             Quad4(artDef.await(), listensDef.await(), albumsDef.await(), recentDef.await())
         }
         val legacyArtOnly = legacyArt.map { it.copy(playCount = 0L, totalPlayTimeMs = 0L, lastPlayedAtMillis = 0L) }
-        buildStatsFromSummaries(legacyArtOnly, listens, albumSummaries, distinctListeningHistory(recentRaw), maxRankings = 50)
+        // One account query can return both a legacy username-only row and a newer host|user row
+        // for the same listen; collapse to one entry per (track, second) to match getTimelineEvents.
+        val deduped = distinctListeningHistory(recentRaw)
+            .distinctBy { it.trackKey to (it.listenedAtMillis / 1000L) }
+        buildStatsFromSummaries(legacyArtOnly, listens, albumSummaries, deduped, maxRankings = 50)
     }
 
     private fun buildStatsFromSummaries(
