@@ -236,15 +236,20 @@ internal object NetherShotLayout {
                 val f = if (isKicker[ri]) kickerFont else font
                 fonts[k] = f
                 val cleaned = cleanWord(words[k].text)
-                val shouldCaps = look.caps && !isKicker[ri] && !f.isScript
+                val shouldCaps = when (opts.capsMode) {
+                    NfCapsMode.ALWAYS -> !f.isScript
+                    NfCapsMode.NEVER -> false
+                    NfCapsMode.LOOK -> look.caps && !isKicker[ri] && !f.isScript
+                }
                 texts[k] = if (shouldCaps) cleaned.uppercase(Locale.ROOT) else cleaned
             }
         }
 
         val wd = FloatArray(n) { k -> max(1f, measureText(fonts[k], texts[k], 100f)) }
         val sp = FloatArray(n) { k -> max(12f, measureText(fonts[k], " ", 100f)) * if (look.gap > 0f) look.gap else 1f }
-        val wide = if (look.wide > 0f) look.wide else 0.90f
-        val cap = if (look.cap > 0f) look.cap else 0.40f
+        // Slightly tighter max width & height cap so stacked shots breathe cleanly instead of touching edges.
+        val wide = (if (look.wide > 0f) look.wide else 0.86f).coerceAtMost(0.88f)
+        val cap = (if (look.cap > 0f) look.cap else 0.34f).coerceAtMost(0.36f)
         val rowW100: (List<Int>) -> Float = { row ->
             var sum = 0f
             row.forEachIndexed { j, k -> sum += wd[k] + if (j > 0) sp[k] else 0f }

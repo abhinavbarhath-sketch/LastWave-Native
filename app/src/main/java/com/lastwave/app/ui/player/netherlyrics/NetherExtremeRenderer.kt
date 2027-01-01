@@ -116,7 +116,7 @@ internal class NetherExtremeRenderer {
         }
 
         val rand = NetherRand(shotKey xor spec.key.hashCode())
-        val ground = NetherExtremeLooks.resolveGround(spec, rand, opts.followLastWaveTheme)
+        val ground = NetherExtremeLooks.resolveGround(spec, rand, opts.colorMode)
         val cols = NetherExtremeLooks.resolveColors(
             spec = spec,
             rand = rand,
@@ -124,19 +124,21 @@ internal class NetherExtremeRenderer {
             primary = primaryColor,
             secondary = secondaryColor,
             foreground = foregroundColor,
-            followLastWaveTheme = opts.followLastWaveTheme,
+            colorMode = opts.colorMode,
         )
 
-        // Draw look ground (skipped/transparent when `followLastWaveTheme` is true).
+        // Draw look ground (skipped/transparent when using LastWave theme or White mode).
         drawGround(canvas, width, height, ground, nowMs, shotKey, primaryColor, secondaryColor)
 
         // Subtle cut-zoom + beat kick pulse around screen center.
-        val zoom = 1f + burst * 0.065f * opts.kickIntensity.coerceAtMost(1.5f) + kick * 0.025f
-        val area = NfBox(0f, 0f, width, height)
+        val zoom = 1f + burst * 0.055f * opts.kickIntensity.coerceAtMost(1.5f) + kick * 0.022f
+        val usableHeight = if (opts.showReadableCaption) height * 0.86f else height
+        val area = NfBox(0f, 0f, width, usableHeight)
         val layoutKey = (shotKey.toLong() shl 20) xor
             (spec.key.hashCode().toLong() shl 8) xor
-            ((width.toInt() * 7 + height.toInt() * 13 + (opts.wordSizeScale * 100).toInt() +
-                (if (opts.usePlayerFont) 999 else 0) + (opts.marginFraction * 100).toInt()).toLong())
+            ((width.toInt() * 7 + usableHeight.toInt() * 13 + (opts.wordSizeScale * 100).toInt() +
+                (if (opts.usePlayerFont) 999 else 0) + (opts.marginFraction * 100).toInt() +
+                (opts.capsMode.ordinal * 31)).toLong())
         val layout = if (cachedLayout != null && cachedLayoutKey == layoutKey) {
             cachedLayout!!
         } else {
@@ -177,7 +179,7 @@ internal class NetherExtremeRenderer {
                 flashesEnabled = opts.flashesEnabled,
             )
             if (strobeInvert) {
-                shapePaint.color = if (opts.followLastWaveTheme) primaryColor.toArgbWithAlpha(0.26f)
+                shapePaint.color = if (opts.colorMode != NfColorMode.ORIGINAL) primaryColor.toArgbWithAlpha(0.24f)
                 else AndroidColor.argb(180, 242, 234, 220)
                 canvas.drawRect(0f, 0f, width, height, shapePaint)
             }
@@ -226,6 +228,7 @@ internal class NetherExtremeRenderer {
                 kick = kick,
                 burst = burst,
                 strobeInvert = strobeInvert,
+                ground = ground,
                 cols = cols,
                 primary = primaryColor,
                 secondary = secondaryColor,
@@ -249,17 +252,17 @@ internal class NetherExtremeRenderer {
                 if (posMs < lw.startMs) continue
                 val ageSec = (posMs - lw.startMs) / 1000f
                 val hh = layout.box.height
-                val size = (lw.fontSize * 1.18f).coerceIn(hh * 0.12f, hh * 0.28f)
+                val size = (lw.fontSize * 0.88f).coerceIn(hh * 0.10f, hh * 0.21f)
                 val endOfRow = layout.words.getOrNull(i + 1)?.rowIndex != lw.rowIndex
                 val top = lw.y - lw.asc
                 val ex = if (endOfRow) {
-                    (lw.x + lw.width * 0.5f + size * if (spec.key == "story") 0.52f else 0.24f)
+                    (lw.x + lw.width * 0.5f + size * if (spec.key == "story") 0.56f else 0.34f)
                         .coerceAtMost(width - size * 0.52f)
                 } else {
                     lw.x.coerceIn(size * 0.52f, width - size * 0.52f)
                 }
-                val ey = (if (endOfRow) top - size * 0.04f else top - size * 0.42f)
-                    .coerceIn(size * 0.52f, height - size * 0.52f)
+                val ey = (if (endOfRow) top - size * 0.25f else top - size * 0.56f)
+                    .coerceIn(size * 0.52f, usableHeight - size * 0.52f)
                 NetherEmojiEngine.drawReaction(
                     canvas = canvas,
                     context = context,
@@ -496,7 +499,11 @@ internal class NetherExtremeRenderer {
                     val padX = first.fontSize * 0.30f
                     val padY = first.fontSize * 0.14f
                     rect.set(first.x - first.width * 0.5f - padX, first.y - first.fontSize * 0.52f - padY, last.x + last.width * 0.5f + padX, last.y + first.fontSize * 0.52f + padY)
-                    shapePaint.color = if (opts.followLastWaveTheme) primary.toArgbWithAlpha(0.88f) else AndroidColor.WHITE
+                    shapePaint.color = when (opts.colorMode) {
+                        NfColorMode.LASTWAVE -> primary.toArgbWithAlpha(0.90f)
+                        NfColorMode.WHITE -> AndroidColor.argb(235, 255, 255, 255)
+                        NfColorMode.ORIGINAL -> AndroidColor.WHITE
+                    }
                     canvas.drawRoundRect(rect, first.fontSize * 0.24f, first.fontSize * 0.24f, shapePaint)
                 }
             }
@@ -598,7 +605,7 @@ internal class NetherExtremeRenderer {
                 val starPaint = shapePaint.apply {
                     style = Paint.Style.STROKE
                     strokeWidth = 3.5f
-                    color = (if (opts.followLastWaveTheme) primary else cols.echo).toArgbWithAlpha(0.8f)
+                    color = (if (opts.colorMode != NfColorMode.ORIGINAL) primary else cols.echo).toArgbWithAlpha(0.8f)
                 }
                 for (k in 0 until 3) {
                     val sx = layout.box.x0 + layout.box.width * (0.14f + 0.36f * k)
@@ -647,6 +654,7 @@ internal class NetherExtremeRenderer {
         kick: Float,
         burst: Float,
         strobeInvert: Boolean,
+        ground: NfGround,
         cols: NfLookColors,
         primary: Color,
         secondary: Color,
@@ -675,6 +683,12 @@ internal class NetherExtremeRenderer {
         fillPaint.textSize = lw.fontSize
         strokePaint.textSize = lw.fontSize
         glowPaint.textSize = lw.fontSize
+        val useDropShadow = ground == NfGround.CLEAR && spec.key !in NO_SHADOW_KEYS && spec.key != "focus"
+        if (useDropShadow) {
+            fillPaint.setShadowLayer(10f, 0f, 3f, AndroidColor.argb(155, 0, 0, 0))
+        } else {
+            fillPaint.clearShadowLayer()
+        }
         val baseOffsetY = -(fillPaint.descent() + fillPaint.ascent()) * 0.5f
 
         var displayText = lw.text
@@ -752,7 +766,7 @@ internal class NetherExtremeRenderer {
                 alpha = mixFloat(0.35f, 1f, enter)
             }
             "karaoke", "stack", "glass" -> {
-                if (!sung) alpha = 0.28f
+                if (!sung) alpha = opts.upcomingWordAlpha.coerceIn(0.10f, 0.70f)
                 else if (isLatest) {
                     sx = 1f + kick * 0.04f
                     sy = sx
@@ -760,13 +774,16 @@ internal class NetherExtremeRenderer {
             }
             "highlighter" -> {
                 if (!sung) {
-                    alpha = 0.30f
+                    alpha = opts.upcomingWordAlpha.coerceIn(0.10f, 0.70f)
                 } else {
                     val sweep = lw.width * eOut(ageSec / 0.26f)
                     rect.set(lw.x - lw.width * 0.5f - 8f, lw.y - lw.fontSize * 0.40f, lw.x - lw.width * 0.5f + sweep + 8f, lw.y + lw.fontSize * 0.44f)
-                    shapePaint.color = cols.highlight.toArgbWithAlpha(if (opts.followLastWaveTheme) 0.55f else 0.85f)
+                    shapePaint.color = cols.highlight.toArgbWithAlpha(if (opts.colorMode != NfColorMode.ORIGINAL) 0.62f else 0.85f)
                     canvas.drawRoundRect(rect, 8f, 8f, shapePaint)
-                    if (opts.followLastWaveTheme && luma(cols.highlight) > 0.55f) fillCol = Color.Black
+                    if (opts.colorMode != NfColorMode.ORIGINAL && luma(cols.highlight) > 0.55f) {
+                        fillCol = Color.Black
+                        fillPaint.clearShadowLayer()
+                    }
                 }
             }
             "graffiti" -> {
@@ -806,8 +823,10 @@ internal class NetherExtremeRenderer {
             "acid" -> {
                 sx = mixFloat(0.92f, 1.0f, enter)
                 sy = sx
-                if (opts.followLastWaveTheme) {
-                    fillCol = primary
+                fillCol = when (opts.colorMode) {
+                    NfColorMode.LASTWAVE -> primary
+                    NfColorMode.WHITE -> Color.White
+                    NfColorMode.ORIGINAL -> fillCol
                 }
             }
             "spotlight" -> {
@@ -880,9 +899,10 @@ internal class NetherExtremeRenderer {
                 fillCol = Color.White
             }
             "story" -> {
-                fillCol = if (opts.followLastWaveTheme) {
-                    if (luma(primary) > 0.55f) Color.Black else Color.White
-                } else Color.Black
+                fillCol = when (opts.colorMode) {
+                    NfColorMode.LASTWAVE -> if (luma(primary) > 0.55f) Color.Black else Color.White
+                    NfColorMode.WHITE, NfColorMode.ORIGINAL -> Color.Black
+                }
                 sx = back; sy = back
             }
             "killfeed" -> {
@@ -972,8 +992,8 @@ internal class NetherExtremeRenderer {
                     val pad = lw.fontSize * 0.14f
                     rect.set(-g.advance * 0.52f - pad, -lw.fontSize * 0.52f, g.advance * 0.52f + pad, lw.fontSize * 0.48f)
                     shapePaint.color = when {
-                        opts.followLastWaveTheme && gi % 2 == 0 -> primary.toArgbWithAlpha(0.92f)
-                        opts.followLastWaveTheme -> secondary.toArgbWithAlpha(0.92f)
+                        opts.colorMode == NfColorMode.LASTWAVE && gi % 2 == 0 -> primary.toArgbWithAlpha(0.92f)
+                        opts.colorMode == NfColorMode.LASTWAVE -> secondary.toArgbWithAlpha(0.92f)
                         gi % 3 == 0 -> AndroidColor.rgb(245, 238, 222)
                         gi % 3 == 1 -> AndroidColor.rgb(220, 46, 46)
                         else -> AndroidColor.rgb(24, 24, 28)
@@ -1194,6 +1214,7 @@ internal class NetherExtremeRenderer {
                 canvas.drawText(displayText, 0f, baseOffsetY, fillPaint)
             }
             NfMaterial.COVER_FILL -> {
+                fillPaint.clearShadowLayer()
                 val bmpShader = cachedCoverShader
                 if (bmpShader != null && cachedCoverBmp != null) {
                     val scale = max(viewWidth / cachedCoverBmp!!.width, viewHeight / cachedCoverBmp!!.height)
@@ -1211,6 +1232,7 @@ internal class NetherExtremeRenderer {
                 canvas.drawText(displayText, 0f, baseOffsetY, strokePaint)
             }
             NfMaterial.LIQUID -> {
+                fillPaint.clearShadowLayer()
                 // Hollow outlined shell first, then wavy rising liquid fill clipped inside!
                 strokePaint.color = lineCol.toArgbWithAlpha(alpha)
                 strokePaint.strokeWidth = max(3f, lw.fontSize * 0.045f)
@@ -1233,6 +1255,7 @@ internal class NetherExtremeRenderer {
                 canvas.drawText(displayText, 0f, baseOffsetY, strokePaint)
             }
             NfMaterial.NEON -> {
+                fillPaint.clearShadowLayer()
                 val flicker = if (ageSec < 0.25f) if (sin(nowMs * 0.09) > -0.3) 1f else 0.45f else 1f
                 strokePaint.color = lineCol.toArgbWithAlpha(alpha * flicker)
                 strokePaint.strokeWidth = max(4f, lw.fontSize * 0.08f)
@@ -1241,6 +1264,7 @@ internal class NetherExtremeRenderer {
                 canvas.drawText(displayText, 0f, baseOffsetY, fillPaint)
             }
             NfMaterial.HALFTONE_DOTS -> {
+                fillPaint.clearShadowLayer()
                 fillPaint.color = fillCol.toArgbWithAlpha(alpha)
                 strokePaint.color = AndroidColor.WHITE
                 strokePaint.strokeWidth = max(6f, lw.fontSize * 0.11f)
@@ -1249,21 +1273,25 @@ internal class NetherExtremeRenderer {
             }
             NfMaterial.INK -> {
                 if (spec.key == "karaoke" && sung) {
-                    // Dim unsung shell + bright left-to-right sweep!
-                    fillPaint.color = cols.echo.toArgbWithAlpha(0.55f)
+                    // Dim unsung shell + soft left-to-right sweep matching NetherFlow sweep edge!
+                    val p = c01(progress * 1.05f)
+                    val dimAlpha = opts.upcomingWordAlpha.coerceIn(0.14f, 0.70f)
+                    val softPx = max(10f, lw.fontSize * 0.20f * opts.sweepEdgeSoftness)
+                    val leftX = -lw.width * 0.5f
+                    val cutX = leftX + p * (lw.width + softPx) - softPx * 0.5f
+                    fillPaint.shader = LinearGradient(
+                        cutX - softPx * 0.5f, 0f, cutX + softPx * 0.5f, 0f,
+                        intArrayOf(fillCol.toArgbWithAlpha(alpha), cols.echo.toArgbWithAlpha(dimAlpha)),
+                        null, Shader.TileMode.CLAMP,
+                    )
                     canvas.drawText(displayText, 0f, baseOffsetY, fillPaint)
-                    val fillRight = -lw.width * 0.55f + lw.width * 1.1f * c01(progress * 1.05f)
-                    canvas.save()
-                    canvas.clipRect(-lw.width * 0.6f, -lw.fontSize * 0.7f, fillRight, lw.fontSize * 0.7f)
-                    fillPaint.color = fillCol.toArgbWithAlpha(alpha)
-                    canvas.drawText(displayText, 0f, baseOffsetY, fillPaint)
-                    canvas.restore()
+                    fillPaint.shader = null
                 } else {
                     fillPaint.color = fillCol.toArgbWithAlpha(alpha)
                     canvas.drawText(displayText, 0f, baseOffsetY, fillPaint)
                     if (spec.wear > 0.25f) {
                         // Subtle worn-print speck distress dots (deterministic).
-                        shapePaint.color = if (opts.followLastWaveTheme) AndroidColor.argb(60, 0, 0, 0) else AndroidColor.argb(48, 255, 255, 255)
+                        shapePaint.color = if (opts.colorMode != NfColorMode.ORIGINAL) AndroidColor.argb(54, 0, 0, 0) else AndroidColor.argb(48, 255, 255, 255)
                         for (s in 0 until 5) {
                             val sxp = (hash2(s + index * 7, 13) - 0.5f) * lw.width * 0.8f
                             val syp = (hash2(s + index * 7, 29) - 0.5f) * lw.fontSize * 0.65f
@@ -1275,11 +1303,13 @@ internal class NetherExtremeRenderer {
         }
         fillPaint.shader = null
         fillPaint.maskFilter = null
+        fillPaint.clearShadowLayer()
         fillPaint.textSkewX = 0f
         canvas.restore()
     }
 
     companion object {
         private val UPCOMING_VISIBLE_KEYS = setOf("karaoke", "highlighter", "stack", "glass", "typewriter", "captions", "texts")
+        private val NO_SHADOW_KEYS = setOf("story", "label", "texts", "captions", "collage", "flap", "sticker")
     }
 }

@@ -34,32 +34,90 @@ enum class MixedChangeMode(val id: String, val label: String) {
     }
 }
 
+/** Color palette mode matching NetherFlow `Lyrics colours` / `Extreme colours`. */
+enum class NfColorMode(val id: String, val label: String) {
+    LASTWAVE("lastwave", "LastWave"),
+    WHITE("white", "White"),
+    ORIGINAL("original", "Original"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): NfColorMode = entries.firstOrNull { it.id == id } ?: LASTWAVE
+    }
+}
+
+/** Surrounding context lines shown around the sung line (`Lines around the sung one`). */
+enum class NfLinesAround(val id: String, val label: String) {
+    BOTH("both", "Both"),
+    NEXT_ONLY("next", "Next"),
+    PREV_ONLY("prev", "Prev"),
+    NONE("none", "None"),
+    ;
+
+    val showPrev: Boolean get() = this == BOTH || this == PREV_ONLY
+    val showNext: Boolean get() = this == BOTH || this == NEXT_ONLY
+
+    companion object {
+        fun fromId(id: String?): NfLinesAround = entries.firstOrNull { it.id == id } ?: BOTH
+    }
+}
+
+/** Capitalization rule matching NetherFlow `Lyrics capitals`. */
+enum class NfCapsMode(val id: String, val label: String) {
+    LOOK("look", "As look"),
+    ALWAYS("always", "Always"),
+    NEVER("never", "Never"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): NfCapsMode = entries.firstOrNull { it.id == id } ?: LOOK
+    }
+}
+
 /** Persistent customization options for ported NetherFlow lyrics styles & emojis. */
 @Immutable
 data class NetherLyricsOptions(
     /** Default true: adapt look colors & grounds to LastWave's artwork palette & player backdrop. */
     val followLastWaveTheme: Boolean = true,
+    /** Explicit color mode (`LastWave`, `White`, or `Original` look colors & grounds). */
+    val colorMode: NfColorMode = NfColorMode.LASTWAVE,
     /** Show popping Microsoft 3D Fluent Emojis on matching words & inline emojis. */
     val emojiEnabled: Boolean = true,
+    /** Subtle dark scrim behind lyrics (`Extreme darkening`: 0..0.8) for sharp readability over any cover. */
+    val scrimDarkening: Float = 0.36f,
+    /** Pinned readable subtitle line beneath 2D/3D/Extreme styles so lyrics are always effortless to read. */
+    val showReadableCaption: Boolean = true,
+    /** Which surrounding lines appear (`Scroll`, `DNA` second strand, `Tunnel`, `Cube`). */
+    val linesAround: NfLinesAround = NfLinesAround.BOTH,
+    /** Make each line's longest word bigger & emphasized (`Bigger accent word`). */
+    val biggerAccentWord: Boolean = true,
+    /** Letter casing override (`Lyrics capitals`). */
+    val capsMode: NfCapsMode = NfCapsMode.LOOK,
+    /** Opacity of not-yet-sung words (`Words still to sing`: 0.10..0.70). */
+    val upcomingWordAlpha: Float = 0.34f,
+    /** Softness multiplier for word sweep edge (`0.4` Sharp, `1.0` Soft, `1.8` Very soft). */
+    val sweepEdgeSoftness: Float = 1.0f,
     /** Scale multiplier for Extreme shot words (0.8 / 1.0 / 1.2 / 1.45). */
     val wordSizeScale: Float = 1.0f,
     /** Maximum words grouped into one Extreme kinetic shot (2 / 3 / 5). */
     val wordsPerShot: Int = 3,
     /** Safe margin around Extreme shots as fraction of min viewport dimension. */
-    val marginFraction: Float = 0.05f,
+    val marginFraction: Float = 0.06f,
     /** Pool selection for `Mixed` mode. */
     val mixedMood: MixedMood = MixedMood.BY_SONG,
     /** How frequently `Mixed` rotates looks. */
     val mixedChangeMode: MixedChangeMode = MixedChangeMode.EVERY_FEW_WORDS,
     /** Glow intensity multiplier (0 = Off, 0.5 = Soft, 1.0 = Full). */
-    val glowLevel: Float = 1.0f,
+    val glowLevel: Float = 0.80f,
     /** Audio beat kick & cut-zoom multiplier (0 = Off, 0.5 = Gentle, 1.0 = Normal, 1.5 = Strong). */
-    val kickIntensity: Float = 1.0f,
+    val kickIntensity: Float = 0.85f,
     /** Allow strobe/cut flashes (always WCAG 2.3.1 limited to <= 1 per 500 ms). */
     val flashesEnabled: Boolean = true,
     /** Force LastWave's lyric typeface across every Extreme look instead of each look's own font. */
     val usePlayerFont: Boolean = false,
-)
+) {
+    val usesLastWaveTheme: Boolean get() = followLastWaveTheme && colorMode != NfColorMode.ORIGINAL
+}
 
 internal val LocalNetherLyricsOptions = compositionLocalOf { NetherLyricsOptions() }
 

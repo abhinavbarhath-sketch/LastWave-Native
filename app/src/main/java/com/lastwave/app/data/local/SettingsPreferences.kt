@@ -720,7 +720,15 @@ class SettingsPreferences @Inject constructor(
         val CROSSFADE_SECONDS = intPreferencesKey("lw_crossfade_seconds")
         val LYRICS_STYLE = stringPreferencesKey("lw_lyrics_style")
         val NF_FOLLOW_THEME = booleanPreferencesKey("lw_nf_lyrics_follow_theme")
+        val NF_COLOR_MODE = stringPreferencesKey("lw_nf_lyrics_color_mode")
         val NF_EMOJI_ENABLED = booleanPreferencesKey("lw_nf_lyrics_emoji")
+        val NF_SCRIM_DARK = floatPreferencesKey("lw_nf_lyrics_scrim_dark")
+        val NF_READABLE_CAPTION = booleanPreferencesKey("lw_nf_lyrics_readable_caption")
+        val NF_LINES_AROUND = stringPreferencesKey("lw_nf_lyrics_lines_around")
+        val NF_BIGGER_ACCENT = booleanPreferencesKey("lw_nf_lyrics_bigger_accent")
+        val NF_CAPS_MODE = stringPreferencesKey("lw_nf_lyrics_caps_mode")
+        val NF_UPCOMING_ALPHA = floatPreferencesKey("lw_nf_lyrics_upcoming_alpha")
+        val NF_SWEEP_EDGE = floatPreferencesKey("lw_nf_lyrics_sweep_edge")
         val NF_WORD_SIZE = floatPreferencesKey("lw_nf_lyrics_word_size")
         val NF_WORDS_PER_SHOT = intPreferencesKey("lw_nf_lyrics_words_per_shot")
         val NF_MARGIN = floatPreferencesKey("lw_nf_lyrics_margin")
@@ -939,14 +947,22 @@ class SettingsPreferences @Inject constructor(
                 lyricsStyle = LyricsStyle.fromId(p.readSafely(Keys.LYRICS_STYLE)),
                 netherLyricsOptions = com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions(
                     followLastWaveTheme = p.readSafely(Keys.NF_FOLLOW_THEME) ?: true,
+                    colorMode = com.lastwave.app.ui.player.netherlyrics.NfColorMode.fromId(p.readSafely(Keys.NF_COLOR_MODE)),
                     emojiEnabled = p.readSafely(Keys.NF_EMOJI_ENABLED) ?: true,
+                    scrimDarkening = (p.readSafely(Keys.NF_SCRIM_DARK) ?: 0.36f).coerceIn(0f, 0.80f),
+                    showReadableCaption = p.readSafely(Keys.NF_READABLE_CAPTION) ?: true,
+                    linesAround = com.lastwave.app.ui.player.netherlyrics.NfLinesAround.fromId(p.readSafely(Keys.NF_LINES_AROUND)),
+                    biggerAccentWord = p.readSafely(Keys.NF_BIGGER_ACCENT) ?: true,
+                    capsMode = com.lastwave.app.ui.player.netherlyrics.NfCapsMode.fromId(p.readSafely(Keys.NF_CAPS_MODE)),
+                    upcomingWordAlpha = (p.readSafely(Keys.NF_UPCOMING_ALPHA) ?: 0.34f).coerceIn(0.10f, 0.70f),
+                    sweepEdgeSoftness = (p.readSafely(Keys.NF_SWEEP_EDGE) ?: 1.0f).coerceIn(0.4f, 1.8f),
                     wordSizeScale = (p.readSafely(Keys.NF_WORD_SIZE) ?: 1.0f).coerceIn(0.8f, 1.45f),
                     wordsPerShot = (p.readSafely(Keys.NF_WORDS_PER_SHOT) ?: 3).coerceIn(2, 5),
-                    marginFraction = (p.readSafely(Keys.NF_MARGIN) ?: 0.05f).coerceIn(0f, 0.15f),
+                    marginFraction = (p.readSafely(Keys.NF_MARGIN) ?: 0.06f).coerceIn(0f, 0.15f),
                     mixedMood = com.lastwave.app.ui.player.netherlyrics.MixedMood.fromId(p.readSafely(Keys.NF_MIXED_MOOD)),
                     mixedChangeMode = com.lastwave.app.ui.player.netherlyrics.MixedChangeMode.fromId(p.readSafely(Keys.NF_MIXED_CHANGE)),
-                    glowLevel = (p.readSafely(Keys.NF_GLOW) ?: 1.0f).coerceIn(0f, 1f),
-                    kickIntensity = (p.readSafely(Keys.NF_KICK) ?: 1.0f).coerceIn(0f, 1.5f),
+                    glowLevel = (p.readSafely(Keys.NF_GLOW) ?: 0.80f).coerceIn(0f, 1f),
+                    kickIntensity = (p.readSafely(Keys.NF_KICK) ?: 0.85f).coerceIn(0f, 1.5f),
                     flashesEnabled = p.readSafely(Keys.NF_FLASHES) ?: true,
                     usePlayerFont = p.readSafely(Keys.NF_PLAYER_FONT) ?: false,
                 ),
@@ -1769,7 +1785,15 @@ class SettingsPreferences @Inject constructor(
     suspend fun setNetherLyricsOptions(options: com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions) {
         dataStore.edit {
             it[Keys.NF_FOLLOW_THEME] = options.followLastWaveTheme
+            it[Keys.NF_COLOR_MODE] = options.colorMode.id
             it[Keys.NF_EMOJI_ENABLED] = options.emojiEnabled
+            it[Keys.NF_SCRIM_DARK] = options.scrimDarkening.coerceIn(0f, 0.80f)
+            it[Keys.NF_READABLE_CAPTION] = options.showReadableCaption
+            it[Keys.NF_LINES_AROUND] = options.linesAround.id
+            it[Keys.NF_BIGGER_ACCENT] = options.biggerAccentWord
+            it[Keys.NF_CAPS_MODE] = options.capsMode.id
+            it[Keys.NF_UPCOMING_ALPHA] = options.upcomingWordAlpha.coerceIn(0.10f, 0.70f)
+            it[Keys.NF_SWEEP_EDGE] = options.sweepEdgeSoftness.coerceIn(0.4f, 1.8f)
             it[Keys.NF_WORD_SIZE] = options.wordSizeScale.coerceIn(0.8f, 1.45f)
             it[Keys.NF_WORDS_PER_SHOT] = options.wordsPerShot.coerceIn(2, 5)
             it[Keys.NF_MARGIN] = options.marginFraction.coerceIn(0f, 0.15f)

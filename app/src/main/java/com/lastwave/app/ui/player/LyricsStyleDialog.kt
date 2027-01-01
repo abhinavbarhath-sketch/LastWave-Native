@@ -64,6 +64,9 @@ import com.lastwave.app.R
 import com.lastwave.app.ui.player.netherlyrics.MixedChangeMode
 import com.lastwave.app.ui.player.netherlyrics.MixedMood
 import com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions
+import com.lastwave.app.ui.player.netherlyrics.NfCapsMode
+import com.lastwave.app.ui.player.netherlyrics.NfColorMode
+import com.lastwave.app.ui.player.netherlyrics.NfLinesAround
 import com.lastwave.app.ui.skin.SkinCornerShape
 import com.lastwave.app.ui.theme.LiquidSlider
 import com.lastwave.app.ui.theme.ThemedIcon as Icon
@@ -139,7 +142,10 @@ fun LyricsStyleDialog(
                             color = scheme.onSurface,
                         )
                         Text(
-                            text = "${filtered.size} styles · ${currentStyle.displayName}",
+                            text = buildString {
+                                append("${filtered.size} styles · ${currentStyle.displayName}")
+                                if (currentStyle.category == LyricsStyleCategory.NF_3D) append(" · 3D front-tracking")
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = scheme.onSurfaceVariant,
                             maxLines = 1,
@@ -339,7 +345,7 @@ private fun NetherCustomizeCard(
         color = scheme.surfaceContainerHighest.copy(alpha = 0.30f),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 260.dp),
+            .heightIn(max = 330.dp),
     ) {
         Column(
             modifier = Modifier
@@ -348,19 +354,92 @@ private fun NetherCustomizeCard(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OptionSwitchRow("Follow LastWave theme", options.followLastWaveTheme) {
-                onChange(options.copy(followLastWaveTheme = it))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionLabel("READABILITY", Modifier.weight(1f))
+                Surface(
+                    onClick = { onChange(NetherLyricsOptions()) },
+                    shape = CircleShape,
+                    color = scheme.surfaceContainerHigh,
+                    contentColor = scheme.primary,
+                ) {
+                    Text(
+                        text = "Reset defaults",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
             }
+            OptionSwitchRow("Readable line caption", options.showReadableCaption) {
+                onChange(options.copy(showReadableCaption = it))
+            }
+            OptionSliderRow(
+                label = "Backdrop darkening ${(options.scrimDarkening * 100).roundToInt()}%",
+                value = options.scrimDarkening,
+                range = 0f..0.80f,
+                onValueChange = { onChange(options.copy(scrimDarkening = it)) },
+            )
+            OptionSliderRow(
+                label = "Edge margin ${(options.marginFraction * 100).roundToInt()}%",
+                value = options.marginFraction,
+                range = 0f..0.15f,
+                onValueChange = { onChange(options.copy(marginFraction = it)) },
+            )
+            OptionSliderRow(
+                label = "Unsung brightness ${(options.upcomingWordAlpha * 100).roundToInt()}%",
+                value = options.upcomingWordAlpha,
+                range = 0.10f..0.70f,
+                onValueChange = { onChange(options.copy(upcomingWordAlpha = it)) },
+            )
+            OptionChipRow(
+                label = "Sweep edge",
+                items = listOf(0.4f to "Sharp", 1.0f to "Soft", 1.8f to "Very soft"),
+                selected = options.sweepEdgeSoftness,
+                onSelect = { onChange(options.copy(sweepEdgeSoftness = it)) },
+            )
+
+            Spacer(Modifier.height(2.dp))
+            SectionLabel("APPEARANCE & THEME")
+            OptionChipRow(
+                label = "Color mode",
+                items = NfColorMode.entries.map { it to it.label },
+                selected = options.colorMode,
+                onSelect = { mode ->
+                    onChange(
+                        options.copy(
+                            colorMode = mode,
+                            followLastWaveTheme = mode != NfColorMode.ORIGINAL,
+                        ),
+                    )
+                },
+            )
             OptionSwitchRow("3D Fluent Emojis", options.emojiEnabled) {
                 onChange(options.copy(emojiEnabled = it))
-            }
-            OptionSwitchRow("Flashes (WCAG ≤ 2/s)", options.flashesEnabled) {
-                onChange(options.copy(flashesEnabled = it))
             }
             OptionSwitchRow("Use LastWave lyric font", options.usePlayerFont) {
                 onChange(options.copy(usePlayerFont = it))
             }
+            OptionSwitchRow("Bigger accent word", options.biggerAccentWord) {
+                onChange(options.copy(biggerAccentWord = it))
+            }
+            OptionChipRow(
+                label = "Capitals",
+                items = NfCapsMode.entries.map { it to it.label },
+                selected = options.capsMode,
+                onSelect = { onChange(options.copy(capsMode = it)) },
+            )
+            OptionChipRow(
+                label = "Lines around",
+                items = NfLinesAround.entries.map { it to it.label },
+                selected = options.linesAround,
+                onSelect = { onChange(options.copy(linesAround = it)) },
+            )
 
+            Spacer(Modifier.height(2.dp))
+            SectionLabel("MOTION & EXTREME")
             OptionChipRow(
                 label = "Word size",
                 items = listOf(0.8f to "0.8×", 1.0f to "1×", 1.2f to "1.2×", 1.45f to "1.45×"),
@@ -385,34 +464,55 @@ private fun NetherCustomizeCard(
                 selected = options.mixedChangeMode,
                 onSelect = { onChange(options.copy(mixedChangeMode = it)) },
             )
-
-            Column {
-                Text(
-                    "Glow ${(options.glowLevel * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurface,
-                )
-                LiquidSlider(
-                    value = options.glowLevel,
-                    onValueChange = { onChange(options.copy(glowLevel = it)) },
-                    valueRange = 0f..1f,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Column {
-                Text(
-                    "Beat kick ${(options.kickIntensity * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurface,
-                )
-                LiquidSlider(
-                    value = options.kickIntensity,
-                    onValueChange = { onChange(options.copy(kickIntensity = it)) },
-                    valueRange = 0f..1.5f,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            OptionSliderRow(
+                label = "Glow ${(options.glowLevel * 100).roundToInt()}%",
+                value = options.glowLevel,
+                range = 0f..1f,
+                onValueChange = { onChange(options.copy(glowLevel = it)) },
+            )
+            OptionSliderRow(
+                label = "Beat kick ${(options.kickIntensity * 100).roundToInt()}%",
+                value = options.kickIntensity,
+                range = 0f..1.5f,
+                onValueChange = { onChange(options.copy(kickIntensity = it)) },
+            )
+            OptionSwitchRow("Flashes (WCAG ≤ 2/s)", options.flashesEnabled) {
+                onChange(options.copy(flashesEnabled = it))
             }
         }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier.padding(top = 2.dp),
+    )
+}
+
+@Composable
+private fun OptionSliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+) {
+    Column {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        LiquidSlider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

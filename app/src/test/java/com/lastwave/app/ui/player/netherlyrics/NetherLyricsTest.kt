@@ -110,4 +110,23 @@ class NetherLyricsTest {
         assertThat(findActiveNfLineIndex(staged, 2000L)).isEqualTo(0)
         assertThat(findActiveNfLineIndex(staged, 5000L)).isEqualTo(1)
     }
+
+    @Test
+    fun readabilityOptionsEnumsRoundTripAndHaveSensibleDefaults() {
+        for (m in NfColorMode.entries) assertThat(NfColorMode.fromId(m.id)).isEqualTo(m)
+        for (l in NfLinesAround.entries) assertThat(NfLinesAround.fromId(l.id)).isEqualTo(l)
+        for (c in NfCapsMode.entries) assertThat(NfCapsMode.fromId(c.id)).isEqualTo(c)
+        assertThat(NfLinesAround.BOTH.showPrev).isTrue()
+        assertThat(NfLinesAround.BOTH.showNext).isTrue()
+        assertThat(NfLinesAround.NEXT_ONLY.showPrev).isFalse()
+        assertThat(NfLinesAround.PREV_ONLY.showNext).isFalse()
+        assertThat(NfLinesAround.NONE.showPrev).isFalse()
+
+        val defaults = NetherLyricsOptions()
+        assertThat(defaults.colorMode).isEqualTo(NfColorMode.LASTWAVE)
+        assertThat(defaults.usesLastWaveTheme).isTrue()
+        assertThat(defaults.showReadableCaption).isTrue()
+        assertThat(defaults.scrimDarkening).isEqualTo(0.36f)
+        assertThat(defaults.copy(colorMode = NfColorMode.ORIGINAL).usesLastWaveTheme).isFalse()
+    }
 }
