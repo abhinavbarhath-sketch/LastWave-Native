@@ -67,7 +67,13 @@ object SkinLooks {
         Look("seekbar", choice("default", "wavy", "waveform")) {
             mapOf("lw_seekbar_style" to "s:$it", "lw_wavy_seekbar_enabled" to "b:${it == "wavy"}")
         },
-        Look("lyricsStyle", choice("default", "old", "flow", "halo", alias = mapOf("wave" to "default"))) { mapOf("lw_lyrics_style" to "s:$it") },
+        Look(
+            "lyricsStyle",
+            choice(
+                *com.lastwave.app.ui.player.LyricsStyle.entries.map { it.id }.toTypedArray(),
+                alias = mapOf("wave" to "default"),
+            ),
+        ) { mapOf("lw_lyrics_style" to "s:$it") },
         Look("lyricsSize", range(0.7f, 1.5f)) { mapOf("lw_lyrics_font_scale" to "f:$it") },
         switch("lyricsCentered", "lw_lyrics_centered"),
         switch("lyricsMovingBackground", "lw_lyrics_rotating_background_enabled"),

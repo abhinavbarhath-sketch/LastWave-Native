@@ -3996,6 +3996,8 @@ fun SettingsScreen(
                 showLyricsStyleDialog = false
             },
             onDismiss = { showLyricsStyleDialog = false },
+            netherOptions = misc.netherLyricsOptions,
+            onNetherOptionsChange = viewModel::setNetherLyricsOptions,
         )
     }
 

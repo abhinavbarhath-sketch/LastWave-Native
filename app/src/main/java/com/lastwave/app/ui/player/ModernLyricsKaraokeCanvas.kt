@@ -282,7 +282,7 @@ private fun LyricLetterGlow(
     )
 }
 
-private fun String.hasNonLatinScript(): Boolean = any {
+internal fun String.hasNonLatinScript(): Boolean = any {
     when (Character.UnicodeScript.of(it.code)) {
         Character.UnicodeScript.LATIN, Character.UnicodeScript.COMMON, Character.UnicodeScript.INHERITED,
         Character.UnicodeScript.CYRILLIC, Character.UnicodeScript.GREEK -> false

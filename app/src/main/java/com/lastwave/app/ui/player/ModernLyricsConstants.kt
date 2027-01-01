@@ -52,6 +52,9 @@ internal val LocalLyricsAlignment = androidx.compose.runtime.compositionLocalOf 
 internal data class LyricsStyleState(
     val style: LyricsStyle = LyricsStyle.WAVE,
     val onStyleChange: ((LyricsStyle) -> Unit)? = null,
+    val netherOptions: com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions =
+        com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions(),
+    val onNetherOptionsChange: ((com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions) -> Unit)? = null,
 )
 
 internal val LocalLyricsStyleState = androidx.compose.runtime.compositionLocalOf { LyricsStyleState() }

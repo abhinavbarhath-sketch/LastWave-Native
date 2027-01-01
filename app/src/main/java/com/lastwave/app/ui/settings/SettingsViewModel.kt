@@ -1307,6 +1307,10 @@ class SettingsViewModel @Inject constructor(
         launchSettingsAction("update lyrics style") {
             settingsPreferences.setLyricsStyle(style)
         }
+    fun setNetherLyricsOptions(options: com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions) =
+        launchSettingsAction("update nether lyrics options") {
+            settingsPreferences.setNetherLyricsOptions(options)
+        }
     fun setLyricsCentered(centered: Boolean) =
         launchSettingsAction("update lyrics alignment") {
             settingsPreferences.setLyricsCentered(centered)

@@ -1,0 +1,15 @@
+Based on NetherFlow by Volodya.rua - https://github.com/volodya-rua/NetherFlow
+
+NetherFlow lyrics animations, extreme kinetic looks, emoji word mappings,
+and beat-sync rendering concepts ported and adapted to Kotlin/Jetpack Compose
+for LastWave.
+
+Original License: GNU General Public License v3.0 only, with Section 7
+additional terms (author credit, distinct name/icon, no endorsement, no
+trademark rights). See https://github.com/volodya-rua/NetherFlow/blob/main/NOTICE
+
+Third-party assets included:
+- Fluent Emoji (3D, 256 px): Copyright (c) Microsoft Corporation, MIT License
+  (app/src/main/assets/licenses/FluentEmoji-MIT.txt)
+- Display fonts (Abril Fatface, Kaushan Script, Limelight, Monoton, Nosifer,
+  Orbitron, Pirata One, Press Start 2P): SIL Open Font License 1.1

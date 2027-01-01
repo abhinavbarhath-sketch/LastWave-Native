@@ -1134,6 +1134,8 @@ private fun ExpandedPlayerPages(
         onProbeLyricsProviders = viewModel::probeLyricsProviders,
         lyricsStyle = settings.lyricsStyle,
         onSetLyricsStyle = viewModel::setLyricsStyle,
+        netherLyricsOptions = settings.netherLyricsOptions,
+        onSetNetherLyricsOptions = viewModel::setNetherLyricsOptions,
         seekbarStyle = settings.seekbarStyle,
         wavySeekbarEnabled = settings.wavySeekbarEnabled,
         nowPlayingBackgroundStyle = settings.nowPlayingBackgroundStyle,

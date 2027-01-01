@@ -305,6 +305,8 @@ internal fun SkinActionHost(page: SkinPage) {
                 done()
             },
             onDismiss = done,
+            netherOptions = settings.netherLyricsOptions,
+            onNetherOptionsChange = viewModel::setNetherLyricsOptions,
         )
         SkinAction.LYRICS_SIZE -> LyricsSizeDialog(settings.lyricsFontScale, viewModel::setLyricsFontScale, done)
         SkinAction.LYRICS_OFFSET -> SkinLyricsOffset(viewModel, done)

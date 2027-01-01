@@ -1,48 +1,103 @@
+/*
+ * Categorized searchable lyrics style picker following LastWave DESIGN.md
+ * (M3 Expressive + Liquid Glass). Hosts all 6 LastWave styles + all 86 ported
+ * NetherFlow styles (26 Anim + Mixed + 59 Extreme/Theme FX) and customization.
+ */
 package com.lastwave.app.ui.player
 
-import com.lastwave.app.ui.theme.floatingBackdrop
-import com.lastwave.app.ui.theme.floatingGlass
-import com.lastwave.app.ui.theme.oledPanel
-import androidx.compose.ui.graphics.Color
-import com.lastwave.app.ui.skin.SkinCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import com.lastwave.app.ui.theme.ThemedIcon as Icon
-import com.lastwave.app.ui.theme.ThemedIconButton as IconButton
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.lastwave.app.R
+import com.lastwave.app.ui.player.netherlyrics.MixedChangeMode
+import com.lastwave.app.ui.player.netherlyrics.MixedMood
+import com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions
+import com.lastwave.app.ui.skin.SkinCornerShape
+import com.lastwave.app.ui.theme.LiquidSlider
+import com.lastwave.app.ui.theme.ThemedIcon as Icon
+import com.lastwave.app.ui.theme.ThemedIconButton as IconButton
+import com.lastwave.app.ui.theme.ThemedSwitch
+import com.lastwave.app.ui.theme.floatingBackdrop
+import com.lastwave.app.ui.theme.floatingGlass
+import com.lastwave.app.ui.theme.oledPanel
+import kotlin.math.roundToInt
 
 /**
- * Small modal popup for selecting a [LyricsStyle].
- * Tapping any row immediately applies the selection without triggering a second blurred sheet.
+ * Categorized searchable modal picker for selecting a [LyricsStyle] and tuning
+ * NetherFlow kinetic lyrics / 3D Fluent Emoji / theme options.
  */
 @Composable
 fun LyricsStyleDialog(
     currentStyle: LyricsStyle,
     onSelectStyle: (LyricsStyle) -> Unit,
     onDismiss: () -> Unit,
+    netherOptions: NetherLyricsOptions = NetherLyricsOptions(),
+    onNetherOptionsChange: ((NetherLyricsOptions) -> Unit)? = null,
 ) {
     val textContext = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf<LyricsStyleCategory?>(null) }
+    var showCustomize by rememberSaveable { mutableStateOf(false) }
+
+    val filtered = remember(query, selectedCategory) {
+        val q = query.trim().lowercase()
+        LyricsStyle.entries.filter { style ->
+            (selectedCategory == null || style.category == selectedCategory) &&
+                (q.isEmpty() || style.displayName.lowercase().contains(q) || style.nfKey.lowercase().contains(q))
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -60,72 +115,363 @@ fun LyricsStyleDialog(
             },
             tonalElevation = 0.dp,
             modifier = Modifier
-                .fillMaxWidth(0.85f)
-                .padding(vertical = 16.dp).floatingGlass(panel, source),
+                .fillMaxWidth(0.92f)
+                .fillMaxHeight(0.84f)
+                .padding(vertical = 12.dp)
+                .floatingGlass(panel, source),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // Header
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = textContext.getString(R.string.common_lyrics_style),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = textContext.getString(R.string.common_lyrics_style),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = "${filtered.size} styles · ${currentStyle.displayName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (onNetherOptionsChange != null) {
+                        IconButton(onClick = { showCustomize = !showCustomize }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Customize styles",
+                                tint = if (showCustomize) scheme.primary else scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     IconButton(onClick = onDismiss) {
                         Icon(
                             Icons.Rounded.Close,
                             contentDescription = textContext.getString(R.string.common_close),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = scheme.onSurfaceVariant,
                         )
                     }
                 }
 
-                LyricsStyle.entries.forEach { style ->
-                    val selected = style == currentStyle
-                    Surface(
-                        onClick = { onSelectStyle(style) },
-                        shape = SkinCornerShape(16.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                        else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
+                // Search bar
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search ${LyricsStyle.entries.size} styles…") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = scheme.onSurfaceVariant) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = scheme.onSurfaceVariant)
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = SkinCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = scheme.primary.copy(alpha = 0.7f),
+                        unfocusedBorderColor = scheme.outlineVariant.copy(alpha = 0.5f),
+                        focusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.35f),
+                        unfocusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.25f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // Category filter chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        label = { Text("All (${LyricsStyle.entries.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = scheme.primaryContainer,
+                            selectedLabelColor = scheme.onPrimaryContainer,
+                        ),
+                    )
+                    LyricsStyleCategory.entries.forEach { cat ->
+                        val count = remember(cat) { LyricsStyle.entries.count { it.category == cat } }
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                            label = { Text("${cat.label} ($count)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = scheme.primaryContainer,
+                                selectedLabelColor = scheme.onPrimaryContainer,
+                            ),
+                        )
+                    }
+                }
+
+                // Expandable NetherFlow customization drawer
+                if (onNetherOptionsChange != null) {
+                    AnimatedVisibility(
+                        visible = showCustomize,
+                        enter = expandVertically(),
+                        exit = shrinkVertically(),
                     ) {
-                        Row(
+                        NetherCustomizeCard(
+                            options = netherOptions,
+                            onChange = onNetherOptionsChange,
+                        )
+                    }
+                }
+
+                // Categorized 2-column style grid
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(filtered, key = { it.id }) { style ->
+                        val selected = style == currentStyle
+                        val accentDot = when (style.category) {
+                            LyricsStyleCategory.LASTWAVE -> scheme.primary
+                            LyricsStyleCategory.NF_EASY -> scheme.tertiary
+                            LyricsStyleCategory.NF_2D -> scheme.secondary
+                            LyricsStyleCategory.NF_3D -> scheme.primary.copy(alpha = 0.8f)
+                            LyricsStyleCategory.NF_EXTREME -> scheme.tertiary.copy(alpha = 0.9f)
+                            LyricsStyleCategory.NF_THEME -> scheme.secondary.copy(alpha = 0.9f)
+                        }
+                        Surface(
+                            onClick = { onSelectStyle(style) },
+                            shape = SkinCornerShape(16.dp),
+                            color = if (selected) scheme.primaryContainer.copy(alpha = 0.65f)
+                            else scheme.surfaceContainerHighest.copy(alpha = 0.34f),
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp),
                         ) {
-                            Text(
-                                text = style.displayName,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) scheme.primary else accentDot.copy(alpha = 0.7f)),
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = style.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = style.category.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                            maxLines = 1,
+                                        )
+                                        if (style.supportsEmoji && netherOptions.emojiEnabled) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = "3D Emojis",
+                                                tint = scheme.primary.copy(alpha = 0.8f),
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                        if (style.isFlashing) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Bolt,
+                                                contentDescription = "Contains flashing light",
+                                                tint = scheme.error,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetherCustomizeCard(
+    options: NetherLyricsOptions,
+    onChange: (NetherLyricsOptions) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = SkinCornerShape(18.dp),
+        color = scheme.surfaceContainerHighest.copy(alpha = 0.30f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 260.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OptionSwitchRow("Follow LastWave theme", options.followLastWaveTheme) {
+                onChange(options.copy(followLastWaveTheme = it))
+            }
+            OptionSwitchRow("3D Fluent Emojis", options.emojiEnabled) {
+                onChange(options.copy(emojiEnabled = it))
+            }
+            OptionSwitchRow("Flashes (WCAG ≤ 2/s)", options.flashesEnabled) {
+                onChange(options.copy(flashesEnabled = it))
+            }
+            OptionSwitchRow("Use LastWave lyric font", options.usePlayerFont) {
+                onChange(options.copy(usePlayerFont = it))
+            }
+
+            OptionChipRow(
+                label = "Word size",
+                items = listOf(0.8f to "0.8×", 1.0f to "1×", 1.2f to "1.2×", 1.45f to "1.45×"),
+                selected = options.wordSizeScale,
+                onSelect = { onChange(options.copy(wordSizeScale = it)) },
+            )
+            OptionChipRow(
+                label = "Words / shot",
+                items = listOf(2 to "2", 3 to "3", 5 to "5"),
+                selected = options.wordsPerShot,
+                onSelect = { onChange(options.copy(wordsPerShot = it)) },
+            )
+            OptionChipRow(
+                label = "Mixed mood",
+                items = MixedMood.entries.map { it to it.label },
+                selected = options.mixedMood,
+                onSelect = { onChange(options.copy(mixedMood = it)) },
+            )
+            OptionChipRow(
+                label = "Change rate",
+                items = MixedChangeMode.entries.map { it to it.label },
+                selected = options.mixedChangeMode,
+                onSelect = { onChange(options.copy(mixedChangeMode = it)) },
+            )
+
+            Column {
+                Text(
+                    "Glow ${(options.glowLevel * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurface,
+                )
+                LiquidSlider(
+                    value = options.glowLevel,
+                    onValueChange = { onChange(options.copy(glowLevel = it)) },
+                    valueRange = 0f..1f,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Column {
+                Text(
+                    "Beat kick ${(options.kickIntensity * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurface,
+                )
+                LiquidSlider(
+                    value = options.kickIntensity,
+                    onValueChange = { onChange(options.copy(kickIntensity = it)) },
+                    valueRange = 0f..1.5f,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OptionSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp)
+            .clip(SkinCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        ThemedSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun <T> OptionChipRow(
+    label: String,
+    items: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.width(84.dp),
+        )
+        items.forEach { (value, text) ->
+            val active = value == selected
+            Surface(
+                onClick = { onSelect(value) },
+                shape = CircleShape,
+                color = if (active) scheme.primary else scheme.surfaceContainerHigh,
+                contentColor = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
             }
         }
     }

@@ -391,6 +391,8 @@ data class MiscSettings(
     val crossfadeSeconds: Int = 5,
     /** Player seekbar visual style (Default, Wavy, Waveform). */
     val lyricsStyle: LyricsStyle = LyricsStyle.WAVE,
+    val netherLyricsOptions: com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions =
+        com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions(),
     val seekbarStyle: SeekbarStyle = SeekbarStyle.DEFAULT,
     /** Animated wavy seekbar in the player (kept for backward compatibility). */
     val wavySeekbarEnabled: Boolean = (seekbarStyle == SeekbarStyle.WAVY),
@@ -717,6 +719,17 @@ class SettingsPreferences @Inject constructor(
         val AUTOPLAY_SIMILAR_ENABLED = booleanPreferencesKey("lw_autoplay_similar_enabled")
         val CROSSFADE_SECONDS = intPreferencesKey("lw_crossfade_seconds")
         val LYRICS_STYLE = stringPreferencesKey("lw_lyrics_style")
+        val NF_FOLLOW_THEME = booleanPreferencesKey("lw_nf_lyrics_follow_theme")
+        val NF_EMOJI_ENABLED = booleanPreferencesKey("lw_nf_lyrics_emoji")
+        val NF_WORD_SIZE = floatPreferencesKey("lw_nf_lyrics_word_size")
+        val NF_WORDS_PER_SHOT = intPreferencesKey("lw_nf_lyrics_words_per_shot")
+        val NF_MARGIN = floatPreferencesKey("lw_nf_lyrics_margin")
+        val NF_MIXED_MOOD = stringPreferencesKey("lw_nf_lyrics_mixed_mood")
+        val NF_MIXED_CHANGE = stringPreferencesKey("lw_nf_lyrics_mixed_change")
+        val NF_GLOW = floatPreferencesKey("lw_nf_lyrics_glow")
+        val NF_KICK = floatPreferencesKey("lw_nf_lyrics_kick")
+        val NF_FLASHES = booleanPreferencesKey("lw_nf_lyrics_flashes")
+        val NF_PLAYER_FONT = booleanPreferencesKey("lw_nf_lyrics_player_font")
         val SEEKBAR_STYLE = stringPreferencesKey("lw_seekbar_style")
         val WAVY_SEEKBAR_ENABLED = booleanPreferencesKey("lw_wavy_seekbar_enabled")
         val ROTATING_BACKGROUND_ENABLED = booleanPreferencesKey("lw_rotating_background_enabled")
@@ -924,6 +937,19 @@ class SettingsPreferences @Inject constructor(
                 autoplaySimilarEnabled = p.readSafely(Keys.AUTOPLAY_SIMILAR_ENABLED) ?: true,
                 crossfadeSeconds = (p.readSafely(Keys.CROSSFADE_SECONDS) ?: 5).coerceIn(1, 12),
                 lyricsStyle = LyricsStyle.fromId(p.readSafely(Keys.LYRICS_STYLE)),
+                netherLyricsOptions = com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions(
+                    followLastWaveTheme = p.readSafely(Keys.NF_FOLLOW_THEME) ?: true,
+                    emojiEnabled = p.readSafely(Keys.NF_EMOJI_ENABLED) ?: true,
+                    wordSizeScale = (p.readSafely(Keys.NF_WORD_SIZE) ?: 1.0f).coerceIn(0.8f, 1.45f),
+                    wordsPerShot = (p.readSafely(Keys.NF_WORDS_PER_SHOT) ?: 3).coerceIn(2, 5),
+                    marginFraction = (p.readSafely(Keys.NF_MARGIN) ?: 0.05f).coerceIn(0f, 0.15f),
+                    mixedMood = com.lastwave.app.ui.player.netherlyrics.MixedMood.fromId(p.readSafely(Keys.NF_MIXED_MOOD)),
+                    mixedChangeMode = com.lastwave.app.ui.player.netherlyrics.MixedChangeMode.fromId(p.readSafely(Keys.NF_MIXED_CHANGE)),
+                    glowLevel = (p.readSafely(Keys.NF_GLOW) ?: 1.0f).coerceIn(0f, 1f),
+                    kickIntensity = (p.readSafely(Keys.NF_KICK) ?: 1.0f).coerceIn(0f, 1.5f),
+                    flashesEnabled = p.readSafely(Keys.NF_FLASHES) ?: true,
+                    usePlayerFont = p.readSafely(Keys.NF_PLAYER_FONT) ?: false,
+                ),
                 seekbarStyle = SeekbarStyle.fromId(p.readSafely(Keys.SEEKBAR_STYLE), p.readSafely(Keys.WAVY_SEEKBAR_ENABLED)),
                 wavySeekbarEnabled = SeekbarStyle.fromId(p.readSafely(Keys.SEEKBAR_STYLE), p.readSafely(Keys.WAVY_SEEKBAR_ENABLED)) == SeekbarStyle.WAVY,
                 rotatingBackgroundEnabled = NowPlayingBackgroundStyle.fromId(
@@ -1738,6 +1764,22 @@ class SettingsPreferences @Inject constructor(
 
     suspend fun setLyricsStyle(style: LyricsStyle) {
         dataStore.edit { it[Keys.LYRICS_STYLE] = style.id }
+    }
+
+    suspend fun setNetherLyricsOptions(options: com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions) {
+        dataStore.edit {
+            it[Keys.NF_FOLLOW_THEME] = options.followLastWaveTheme
+            it[Keys.NF_EMOJI_ENABLED] = options.emojiEnabled
+            it[Keys.NF_WORD_SIZE] = options.wordSizeScale.coerceIn(0.8f, 1.45f)
+            it[Keys.NF_WORDS_PER_SHOT] = options.wordsPerShot.coerceIn(2, 5)
+            it[Keys.NF_MARGIN] = options.marginFraction.coerceIn(0f, 0.15f)
+            it[Keys.NF_MIXED_MOOD] = options.mixedMood.id
+            it[Keys.NF_MIXED_CHANGE] = options.mixedChangeMode.id
+            it[Keys.NF_GLOW] = options.glowLevel.coerceIn(0f, 1f)
+            it[Keys.NF_KICK] = options.kickIntensity.coerceIn(0f, 1.5f)
+            it[Keys.NF_FLASHES] = options.flashesEnabled
+            it[Keys.NF_PLAYER_FONT] = options.usePlayerFont
+        }
     }
 
     suspend fun setSeekbarStyle(style: SeekbarStyle) {

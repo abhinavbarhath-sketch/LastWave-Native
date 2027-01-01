@@ -426,6 +426,15 @@ private fun SkinAppLyrics(page: SkinPage, modifier: Modifier) {
     val lyrics = page.lyrics ?: return
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val statuses by viewModel.lyricsProviderStatuses.collectAsStateWithLifecycle()
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.lastwave.app.ui.player.LocalLyricsStyleState provides com.lastwave.app.ui.player.LyricsStyleState(
+            style = settings.lyricsStyle,
+            onStyleChange = viewModel::setLyricsStyle,
+            netherOptions = settings.netherLyricsOptions,
+            onNetherOptionsChange = viewModel::setNetherLyricsOptions,
+        ),
+        com.lastwave.app.ui.player.netherlyrics.LocalNetherLyricsOptions provides settings.netherLyricsOptions,
+    ) {
     ModernLyricsPanel(
         state = page.state,
         player = page.player,
@@ -448,6 +457,7 @@ private fun SkinAppLyrics(page: SkinPage, modifier: Modifier) {
         onSelectLyricsProvider = viewModel::selectLyricsProvider,
         onTryAnotherLyricsSource = viewModel::tryAnotherLyricsSource,
     )
+    }
 }
 
 @Composable

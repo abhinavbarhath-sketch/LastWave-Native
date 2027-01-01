@@ -13,14 +13,137 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
-enum class LyricsStyle(val id: String, val displayName: String) {
-    // Keep the stored ID so existing Default selections become Wave.
+/** Visual category used by the categorized lyrics style picker. */
+enum class LyricsStyleCategory(val label: String) {
+    LASTWAVE("LastWave"),
+    NF_EASY("Easy"),
+    NF_2D("2D"),
+    NF_3D("3D"),
+    NF_EXTREME("Extreme"),
+    NF_THEME("Theme FX"),
+}
+
+enum class LyricsStyle(
+    val id: String,
+    val displayName: String,
+    val category: LyricsStyleCategory = LyricsStyleCategory.LASTWAVE,
+    val nfKey: String = "",
+    val isFlashing: Boolean = false,
+    val supportsEmoji: Boolean = false,
+) {
+    // Keep the stored IDs so existing selections stay intact.
     WAVE("default", "Wave"),
     OLD("old", "Old"),
     FLOW("flow", "Flow"),
     HALO("halo", "Halo"),
     SPRING_ELASTIC("spring_elastic", "Elastic Spring"),
-    SILK_GLIDE("silk_glide", "Silk Glide");
+    SILK_GLIDE("silk_glide", "Silk Glide"),
+
+    // ── NetherFlow Lyrics Animations: Easy to Read (10) ────────────────────
+    NF_ANIM_NFF("nf_anim_nff", "Soul (NFF)", LyricsStyleCategory.NF_EASY, "nff", supportsEmoji = true),
+    NF_ANIM_SCROLL("nf_anim_scroll", "Scroll", LyricsStyleCategory.NF_EASY, "scroll", supportsEmoji = true),
+    NF_ANIM_LENS("nf_anim_lens", "Lens", LyricsStyleCategory.NF_EASY, "lens"),
+    NF_ANIM_POP("nf_anim_pop", "Pop", LyricsStyleCategory.NF_EASY, "pop", supportsEmoji = true),
+    NF_ANIM_DRIFT("nf_anim_drift", "Drift", LyricsStyleCategory.NF_EASY, "drift"),
+    NF_ANIM_WALL("nf_anim_wall", "Wall", LyricsStyleCategory.NF_EASY, "wall"),
+    NF_ANIM_ECHO("nf_anim_echo", "Echo Stage", LyricsStyleCategory.NF_EASY, "echo", supportsEmoji = true),
+    NF_ANIM_SMEAR("nf_anim_smear", "Smear", LyricsStyleCategory.NF_EASY, "smear"),
+    NF_ANIM_GLITCH("nf_anim_glitch", "Glitch", LyricsStyleCategory.NF_EASY, "glitch"),
+    NF_ANIM_STRETCH("nf_anim_stretch", "Stretch", LyricsStyleCategory.NF_EASY, "stretch"),
+
+    // ── NetherFlow Lyrics Animations: 2D Shapes (4) ────────────────────────
+    NF_ANIM_WAVE("nf_anim_wave", "Sine Wave", LyricsStyleCategory.NF_2D, "wave"),
+    NF_ANIM_SPIRAL("nf_anim_spiral", "Spiral", LyricsStyleCategory.NF_2D, "spiral"),
+    NF_ANIM_SHATTER("nf_anim_shatter", "Shatter 2D", LyricsStyleCategory.NF_2D, "shatter"),
+    NF_ANIM_FIREWORKS("nf_anim_fireworks", "Fireworks", LyricsStyleCategory.NF_2D, "fireworks"),
+
+    // ── NetherFlow Lyrics Animations: 3D Shapes (12) ───────────────────────
+    NF_ANIM_SWARM("nf_anim_swarm", "Swarm", LyricsStyleCategory.NF_3D, "swarm"),
+    NF_ANIM_BLACK_HOLE("nf_anim_black_hole", "Black Hole", LyricsStyleCategory.NF_3D, "black_hole"),
+    NF_ANIM_CYLINDER("nf_anim_cylinder", "Cylinder", LyricsStyleCategory.NF_3D, "cylinder"),
+    NF_ANIM_GLOBE("nf_anim_globe", "Globe", LyricsStyleCategory.NF_3D, "globe"),
+    NF_ANIM_HELIX("nf_anim_helix", "Helix", LyricsStyleCategory.NF_3D, "helix"),
+    NF_ANIM_DNA("nf_anim_dna", "DNA", LyricsStyleCategory.NF_3D, "dna"),
+    NF_ANIM_TORNADO("nf_anim_tornado", "Tornado", LyricsStyleCategory.NF_3D, "tornado"),
+    NF_ANIM_RIBBON("nf_anim_ribbon", "Ribbon", LyricsStyleCategory.NF_3D, "ribbon"),
+    NF_ANIM_ORBIT("nf_anim_orbit", "Orbit", LyricsStyleCategory.NF_3D, "orbit"),
+    NF_ANIM_ATOM("nf_anim_atom", "Atom", LyricsStyleCategory.NF_3D, "atom"),
+    NF_ANIM_TUNNEL("nf_anim_tunnel", "Tunnel 3D", LyricsStyleCategory.NF_3D, "tunnel"),
+    NF_ANIM_CUBE("nf_anim_cube", "Cube 3D", LyricsStyleCategory.NF_3D, "cube"),
+
+    // ── NetherFlow Extreme Kinetic Looks: Mixed + 52 Core + 7 Theme ────────
+    NF_EXT_MIXED("nf_ext_mixed", "Mixed", LyricsStyleCategory.NF_EXTREME, "mixed", supportsEmoji = true),
+    NF_EXT_SLAM("nf_ext_slam", "Slam", LyricsStyleCategory.NF_EXTREME, "slam", supportsEmoji = true),
+    NF_EXT_ECHO("nf_ext_echo", "Echo", LyricsStyleCategory.NF_EXTREME, "echo", supportsEmoji = true),
+    NF_EXT_SKETCH("nf_ext_sketch", "Sketch", LyricsStyleCategory.NF_EXTREME, "sketch", supportsEmoji = true),
+    NF_EXT_MARKER("nf_ext_marker", "Marker", LyricsStyleCategory.NF_EXTREME, "marker", supportsEmoji = true),
+    NF_EXT_FLOOR("nf_ext_floor", "Floor", LyricsStyleCategory.NF_EXTREME, "floor", supportsEmoji = true),
+    NF_EXT_TRACK("nf_ext_track", "VHS", LyricsStyleCategory.NF_EXTREME, "track", supportsEmoji = true),
+    NF_EXT_TYPEWRITER("nf_ext_typewriter", "Typewriter", LyricsStyleCategory.NF_EXTREME, "typewriter"),
+    NF_EXT_DROP("nf_ext_drop", "Drop", LyricsStyleCategory.NF_EXTREME, "drop", supportsEmoji = true),
+    NF_EXT_DECODE("nf_ext_decode", "Decode", LyricsStyleCategory.NF_EXTREME, "decode"),
+    NF_EXT_DEPTH("nf_ext_depth", "Depth", LyricsStyleCategory.NF_EXTREME, "depth", supportsEmoji = true),
+    NF_EXT_EXTRUDE("nf_ext_extrude", "3D", LyricsStyleCategory.NF_EXTREME, "extrude", supportsEmoji = true),
+    NF_EXT_SPLIT("nf_ext_split", "Split", LyricsStyleCategory.NF_EXTREME, "split", supportsEmoji = true),
+    NF_EXT_CHROME("nf_ext_chrome", "Chrome", LyricsStyleCategory.NF_EXTREME, "chrome", supportsEmoji = true),
+    NF_EXT_NEON("nf_ext_neon", "Neon", LyricsStyleCategory.NF_EXTREME, "neon", supportsEmoji = true),
+    NF_EXT_STACK("nf_ext_stack", "Editorial", LyricsStyleCategory.NF_EXTREME, "stack"),
+    NF_EXT_HIGHLIGHTER("nf_ext_highlighter", "Highlighter", LyricsStyleCategory.NF_EXTREME, "highlighter"),
+    NF_EXT_RIPPLE("nf_ext_ripple", "Ripple", LyricsStyleCategory.NF_EXTREME, "ripple", supportsEmoji = true),
+    NF_EXT_STROBE("nf_ext_strobe", "Strobe", LyricsStyleCategory.NF_EXTREME, "strobe", isFlashing = true, supportsEmoji = true),
+    NF_EXT_CUBE("nf_ext_cube", "Cube", LyricsStyleCategory.NF_EXTREME, "cube", supportsEmoji = true),
+    NF_EXT_FLAP("nf_ext_flap", "Split-flap", LyricsStyleCategory.NF_EXTREME, "flap"),
+    NF_EXT_FLIP("nf_ext_flip", "Flip", LyricsStyleCategory.NF_EXTREME, "flip", supportsEmoji = true),
+    NF_EXT_TUNNEL("nf_ext_tunnel", "Tunnel", LyricsStyleCategory.NF_EXTREME, "tunnel", supportsEmoji = true),
+    NF_EXT_SCRIPT("nf_ext_script", "Handwriting", LyricsStyleCategory.NF_EXTREME, "script", supportsEmoji = true),
+    NF_EXT_STICKER("nf_ext_sticker", "Sticker", LyricsStyleCategory.NF_EXTREME, "sticker", supportsEmoji = true),
+    NF_EXT_ARCADE("nf_ext_arcade", "Arcade", LyricsStyleCategory.NF_EXTREME, "arcade", supportsEmoji = true),
+    NF_EXT_GRAFFITI("nf_ext_graffiti", "Graffiti", LyricsStyleCategory.NF_EXTREME, "graffiti", supportsEmoji = true),
+    NF_EXT_COLLAGE("nf_ext_collage", "Collage", LyricsStyleCategory.NF_EXTREME, "collage", supportsEmoji = true),
+    NF_EXT_RING("nf_ext_ring", "Ring", LyricsStyleCategory.NF_EXTREME, "ring", supportsEmoji = true),
+    NF_EXT_SLICE("nf_ext_slice", "Slice", LyricsStyleCategory.NF_EXTREME, "slice", supportsEmoji = true),
+    NF_EXT_FOCUS("nf_ext_focus", "Focus", LyricsStyleCategory.NF_EXTREME, "focus", supportsEmoji = true),
+    NF_EXT_KARAOKE("nf_ext_karaoke", "Karaoke", LyricsStyleCategory.NF_EXTREME, "karaoke", supportsEmoji = true),
+    NF_EXT_SPOTLIGHT("nf_ext_spotlight", "Spotlight", LyricsStyleCategory.NF_EXTREME, "spotlight", supportsEmoji = true),
+    NF_EXT_MIRROR("nf_ext_mirror", "Mirror", LyricsStyleCategory.NF_EXTREME, "mirror", supportsEmoji = true),
+    NF_EXT_JELLY("nf_ext_jelly", "Jelly", LyricsStyleCategory.NF_EXTREME, "jelly", supportsEmoji = true),
+    NF_EXT_CAPTIONS("nf_ext_captions", "Captions", LyricsStyleCategory.NF_EXTREME, "captions", supportsEmoji = true),
+    NF_EXT_GLASS("nf_ext_glass", "Music app", LyricsStyleCategory.NF_EXTREME, "glass"),
+    NF_EXT_COVERFILL("nf_ext_coverfill", "Cover cut-out", LyricsStyleCategory.NF_EXTREME, "coverfill", supportsEmoji = true),
+    NF_EXT_OUTLINE("nf_ext_outline", "Outline", LyricsStyleCategory.NF_EXTREME, "outline", supportsEmoji = true),
+    NF_EXT_DREAMY("nf_ext_dreamy", "Dreamy", LyricsStyleCategory.NF_EXTREME, "dreamy", supportsEmoji = true),
+    NF_EXT_VELOCITY("nf_ext_velocity", "Velocity", LyricsStyleCategory.NF_EXTREME, "velocity", supportsEmoji = true),
+    NF_EXT_SHATTER("nf_ext_shatter", "Shatter", LyricsStyleCategory.NF_EXTREME, "shatter", supportsEmoji = true),
+    NF_EXT_DUST("nf_ext_dust", "Particles", LyricsStyleCategory.NF_EXTREME, "dust", supportsEmoji = true),
+    NF_EXT_FONTMIX("nf_ext_fontmix", "Font mix", LyricsStyleCategory.NF_EXTREME, "fontmix", supportsEmoji = true),
+    NF_EXT_CINEMA("nf_ext_cinema", "Cinematic", LyricsStyleCategory.NF_EXTREME, "cinema"),
+    NF_EXT_SLOT("nf_ext_slot", "Slot machine", LyricsStyleCategory.NF_EXTREME, "slot", supportsEmoji = true),
+    NF_EXT_TEXTS("nf_ext_texts", "Texts", LyricsStyleCategory.NF_EXTREME, "texts", supportsEmoji = true),
+    NF_EXT_LABEL("nf_ext_label", "Label maker", LyricsStyleCategory.NF_EXTREME, "label", supportsEmoji = true),
+    NF_EXT_HOLO("nf_ext_holo", "Holographic", LyricsStyleCategory.NF_EXTREME, "holo", supportsEmoji = true),
+    NF_EXT_LIQUID("nf_ext_liquid", "Liquid", LyricsStyleCategory.NF_EXTREME, "liquid", supportsEmoji = true),
+    NF_EXT_SWIRL("nf_ext_swirl", "Swirl", LyricsStyleCategory.NF_EXTREME, "swirl", supportsEmoji = true),
+    NF_EXT_STORY("nf_ext_story", "Story text", LyricsStyleCategory.NF_EXTREME, "story", supportsEmoji = true),
+    NF_EXT_ACID("nf_ext_acid", "Acid green", LyricsStyleCategory.NF_EXTREME, "acid"),
+
+    // ── NetherFlow Theme Looks (7) ─────────────────────────────────────────
+    NF_THEME_DOODLE("nf_theme_doodle", "Doodle", LyricsStyleCategory.NF_THEME, "doodle", supportsEmoji = true),
+    NF_THEME_COMIC("nf_theme_comic", "Comic", LyricsStyleCategory.NF_THEME, "comic", supportsEmoji = true),
+    NF_THEME_BLOCKS("nf_theme_blocks", "Blocks", LyricsStyleCategory.NF_THEME, "blocks", supportsEmoji = true),
+    NF_THEME_TACTICAL("nf_theme_tactical", "Tactical", LyricsStyleCategory.NF_THEME, "tactical"),
+    NF_THEME_KILLFEED("nf_theme_killfeed", "Kill feed", LyricsStyleCategory.NF_THEME, "killfeed"),
+    NF_THEME_SPEED("nf_theme_speed", "Speed", LyricsStyleCategory.NF_THEME, "speed", supportsEmoji = true),
+    NF_THEME_PRISM("nf_theme_prism", "Prism", LyricsStyleCategory.NF_THEME, "prism", supportsEmoji = true),
+    ;
+
+    val isExtreme: Boolean
+        get() = category == LyricsStyleCategory.NF_EXTREME || category == LyricsStyleCategory.NF_THEME
+
+    val isNetherAnim: Boolean
+        get() = category == LyricsStyleCategory.NF_EASY || category == LyricsStyleCategory.NF_2D || category == LyricsStyleCategory.NF_3D
+
+    val isNetherFlow: Boolean
+        get() = isExtreme || isNetherAnim
 
     companion object {
         fun fromId(id: String?): LyricsStyle =
@@ -357,4 +480,5 @@ fun LyricsStyle.toThemeSpec(): LyricsThemeSpec = when (this) {
         transitionEasing = FastOutSlowInEasing,
     )
 
+    else -> LyricsThemeSpec()
 }

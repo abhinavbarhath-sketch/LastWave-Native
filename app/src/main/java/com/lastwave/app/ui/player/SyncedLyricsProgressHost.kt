@@ -94,6 +94,24 @@ internal fun SyncedLyricsProgressHost(
     val currentPosition: () -> Long = remember(clock) {
         { framePositionMs.longValue + offsetState }
     }
+    if (lyricsStyle.isNetherFlow) {
+        com.lastwave.app.ui.player.netherlyrics.NetherLyricsHost(
+            lines = lines,
+            style = lyricsStyle,
+            currentPositionMs = currentPosition,
+            isPlaying = state.isPlaying && !state.isBuffering,
+            onSeek = { lineTimeMs ->
+                val target = (lineTimeMs - lyricsOffsetMs).coerceAtLeast(0L)
+                clock.seek(target, System.nanoTime())
+                framePositionMs.longValue = target
+                player.seekTo(target)
+            },
+            onLongClickLine = onLongClickLine,
+            artworkUrl = state.current?.artworkUrl,
+            modifier = modifier,
+        )
+        return
+    }
     ModernSyncedLyricsList(
         stage = stage,
         sourceLines = lines,

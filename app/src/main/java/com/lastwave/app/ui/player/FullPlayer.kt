@@ -386,6 +386,9 @@ internal fun FullPlayer(
     lyricsState: LyricsUiState,
     lyricsStyle: LyricsStyle = LyricsStyle.WAVE,
     onSetLyricsStyle: ((LyricsStyle) -> Unit)? = null,
+    netherLyricsOptions: com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions =
+        com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions(),
+    onSetNetherLyricsOptions: ((com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions) -> Unit)? = null,
     seekbarStyle: SeekbarStyle = SeekbarStyle.DEFAULT,
     wavySeekbarEnabled: Boolean = (seekbarStyle == SeekbarStyle.WAVY),
     nowPlayingBackgroundStyle: NowPlayingBackgroundStyle = NowPlayingBackgroundStyle.FLUID,
@@ -1018,7 +1021,8 @@ internal fun FullPlayer(
         LocalCanvasMotionSource provides if (canvasMotionVisible || isFullBleedVideo) canvasMotionSource else null,
         LocalPlayerLikeMotion provides likeMotion,
         LocalLyricsAlignment provides LyricsAlignment(lyricsCentered, onSetLyricsCentered),
-        LocalLyricsStyleState provides LyricsStyleState(lyricsStyle, onSetLyricsStyle),
+        LocalLyricsStyleState provides LyricsStyleState(lyricsStyle, onSetLyricsStyle, netherLyricsOptions, onSetNetherLyricsOptions),
+        com.lastwave.app.ui.player.netherlyrics.LocalNetherLyricsOptions provides netherLyricsOptions,
     ) {
     Surface(
         color = when {

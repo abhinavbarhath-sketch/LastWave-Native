@@ -450,6 +450,12 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    fun setNetherLyricsOptions(options: com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions) {
+        viewModelScope.launch {
+            settingsPreferences.setNetherLyricsOptions(options)
+        }
+    }
+
     private val _lyricsState = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
     val lyricsState = _lyricsState.asStateFlow()
 

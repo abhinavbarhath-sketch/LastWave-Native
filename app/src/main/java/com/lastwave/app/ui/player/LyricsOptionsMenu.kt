@@ -276,6 +276,7 @@ internal fun LyricsOptionsMenuDialog(
                 }
 
                 if (showStyleDialog) {
+                    val styleState = LocalLyricsStyleState.current
                     LyricsStyleDialog(
                         currentStyle = lyricsStyle,
                         onSelectStyle = { selectedStyle ->
@@ -283,6 +284,8 @@ internal fun LyricsOptionsMenuDialog(
                             showStyleDialog = false
                         },
                         onDismiss = { showStyleDialog = false },
+                        netherOptions = styleState.netherOptions,
+                        onNetherOptionsChange = styleState.onNetherOptionsChange,
                     )
                 }
 
