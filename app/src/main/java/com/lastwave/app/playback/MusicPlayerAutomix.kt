@@ -566,7 +566,7 @@ internal fun MusicPlayer.updateBitPerfectState() {
 internal fun MusicPlayer.updateSystemEffectsState() {
         // nativeBitPerfectApplied only says the last request stuck, including a request to turn
         // bypass OFF; counting that as a bypass route hid the session on the normal mixer route.
-        val nativeBypass = nativeBitPerfectApplied && bitPerfectEnabled && !isSpatialAudioCodec(_state.value.audioCodec)
+        val nativeBypass = nativeBitPerfectApplied && bitPerfectEnabled && !softwareEffectsActive && !isSpatialAudioCodec(_state.value.audioCodec)
         val bypassRoute = nativeBypass || usbExclusiveSinkActive
         // Equalizer apps (Poweramp EQ, Wavelet, OEM panels) only see players that announce
         // their session, so announce on every mixer route. The pref below only decides
