@@ -11,4 +11,5 @@ object EffectsRoutes {
     const val DYNAMICS = "effects/dynamics"
     const val PLAYBACK = "effects/playback"
     const val DOLBY_ATMOS = "effects/dolby_atmos"
+    const val BUDS = "effects/oneplus_buds"
 }

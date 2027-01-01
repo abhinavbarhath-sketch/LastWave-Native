@@ -127,6 +127,10 @@ fun SpatialFlowEffectsStudio(
                         onNavigateUp = { currentRoute = EffectsRoutes.HUB },
                         onOpenAudioSettings = onOpenAudioSettings,
                     )
+                    EffectsRoutes.BUDS -> OneplusBudsScreen(
+                        onNavigateUp = { currentRoute = EffectsRoutes.HUB },
+                        onOpenAudioSettings = onOpenAudioSettings,
+                    )
                     EffectsRoutes.PLAYBACK -> PlaybackFxDetailScreen(
                         state = state,
                         isLockedByBitPerfect = isLockedByBitPerfect,

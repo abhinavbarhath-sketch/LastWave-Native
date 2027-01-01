@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.Earbuds
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lastwave.app.effects.dsp.EffectsSettingsState
 import com.lastwave.app.effects.dsp.EqualizerDefaults
+import com.lastwave.app.playback.oneplus.OneplusBudsClient
 import com.lastwave.app.ui.effects.HardwareDacStats
 import com.lastwave.app.ui.effects.UsbDacManager
 import java.util.Locale
@@ -203,8 +205,17 @@ fun EffectsHubScreen(
                     }
                 }
 
-                // Connected Segmented List: Crossfeed, Dynamics & Volume, Dolby Atmos, Balance & Speed (+ Spatial Studio), Audio Output
-                val rowCount = if (onOpenSpatialDome != null) 6 else 5
+                // Connected Segmented List: Crossfeed, Dynamics & Volume, Dolby Atmos, Balance & Speed (+ Spatial Studio), OnePlus Buds, Audio Output
+                val rowCount = (if (onOpenSpatialDome != null) 6 else 5) + 1
+                val budsIndex = if (onOpenSpatialDome != null) 5 else 4
+                val hubContext = LocalContext.current
+                val budsName = remember {
+                    if (OneplusBudsClient.hasConnectPermission(hubContext)) {
+                        runCatching { OneplusBudsClient.supportedBonded(hubContext)?.second?.name }.getOrNull()
+                    } else {
+                        null
+                    }
+                }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(EffectsSegmentedGap)
@@ -263,6 +274,15 @@ fun EffectsHubScreen(
                             onClick = onOpenSpatialDome
                         )
                     }
+                    EffectsConnectedListItem(
+                        icon = Icons.Rounded.Earbuds,
+                        title = "OnePlus Buds",
+                        subtitle = budsName ?: "OnePlus / OPPO buds",
+                        active = budsName != null,
+                        enabled = interactionEnabled,
+                        shape = effectsSegmentedShape(budsIndex, rowCount),
+                        onClick = { onNavigateToRoute(EffectsRoutes.BUDS) }
+                    )
                     EffectsConnectedListItem(
                         icon = audioPassIcon,
                         title = "Audio Output",
