@@ -31,10 +31,16 @@ fun SpatialFlowEffectsStudio(
     isLockedByBitPerfect: Boolean = false,
     onBack: () -> Unit,
     onOpenAudioSettings: () -> Unit = onBack,
+    onOpenSpatialDome: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     LaunchedEffect(context) {
         SpatialFlowEffectsController.ensureInitialized(context)
+        // Clear removed duplicate 3D/8D/Reverb flags so upgraded installs never keep ghost DSP active.
+        val prev = SpatialFlowEffectsController.state.value
+        if (prev.isSpatialAudioEnabled) SpatialFlowEffectsController.setSpatialAudioEnabled(false)
+        if (prev.is8DEnabled) SpatialFlowEffectsController.set8DEnabled(false)
+        if (prev.isReverbEnabled) SpatialFlowEffectsController.setReverbEnabled(false)
         com.lastwave.app.effects.dolby.DolbyAtmosManager.init(context)
     }
     LaunchedEffect(Unit) {
@@ -103,14 +109,8 @@ fun SpatialFlowEffectsStudio(
                         isLockedByBitPerfect = isLockedByBitPerfect,
                         onNavigateUp = { currentRoute = EffectsRoutes.HUB },
                         onOpenAudioSettings = onOpenAudioSettings,
-                        onSpatialToggle = SpatialFlowEffectsController::setSpatialAudioEnabled,
                         onCrossfeedChange = SpatialFlowEffectsController::setCrossfeed,
-                        on8DToggle = SpatialFlowEffectsController::set8DEnabled,
-                        on8DSpeedChange = SpatialFlowEffectsController::set8DSpeed,
-                        on8DReverbChange = SpatialFlowEffectsController::set8DReverb,
-                        onReverbToggle = SpatialFlowEffectsController::setReverbEnabled,
-                        onReverbPresetChange = SpatialFlowEffectsController::setReverbPreset,
-                        onReverbIntensityChange = SpatialFlowEffectsController::setReverbIntensity,
+                        onOpenSpatialDome = onOpenSpatialDome,
                     )
                     EffectsRoutes.DYNAMICS -> DynamicsDetailScreen(
                         state = state,
@@ -146,6 +146,7 @@ fun SpatialFlowEffectsStudio(
                             if (next == "audio_settings") onOpenAudioSettings() else currentRoute = next
                         },
                         onOpenAudioSettings = onOpenAudioSettings,
+                        onOpenSpatialDome = onOpenSpatialDome,
                     )
                 }
             }

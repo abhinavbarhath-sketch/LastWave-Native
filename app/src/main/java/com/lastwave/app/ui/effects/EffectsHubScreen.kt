@@ -71,6 +71,7 @@ fun EffectsHubScreen(
     dacStats: HardwareDacStats = HardwareDacStats(),
     onNavigateToRoute: (String) -> Unit,
     onOpenAudioSettings: () -> Unit,
+    onOpenSpatialDome: (() -> Unit)? = null,
 ) {
     val eqActive = state.isEqualizerEnabled || state.isAutoEqEnabled
     val eqSubtitle = when {
@@ -97,10 +98,7 @@ fun EffectsHubScreen(
     }
 
     val spatialLabels = buildList {
-        if (state.isSpatialAudioEnabled) add("3D")
         if (state.isCrossfeedEnabled) add("Crossfeed")
-        if (state.is8DEnabled) add("8D")
-        if (state.isReverbEnabled) add("Reverb")
     }
     val spatialSummary = if (spatialLabels.isNotEmpty()) spatialLabels.joinToString(" • ") else "Off"
 
@@ -205,8 +203,8 @@ fun EffectsHubScreen(
                     }
                 }
 
-                // Connected Segmented List: Spatial, Dynamics & Volume, Dolby Atmos, Balance & Speed, Audio Output
-                val rowCount = 5
+                // Connected Segmented List: Crossfeed, Dynamics & Volume, Dolby Atmos, Balance & Speed (+ Spatial Studio), Audio Output
+                val rowCount = if (onOpenSpatialDome != null) 6 else 5
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(EffectsSegmentedGap)
@@ -254,6 +252,17 @@ fun EffectsHubScreen(
                         shape = effectsSegmentedShape(3, rowCount),
                         onClick = { onNavigateToRoute(EffectsRoutes.PLAYBACK) }
                     )
+                    if (onOpenSpatialDome != null) {
+                        EffectsConnectedListItem(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "9D / 12D Spatial Studio",
+                            subtitle = "Polar dome, room acoustics, head-tracking & SOFA HRTF",
+                            active = false,
+                            enabled = interactionEnabled,
+                            shape = effectsSegmentedShape(4, rowCount),
+                            onClick = onOpenSpatialDome
+                        )
+                    }
                     EffectsConnectedListItem(
                         icon = audioPassIcon,
                         title = "Audio Output",

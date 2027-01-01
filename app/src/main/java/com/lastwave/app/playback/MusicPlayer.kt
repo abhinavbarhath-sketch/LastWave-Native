@@ -131,6 +131,7 @@ import com.lastwave.app.playback.usb.UsbExclusivePrefs
 import com.lastwave.app.widget.WidgetUpdater
 import kotlinx.coroutines.flow.first
 import dagger.hilt.android.qualifiers.ApplicationContext
+import com.lastwave.app.playback.spatial.applySpatialConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -637,6 +638,7 @@ class MusicPlayer @Inject constructor(
         get() = soundModules.active.value != null
     internal val softwareEffectsActive: Boolean
         get() = soundModuleActive ||
+            spatialStudioEnabled ||
             com.lastwave.app.effects.dsp.SpatialFlowEffectsController.hasAnyActiveEffect.value
     internal val onPhoneSpeaker: Boolean
         get() = autoEqController.currentDevice.value?.key == "speaker"
@@ -702,6 +704,8 @@ class MusicPlayer @Inject constructor(
     internal val loudnessStage: LoudnessStage by lazy { LoudnessStage(loudnessPrefs.settings, loudnessAlbumKey) }
     /** Real-time 8D binaural orbit stage shared across playback decks. */
     internal val spatial8dStage = com.lastwave.app.spatial.Spatial8dStage()
+    /** Mirrors Spatial Studio DataStore/UI state so Bit-Perfect & Internal Direct stand down. */
+    @Volatile internal var spatialStudioEnabled = false
 
     fun updateSpatial8d(
         enabled: Boolean = spatial8dStage.config.value.enabled,
@@ -3292,6 +3296,25 @@ class MusicPlayer @Inject constructor(
                     }
                     runCatching { nativeAudioEngine.get().setOutputVolume(if (bitPerfectEnabled) 1f else vol) }
                     runCatching { autoMixCoordinator.get().setBaseVolume(vol) }
+                }
+            }
+        }
+
+        applicationScope.launch {
+            val spatialStore = com.lastwave.app.playback.spatial.SpatialStudioStore(appContext)
+            spatialStore.bundle.collect { bundle ->
+                val cfg = bundle.config
+                val active = cfg.enabled &&
+                    cfg.trajectoryMode != com.lastwave.app.playback.spatial.TrajectoryModeId.OFF
+                val changed = spatialStudioEnabled != active
+                spatialStudioEnabled = active
+                runCatching { nativeAudioEngine.get().applySpatialConfig(cfg) }
+                if (changed) {
+                    onMain {
+                        updateBitPerfectState()
+                        applyDacRoutingFor(currentSourceRateHz())
+                        updateSignalPath()
+                    }
                 }
             }
         }

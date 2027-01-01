@@ -708,6 +708,7 @@ internal fun MusicPlayer.updateSignalPath() {
                 internalDirectFailure = internalFailure,
                 bypassRequested = bitPerfectEnabled,
                 parametricEqActive = com.lastwave.app.playback.eq.ParametricEqNative.isEngaged(),
+                spatialStudioActive = spatialStudioEnabled && !dspBypassActuallyActive,
                 sourceLabel = srcLabel,
                 streamSource = if (initialized) {
                     runCatching { player.currentMediaItem?.mediaMetadata?.extras?.getString("sourceName") }.getOrNull()
