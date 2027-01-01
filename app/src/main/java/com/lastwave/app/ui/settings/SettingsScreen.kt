@@ -662,6 +662,7 @@ fun SettingsScreen(
     var showBitPerfectDriverDialog by remember { mutableStateOf(false) }
     var pendingEnableBitPerfect by remember { mutableStateOf(false) }
     var showDsdOutputModeDialog by remember { mutableStateOf(false) }
+    var showClarityPresetDialog by remember { mutableStateOf(false) }
     var showUsbVolumeModeDialog by remember { mutableStateOf(false) }
     var showSyncPlaylistsSheet by remember { mutableStateOf(false) }
     var showYtLibraryVisibilitySheet by remember { mutableStateOf(false) }
@@ -1711,7 +1712,7 @@ fun SettingsScreen(
                         LoudnessMode.ALBUM -> textContext.getString(R.string.set_loud_row_album)
                         else -> textContext.getString(R.string.set_loud_row_off)
                     }
-                    SettingsGroup(rowCount = if (showUsbBuffer) 11 else 10) { index, position ->
+                    SettingsGroup(rowCount = if (showUsbBuffer) 12 else 11) { index, position ->
                         val row = if (!showUsbBuffer && index > 1) index + 1 else index
                         when (row) {
                             0 -> SettingsToggleCard(
@@ -1871,7 +1872,24 @@ fun SettingsScreen(
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "audio.studio_clarity"),
                             )
-                            9 -> SettingsToggleCard(
+                            9 -> {
+                                val currentClarityPreset = ClarityPresets.fromIndex(misc.clarityPreset)
+                                SettingsActionCard(
+                                    icon = Icons.Rounded.Tune,
+                                    iconContainer = MaterialTheme.colorScheme.secondaryContainer,
+                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    title = stringResource(R.string.set_clarity_title),
+                                    subtitle = textContext.getString(
+                                        R.string.set_clarity_row,
+                                        clarityPresetName(currentClarityPreset),
+                                        clarityPresetDescription(currentClarityPreset),
+                                    ),
+                                    onClick = { showClarityPresetDialog = true },
+                                    position = position,
+                                    isHighlighted = (highlightedSettingId == "audio.clarity_preset"),
+                                )
+                            }
+                            10 -> SettingsToggleCard(
                                 icon = Icons.Rounded.SpatialAudio,
                                 iconContainer = MaterialTheme.colorScheme.primaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1886,7 +1904,7 @@ fun SettingsScreen(
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "audio.spatialisation"),
                             )
-                            10 -> SettingsActionCard(
+                            11 -> SettingsActionCard(
                                 icon = Icons.Rounded.Equalizer,
                                 iconContainer = MaterialTheme.colorScheme.secondaryContainer,
                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -4124,6 +4142,17 @@ fun SettingsScreen(
                 showDsdOutputModeDialog = false
             },
             onDismiss = { showDsdOutputModeDialog = false },
+        )
+    }
+
+    if (showClarityPresetDialog) {
+        ClarityPresetDialog(
+            currentIndex = misc.clarityPreset,
+            onSelect = {
+                viewModel.setClarityPreset(it)
+                showClarityPresetDialog = false
+            },
+            onDismiss = { showClarityPresetDialog = false },
         )
     }
 

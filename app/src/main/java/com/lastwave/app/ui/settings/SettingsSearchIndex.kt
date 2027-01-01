@@ -621,6 +621,23 @@ object SettingsSearchIndex {
             )
             add(
                 SettingsEntry(
+                    id = "audio.clarity_preset",
+                    title = "Clarity Output Preset",
+                    subtitle = "Choose Reference, Speaker, Headphone, DAC or Bluetooth Buds tuning",
+                    keywords = listOf(
+                        "clarity preset", "bluetooth buds", "oneplus buds", "oppo enco",
+                        "reference", "headphone preset", "speaker preset", "dac preset"
+                    ),
+                    icon = Icons.Rounded.Tune,
+                    iconContainer = { MaterialTheme.colorScheme.secondaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onSecondaryContainer },
+                    parentTab = SettingsTab.AUDIO,
+                    section = "Output & Loudness",
+                    type = EntryType.ACTION,
+                )
+            )
+            add(
+                SettingsEntry(
                     id = "audio.spatialisation",
                     title = "Spatialisation",
                     subtitle = "Music opens up around you while voices stay in front",
