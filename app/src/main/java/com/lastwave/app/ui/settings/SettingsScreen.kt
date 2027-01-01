@@ -645,6 +645,8 @@ fun SettingsScreen(
     var showAutoSaveQualityDialog by remember { mutableStateOf(false) }
     var showHiResStartDialog by remember { mutableStateOf(false) }
     var showSeekbarStyleDialog by remember { mutableStateOf(false) }
+    var showLiveSpectrumDialog by remember { mutableStateOf(false) }
+    val liveSpectrumSettings = com.lastwave.app.ui.player.rememberPlayerSpectrumSettings()
     var showNowPlayingDesignDialog by remember { mutableStateOf(false) }
     var showNowPlayingBackgroundDialog by remember { mutableStateOf(false) }
     var showNowPlayingMonetDialog by remember { mutableStateOf(false) }
@@ -2503,7 +2505,7 @@ fun SettingsScreen(
                         item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SectionLabel(textContext.getString(R.string.set_controls_and_layout))
-                    SettingsGroup(rowCount = 6) { index, position ->
+                    SettingsGroup(rowCount = 7) { index, position ->
                         when (index) {
                             0 -> SkinLocked("playerStyle") { SettingsActionCard(
                                 icon = Icons.Rounded.ViewQuilt,
@@ -2575,6 +2577,20 @@ fun SettingsScreen(
                                 position = position,
                                 isHighlighted = (highlightedSettingId == "appearance.mini_player_timeline"),
                             ) }
+                            6 -> SettingsActionCard(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                title = "Live Spectrum",
+                                subtitle = if (liveSpectrumSettings.enabled) {
+                                    "${liveSpectrumSettings.style.label} • ${liveSpectrumSettings.placement.label}"
+                                } else {
+                                    "Off • Optional 1024-pt live FFT visualizer in Now Playing"
+                                },
+                                onClick = { showLiveSpectrumDialog = true },
+                                position = position,
+                                isHighlighted = (highlightedSettingId == "now_playing.live_spectrum"),
+                            )
                         }
                     }
                 }
@@ -4028,6 +4044,13 @@ fun SettingsScreen(
                 showSeekbarStyleDialog = false
             },
             onDismiss = { showSeekbarStyleDialog = false },
+        )
+    }
+
+    if (showLiveSpectrumDialog) {
+        com.lastwave.app.ui.player.LiveSpectrumDialog(
+            settings = liveSpectrumSettings,
+            onDismiss = { showLiveSpectrumDialog = false },
         )
     }
 

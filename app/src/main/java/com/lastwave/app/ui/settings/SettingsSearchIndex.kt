@@ -1313,6 +1313,23 @@ object SettingsSearchIndex {
             )
             add(
                 SettingsEntry(
+                    id = "now_playing.live_spectrum",
+                    title = "Live Spectrum",
+                    subtitle = "Optional real-time 1024-pt FFT visualizer in the standard player",
+                    keywords = listOf(
+                        "spectrum", "live spectrum", "visualizer", "audio visualizer",
+                        "mirror capsules", "fluid ribbon", "studio bars", "halo crown", "fft"
+                    ),
+                    icon = Icons.Rounded.GraphicEq,
+                    iconContainer = { MaterialTheme.colorScheme.primaryContainer },
+                    iconTint = { MaterialTheme.colorScheme.onPrimaryContainer },
+                    parentTab = SettingsTab.NOW_PLAYING,
+                    section = "Controls & Layout",
+                    type = EntryType.ACTION,
+                )
+            )
+            add(
+                SettingsEntry(
                     id = "appearance.canvas_enabled",
                     title = "Canvas Video Backgrounds",
                     subtitle = "Looping visual canvas videos during playback like Spotify Canvas",

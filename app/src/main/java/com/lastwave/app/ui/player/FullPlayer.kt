@@ -39,6 +39,7 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -1072,6 +1073,10 @@ internal fun FullPlayer(
             }
             var heroBottomPx by remember { mutableFloatStateOf(0f) }
             var heroTopPx by remember { mutableFloatStateOf(0f) }
+            var sleeveRectInHero by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+            val sleeveScaleState = remember { mutableFloatStateOf(1f) }
+            val sleeveDragXState = remember { mutableFloatStateOf(0f) }
+            val sleeveAlphaState = remember { mutableFloatStateOf(1f) }
 
             val isLyricsTab = currentTab == FullPlayerTab.LYRICS
             val showLyricsFluid = nowPlayingBackgroundStyle == NowPlayingBackgroundStyle.FLUID && rotatingBackgroundEnabled
@@ -1584,6 +1589,27 @@ internal fun FullPlayer(
                     primaryColor = ambientColor,
                     sourceId = "full_player_edge",
                     inLyrics = isLyricsTab,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            // Optional OG Now Playing live spectrum (zero-permission 1024-pt FFT via NetherFlowAudioEngine).
+            // Yields automatically when CarpeLines' own spectrum overlay is active so two never stack.
+            val ogSpectrumSettings = com.lastwave.app.ui.player.rememberPlayerSpectrumSettings()
+            val carpeSpectrumActive = carpeFxInPlayer && carpeSettings.spectrumEnabled
+            if (ogSpectrumSettings.enabled && !carpeSpectrumActive && !isLyricsTab) {
+                com.lastwave.app.ui.player.LivePlayerSpectrumOverlay(
+                    settings = ogSpectrumSettings,
+                    isPlaying = state.isPlaying && isOpen && !dismissPaused,
+                    primaryColor = ambientColor,
+                    isLightSurface = isThemeLight,
+                    sourceId = "og_player_spectrum",
+                    coverBounds = { sleeveRectInHero },
+                    coverScale = { sleeveScaleState.floatValue },
+                    coverTranslationX = { sleeveDragXState.floatValue },
+                    coverCornerRadius = 22.dp,
+                    heroBottomPx = { heroBottomPx },
+                    allowArtworkPlacement = !playerLyricsActive && !showFullBleed && !isVideoActive && !isFullBleedVideo && sleeveAlphaState.floatValue > 0.25f,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -2126,6 +2152,11 @@ internal fun FullPlayer(
                                                 label = "artworkPlayingScale",
                                             )
 
+                                            SideEffect {
+                                                sleeveScaleState.floatValue = artworkPlayingScale
+                                                sleeveDragXState.floatValue = shownArtworkX
+                                                sleeveAlphaState.floatValue = sleeveAlpha
+                                            }
                                             Surface(
                                                 shape = SkinCornerShape(22.dp),
                                                 color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f * sleeveAlpha),
@@ -2133,6 +2164,20 @@ internal fun FullPlayer(
                                                 shadowElevation = if (state.isPlaying) 28.dp * sleeveAlpha else 12.dp * sleeveAlpha,
                                                 modifier = sleevePosition
                                                     .size(artworkSize).testTag("player_sleeve")
+                                                    .onGloballyPositioned { coords ->
+                                                        if (!latestPredictiveBackActive) {
+                                                            val localPos = heroRootCoords?.takeIf { it.isAttached }
+                                                                ?.localPositionOf(coords, Offset.Zero)
+                                                                ?: return@onGloballyPositioned
+                                                            val nextRect = androidx.compose.ui.geometry.Rect(
+                                                                localPos.x,
+                                                                localPos.y,
+                                                                localPos.x + coords.size.width,
+                                                                localPos.y + coords.size.height,
+                                                            )
+                                                            if (sleeveRectInHero != nextRect) sleeveRectInHero = nextRect
+                                                        }
+                                                    }
                                                     .graphicsLayer {
                                                         scaleX = artworkPlayingScale
                                                         scaleY = artworkPlayingScale
