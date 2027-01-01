@@ -67,9 +67,11 @@ class NetherLyricsTest {
     @Test
     fun shotChunkingRespectsMaxWordsAndPunctuation() {
         val ranges = NetherShotLayout.chunks(listOf("we", "burn", "bright,", "tonight", "under", "stars"), maxWords = 3)
-        assertThat(ranges).hasSize(2)
+        // "we burn bright," breaks on comma (15 chars); "tonight under" = 13 chars, adding "stars" = 19 > 15 char budget.
+        assertThat(ranges).hasSize(3)
         assertThat(ranges[0]).isEqualTo(0..2)
-        assertThat(ranges[1]).isEqualTo(3..5)
+        assertThat(ranges[1]).isEqualTo(3..4)
+        assertThat(ranges[2]).isEqualTo(5..5)
     }
 
     @Test
