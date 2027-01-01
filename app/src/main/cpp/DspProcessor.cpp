@@ -48,16 +48,16 @@ constexpr float kOutputCeiling = 0.944060876F;
 // -1.5 dBFS soft-knee threshold: perfectly linear below this.
 constexpr float kSoftKneeThreshold = 0.841395141F;
 constexpr float kEqualizerPreLimiterBoostDb = 1.0F;
-constexpr float kClarityMakeupGain = 1.04F;
-constexpr float kClarityStereoWidth = 1.22F;
-constexpr float kAirExciterAmount = 0.18F;
-// Studio Master Clarity design gains (dB). Single source for configure()
-// and trim rebuilds; per-stage trims add to these values.
-constexpr double kClarityBassGainDb = 3.2;
-constexpr double kClarityLowMidGainDb = -3.0;
-constexpr double kClarityBoxinessGainDb = -1.4;
-constexpr double kClarityPresenceGainDb = 3.8;
-constexpr double kClarityAirGainDb = 4.8;
+constexpr float kClarityMakeupGain = 1.00F;
+constexpr float kClarityStereoWidth = 1.10F;
+constexpr float kAirExciterAmount = 0.06F;
+// Studio Master Clarity design gains (dB). Balanced voicing: tighter bass,
+// gentle low-mid cleanup without hollowing vocals, crisp presence, silky air.
+constexpr double kClarityBassGainDb = 0.8;
+constexpr double kClarityLowMidGainDb = -1.2;
+constexpr double kClarityBoxinessGainDb = -0.6;
+constexpr double kClarityPresenceGainDb = 1.4;
+constexpr double kClarityAirGainDb = 1.8;
 constexpr float kClarityTrimMinDb = -12.0F;
 constexpr float kClarityTrimMaxDb = 12.0F;
 // Native preset trim vectors in header-documented stage order 0..7.
@@ -73,6 +73,10 @@ constexpr std::array<float, DspProcessor::kClarityTrimCount> kClarityPresetHeadp
 // DAC: revealing downstream chain, gentler top octave.
 constexpr std::array<float, DspProcessor::kClarityTrimCount> kClarityPresetDacTrims{
     0.0F, 0.0F, 0.0F, 0.0F, 0.0F, -1.5F, 0.0F, -1.0F};
+// BLUETOOTH BUDS (OnePlus Nord Buds / OPPO Enco): tightens consumer bass boom,
+// lifts vocal clarity, tames top-octave sibilance and exciter fizz.
+constexpr std::array<float, DspProcessor::kClarityTrimCount> kClarityPresetBluetoothTrims{
+    0.0F, -1.6F, -0.5F, 0.0F, 0.4F, -0.6F, 0.0F, -2.5F};
 constexpr std::array<double, DspProcessor::kSpectrumBandCount> kSpectrumBandFreqsHz{
     31.5, 50.0, 80.0, 125.0, 200.0, 315.0, 500.0, 800.0,
     1250.0, 2000.0, 3150.0, 5000.0, 8000.0, 12500.0, 16000.0, 20000.0};
@@ -429,6 +433,9 @@ void DspProcessor::setClarityPreset(int preset) noexcept {
             break;
         case kClarityPresetDac:
             trims = kClarityPresetDacTrims.data();
+            break;
+        case kClarityPresetBluetooth:
+            trims = kClarityPresetBluetoothTrims.data();
             break;
         default:
             return;

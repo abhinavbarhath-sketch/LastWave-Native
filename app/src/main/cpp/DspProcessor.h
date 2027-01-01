@@ -67,6 +67,7 @@ public:
     static constexpr int kClarityPresetSpeaker = 1;
     static constexpr int kClarityPresetHeadphone = 2;
     static constexpr int kClarityPresetDac = 3;
+    static constexpr int kClarityPresetBluetooth = 4;
     // Per-stage trim order: 0 sub-bass high-pass, 1 bass foundation,
     // 2 low-mid separation, 3 boxiness control, 4 presence detail,
     // 5 air shelf, 6 mono-bass high-pass, 7 exciter high-pass.

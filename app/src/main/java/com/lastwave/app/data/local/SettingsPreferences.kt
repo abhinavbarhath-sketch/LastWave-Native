@@ -1472,7 +1472,7 @@ class SettingsPreferences @Inject constructor(
     }
 
     suspend fun setClarityPreset(preset: Int) {
-        dataStore.edit { it[Keys.CLARITY_PRESET] = preset.coerceIn(0, 3) }
+        dataStore.edit { it[Keys.CLARITY_PRESET] = preset.coerceIn(0, com.lastwave.app.playback.ClarityPresets.ALL.lastIndex) }
     }
 
     suspend fun setClarityAtmosBypass(enabled: Boolean) {

@@ -765,6 +765,7 @@ internal fun clarityPresetName(preset: com.lastwave.app.playback.ClarityPreset):
         "speaker" -> R.string.set_preset_speaker
         "headphone" -> R.string.set_preset_headphone
         "dac" -> R.string.set_preset_dac
+        "bluetooth_buds" -> R.string.set_preset_bluetooth
         else -> R.string.set_preset_reference
     },
 )
@@ -775,6 +776,7 @@ internal fun clarityPresetDescription(preset: com.lastwave.app.playback.ClarityP
         "speaker" -> R.string.set_preset_speaker_desc
         "headphone" -> R.string.set_preset_headphone_desc
         "dac" -> R.string.set_preset_dac_desc
+        "bluetooth_buds" -> R.string.set_preset_bluetooth_desc
         else -> R.string.set_preset_reference_desc
     },
 )

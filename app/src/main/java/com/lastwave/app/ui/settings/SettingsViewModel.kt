@@ -975,7 +975,7 @@ class SettingsViewModel @Inject constructor(
     // ── Clarity output preset + spatial bypass ──
 
     fun setClarityPreset(preset: Int) = launchSettingsAction("update clarity preset") {
-        val safe = preset.coerceIn(0, 3)
+        val safe = preset.coerceIn(0, com.lastwave.app.playback.ClarityPresets.ALL.lastIndex)
         applyNativeAudio { it.setClarityPreset(com.lastwave.app.playback.ClarityPresets.fromIndex(safe)) }
         settingsPreferences.setClarityPreset(safe)
     }

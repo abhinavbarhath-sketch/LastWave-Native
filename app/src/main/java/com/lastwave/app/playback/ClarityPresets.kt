@@ -31,13 +31,14 @@ object ClarityPresets {
     const val SPEAKER_INDEX = 1
     const val HEADPHONE_INDEX = 2
     const val DAC_INDEX = 3
+    const val BLUETOOTH_INDEX = 4
 
-    /** Today's shipping curve: all trims 0 dB, bit-identical output. */
+    /** Balanced base voicing: all trims 0 dB. */
     val REFERENCE = ClarityPreset(
         index = REFERENCE_INDEX,
         key = "reference",
         displayName = "Reference",
-        description = "Unmodified shipping curve; every stage trim is 0 dB.",
+        description = "Clean balanced voicing; every stage trim is 0 dB.",
         trimsDb = floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
     )
 
@@ -77,7 +78,20 @@ object ClarityPresets {
         trimsDb = floatArrayOf(0f, 0f, 0f, 0f, 0f, -1.5f, 0f, -1.0f),
     )
 
-    val ALL: List<ClarityPreset> = listOf(REFERENCE, SPEAKER, HEADPHONE, DAC)
+    /**
+     * OnePlus Nord Buds / OPPO Enco & similar V-shaped Bluetooth earbuds:
+     * tightens bass boom (-1.6 dB @ 72 Hz), trims mud (-0.5 dB @ 280 Hz),
+     * lifts vocal clarity (+0.4 dB @ 3.4 kHz), and smooths treble/exciter.
+     */
+    val BLUETOOTH = ClarityPreset(
+        index = BLUETOOTH_INDEX,
+        key = "bluetooth_buds",
+        displayName = "Bluetooth Buds",
+        description = "Tighter bass, clearer vocals and smooth highs for OnePlus / OPPO buds.",
+        trimsDb = floatArrayOf(0f, -1.6f, -0.5f, 0f, 0.4f, -0.6f, 0f, -2.5f),
+    )
+
+    val ALL: List<ClarityPreset> = listOf(REFERENCE, SPEAKER, HEADPHONE, DAC, BLUETOOTH)
 
     fun fromIndex(index: Int): ClarityPreset =
         ALL.firstOrNull { it.index == index } ?: REFERENCE

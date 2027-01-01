@@ -38,17 +38,16 @@ object EqualizerPresets {
 
     val FLAT = EqPreset("Default", List(EQ_BAND_FREQS_HZ.size) { 0f })
     /**
-     * Crystal-open audiophile reference curve for Studio Master Clarity.
-     * Tight, controlled sub-bass depth, a deliberate low-mid dip that
-     * removes congestion and mud, natural vocal body, strong presence lift
-     * and a tall silky air shelf — the "window opened" spacious sound.
+     * Clean & balanced voicing for Studio Master Clarity fallback path:
+     * controlled bass, gentle low-mid cleanup without hollowing vocals,
+     * natural presence lift, and smooth fatigue-free air.
      */
     val STUDIO_MASTER = EqPreset(
         "Studio Master",
         listOf(
-            2.6f, 2.8f, 2.2f, 0.6f, -1.8f,
-            -2.6f, -1.2f, 0.0f, 1.2f, 2.4f,
-            3.6f, 4.0f, 4.2f, 4.5f, 4.8f,
+            0.8f, 0.8f, 0.6f, 0.0f, -0.8f,
+            -1.2f, -0.6f, 0.0f, 0.5f, 1.0f,
+            1.4f, 1.6f, 1.8f, 1.8f, 1.6f,
         ),
     )
 
