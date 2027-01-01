@@ -157,7 +157,7 @@ internal fun buildNetherLines(lines: List<LyricLine>): List<NfLine> {
             endMs = lineEnd,
             words = markedWords,
             accentWordIndex = accentIdx,
-            isRtl = raw.isRtlText(),
+            isRtl = isRtlText(raw),
             isWordSynced = line.hasSyllables && line.syllables.isNotEmpty(),
             isLoud = isLoud,
             songPartIndex = partIdx,

@@ -127,7 +127,7 @@ internal object NetherShotLayout {
             val w = words[i]
             len += w.length + if (i > start) 1 else 0
             val nextLen = words.getOrNull(i + 1)?.length ?: 0
-            val endsPunct = w.lastOrNull() in charArrayOf(',', '.', ';', ':', '!', '?')
+            val endsPunct = w.isNotEmpty() && w.last() in charArrayOf(',', '.', ';', ':', '!', '?')
             if (i == words.lastIndex || i - start + 1 >= limit || len + 1 + nextLen > limit * 5 || endsPunct) {
                 out.add(start..i)
                 start = i + 1

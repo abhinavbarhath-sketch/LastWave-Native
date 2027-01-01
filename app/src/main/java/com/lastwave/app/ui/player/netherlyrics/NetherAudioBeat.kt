@@ -52,6 +52,7 @@ internal fun rememberNetherAudioBeat(active: Boolean, isPlaying: Boolean, source
                         dtSec = dt,
                         out = beatState.snapshot,
                         isPlaying = true,
+                        reactiveBeatPulse = true,
                     )
                     val s = beatState.snapshot
                     beatState.kick = s.kick.coerceIn(0f, 1.5f)
