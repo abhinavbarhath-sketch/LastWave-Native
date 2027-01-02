@@ -137,7 +137,7 @@ class NetherLyricsTest {
         assertThat(defaults.showReadableCaption).isFalse()
         assertThat(defaults.showBackingVocals).isFalse()
         assertThat(defaults.showTranslationLine).isFalse()
-        assertThat(defaults.scrimDarkening).isEqualTo(0.14f)
+        assertThat(defaults.scrimDarkening).isEqualTo(0f)
         assertThat(defaults.glowLevel).isEqualTo(0.95f)
         assertThat(defaults.kickIntensity).isEqualTo(1.0f)
         assertThat(defaults.copy(colorMode = NfColorMode.ORIGINAL).usesLastWaveTheme).isFalse()
@@ -193,6 +193,22 @@ class NetherLyricsTest {
         assertThat(nf.words[4].emojiCode).isEqualTo("1f525")
         assertThat(nf.backingWords.map { it.text }).containsExactly("oh", "yeah").inOrder()
         assertThat(nf.translation).isEqualTo("My heart aches on fire")
+    }
+
+    @Test
+    fun pickerEntriesContainNoDuplicateNetherFlowKeysAndLegacyIdsResolve() {
+        val picker = com.lastwave.app.ui.player.LyricsStyle.pickerEntries
+        val nfKeys = picker.mapNotNull { it.nfKey.takeIf(String::isNotEmpty) }
+        assertThat(nfKeys.size).isEqualTo(nfKeys.toSet().size)
+        assertThat(picker.size).isEqualTo(com.lastwave.app.ui.player.LyricsStyle.entries.size - 4)
+        assertThat(com.lastwave.app.ui.player.LyricsStyle.fromId("nf_ext_echo"))
+            .isEqualTo(com.lastwave.app.ui.player.LyricsStyle.NF_ANIM_ECHO)
+        assertThat(com.lastwave.app.ui.player.LyricsStyle.fromId("nf_ext_shatter"))
+            .isEqualTo(com.lastwave.app.ui.player.LyricsStyle.NF_ANIM_SHATTER)
+        assertThat(com.lastwave.app.ui.player.LyricsStyle.fromId("nf_ext_tunnel"))
+            .isEqualTo(com.lastwave.app.ui.player.LyricsStyle.NF_ANIM_TUNNEL)
+        assertThat(com.lastwave.app.ui.player.LyricsStyle.fromId("nf_ext_cube"))
+            .isEqualTo(com.lastwave.app.ui.player.LyricsStyle.NF_ANIM_CUBE)
     }
 
     @Test

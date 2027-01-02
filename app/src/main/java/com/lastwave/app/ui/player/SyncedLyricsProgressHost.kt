@@ -107,6 +107,7 @@ internal fun SyncedLyricsProgressHost(
                 player.seekTo(target)
             },
             onLongClickLine = onLongClickLine,
+            onTogglePlayPause = { player.togglePlayPause() },
             subLines = subLines,
             artworkUrl = state.current?.artworkUrl,
             modifier = modifier,

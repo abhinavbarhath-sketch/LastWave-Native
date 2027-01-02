@@ -100,9 +100,10 @@ fun LyricsStyleDialog(
     var selectedCategory by rememberSaveable { mutableStateOf<LyricsStyleCategory?>(null) }
     var showCustomize by rememberSaveable { mutableStateOf(false) }
 
+    val allStyles = remember { LyricsStyle.pickerEntries }
     val filtered = remember(query, selectedCategory) {
         val q = query.trim().lowercase()
-        LyricsStyle.entries.filter { style ->
+        allStyles.filter { style ->
             (selectedCategory == null || style.category == selectedCategory) &&
                 (q.isEmpty() || style.displayName.lowercase().contains(q) || style.nfKey.lowercase().contains(q))
         }
@@ -180,7 +181,7 @@ fun LyricsStyleDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search ${LyricsStyle.entries.size} styles…") },
+                    placeholder = { Text("Search ${allStyles.size} styles…") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = scheme.onSurfaceVariant) },
                     trailingIcon = if (query.isNotEmpty()) {
                         {
@@ -210,14 +211,14 @@ fun LyricsStyleDialog(
                     FilterChip(
                         selected = selectedCategory == null,
                         onClick = { selectedCategory = null },
-                        label = { Text("All (${LyricsStyle.entries.size})") },
+                        label = { Text("All (${allStyles.size})") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = scheme.primaryContainer,
                             selectedLabelColor = scheme.onPrimaryContainer,
                         ),
                     )
                     LyricsStyleCategory.entries.forEach { cat ->
-                        val count = remember(cat) { LyricsStyle.entries.count { it.category == cat } }
+                        val count = remember(cat) { allStyles.count { it.category == cat } }
                         FilterChip(
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = if (selectedCategory == cat) null else cat },

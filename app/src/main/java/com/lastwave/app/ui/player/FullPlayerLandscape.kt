@@ -370,6 +370,11 @@ internal fun FullPlayerLandscape(
     onCloseVideo: () -> Unit = {},
     onEnterFullscreen: () -> Unit = {},
     resolvedArtworkUrl: String? = null,
+    heroCoords: (() -> androidx.compose.ui.layout.LayoutCoordinates?)? = null,
+    onSleeveBoundsChanged: ((androidx.compose.ui.geometry.Rect?) -> Unit)? = null,
+    onSleeveDragXChanged: ((Float) -> Unit)? = null,
+    onSleeveScaleChanged: ((Float) -> Unit)? = null,
+    onSleeveAlphaChanged: ((Float) -> Unit)? = null,
 ) {
     val textContext = LocalContext.current
 
@@ -386,6 +391,10 @@ internal fun FullPlayerLandscape(
         SupportPromptArtwork(Modifier.weight(1f).fillMaxHeight(), accent = ambientColor) {
         Box(Modifier.fillMaxSize()) {
         if (hideArtwork) {
+            androidx.compose.runtime.SideEffect {
+                onSleeveAlphaChanged?.invoke(0f)
+                onSleeveBoundsChanged?.invoke(null)
+            }
             Spacer(Modifier.fillMaxSize())
         } else LandscapeArtworkPane(
             track = track,
@@ -400,6 +409,11 @@ internal fun FullPlayerLandscape(
             isVideoActive = isVideoActive,
             onCloseVideo = onCloseVideo,
             onEnterFullscreen = onEnterFullscreen,
+            heroCoords = heroCoords,
+            onSleeveBoundsChanged = onSleeveBoundsChanged,
+            onSleeveDragXChanged = onSleeveDragXChanged,
+            onSleeveScaleChanged = onSleeveScaleChanged,
+            onSleeveAlphaChanged = onSleeveAlphaChanged,
             modifier = Modifier.fillMaxSize(),
         )
         if (!isVideoActive) {
@@ -648,6 +662,11 @@ internal fun LandscapeArtworkPane(
     onEnterFullscreen: () -> Unit,
     /** On = edge-to-edge art behind the controls; off = framed sleeve card. */
     fullBleed: Boolean,
+    heroCoords: (() -> androidx.compose.ui.layout.LayoutCoordinates?)? = null,
+    onSleeveBoundsChanged: ((androidx.compose.ui.geometry.Rect?) -> Unit)? = null,
+    onSleeveDragXChanged: ((Float) -> Unit)? = null,
+    onSleeveScaleChanged: ((Float) -> Unit)? = null,
+    onSleeveAlphaChanged: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val textContext = LocalContext.current
@@ -800,6 +819,9 @@ internal fun LandscapeArtworkPane(
                     },
         ) {
             if (fullBleed || isVideoActive) {
+                androidx.compose.runtime.SideEffect {
+                    onSleeveAlphaChanged?.invoke(0f)
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -841,6 +863,11 @@ internal fun LandscapeArtworkPane(
                 // single-column layout, floating in the pane.
                 BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val sleeveSize = (minOf(maxWidth, maxHeight) * 0.84f).coerceAtMost(560.dp)
+                    androidx.compose.runtime.SideEffect {
+                        onSleeveDragXChanged?.invoke(shownArtworkX)
+                        onSleeveScaleChanged?.invoke(1f)
+                        onSleeveAlphaChanged?.invoke(1f)
+                    }
                     Surface(
                         shape = SkinCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f),
@@ -848,6 +875,20 @@ internal fun LandscapeArtworkPane(
                         shadowElevation = if (state.isPlaying) 28.dp else 12.dp,
                         modifier = Modifier
                             .size(sleeveSize)
+                            .onGloballyPositioned { coords ->
+                                if (!latestPredictiveBackActive) {
+                                    val root = heroCoords?.invoke()?.takeIf { it.isAttached } ?: return@onGloballyPositioned
+                                    val localPos = root.localPositionOf(coords, Offset.Zero)
+                                    onSleeveBoundsChanged?.invoke(
+                                        androidx.compose.ui.geometry.Rect(
+                                            localPos.x,
+                                            localPos.y,
+                                            localPos.x + coords.size.width,
+                                            localPos.y + coords.size.height,
+                                        ),
+                                    )
+                                }
+                            }
                             .graphicsLayer {
                                 translationX = shownArtworkX
                                 rotationZ = shownArtworkX / 80f

@@ -30,6 +30,7 @@ enum class LyricsStyle(
     val nfKey: String = "",
     val isFlashing: Boolean = false,
     val supportsEmoji: Boolean = false,
+    val showInPicker: Boolean = true,
 ) {
     // Keep the stored IDs so existing selections stay intact.
     WAVE("default", "Wave"),
@@ -46,7 +47,7 @@ enum class LyricsStyle(
     NF_ANIM_POP("nf_anim_pop", "Pop", LyricsStyleCategory.NF_EASY, "pop", supportsEmoji = true),
     NF_ANIM_DRIFT("nf_anim_drift", "Drift", LyricsStyleCategory.NF_EASY, "drift"),
     NF_ANIM_WALL("nf_anim_wall", "Wall", LyricsStyleCategory.NF_EASY, "wall"),
-    NF_ANIM_ECHO("nf_anim_echo", "Echo Stage", LyricsStyleCategory.NF_EASY, "echo", supportsEmoji = true),
+    NF_ANIM_ECHO("nf_anim_echo", "Echo", LyricsStyleCategory.NF_EASY, "echo", supportsEmoji = true),
     NF_ANIM_SMEAR("nf_anim_smear", "Smear", LyricsStyleCategory.NF_EASY, "smear"),
     NF_ANIM_GLITCH("nf_anim_glitch", "Glitch", LyricsStyleCategory.NF_EASY, "glitch"),
     NF_ANIM_STRETCH("nf_anim_stretch", "Stretch", LyricsStyleCategory.NF_EASY, "stretch"),
@@ -54,7 +55,7 @@ enum class LyricsStyle(
     // ── NetherFlow Lyrics Animations: 2D Shapes (4) ────────────────────────
     NF_ANIM_WAVE("nf_anim_wave", "Sine Wave", LyricsStyleCategory.NF_2D, "wave"),
     NF_ANIM_SPIRAL("nf_anim_spiral", "Spiral", LyricsStyleCategory.NF_2D, "spiral"),
-    NF_ANIM_SHATTER("nf_anim_shatter", "Shatter 2D", LyricsStyleCategory.NF_2D, "shatter"),
+    NF_ANIM_SHATTER("nf_anim_shatter", "Shatter", LyricsStyleCategory.NF_2D, "shatter"),
     NF_ANIM_FIREWORKS("nf_anim_fireworks", "Fireworks", LyricsStyleCategory.NF_2D, "fireworks"),
 
     // ── NetherFlow Lyrics Animations: 3D Shapes (12) ───────────────────────
@@ -68,13 +69,13 @@ enum class LyricsStyle(
     NF_ANIM_RIBBON("nf_anim_ribbon", "Ribbon", LyricsStyleCategory.NF_3D, "ribbon"),
     NF_ANIM_ORBIT("nf_anim_orbit", "Orbit", LyricsStyleCategory.NF_3D, "orbit"),
     NF_ANIM_ATOM("nf_anim_atom", "Atom", LyricsStyleCategory.NF_3D, "atom"),
-    NF_ANIM_TUNNEL("nf_anim_tunnel", "Tunnel 3D", LyricsStyleCategory.NF_3D, "tunnel"),
-    NF_ANIM_CUBE("nf_anim_cube", "Cube 3D", LyricsStyleCategory.NF_3D, "cube"),
+    NF_ANIM_TUNNEL("nf_anim_tunnel", "Tunnel", LyricsStyleCategory.NF_3D, "tunnel"),
+    NF_ANIM_CUBE("nf_anim_cube", "Cube", LyricsStyleCategory.NF_3D, "cube"),
 
     // ── NetherFlow Extreme Kinetic Looks: Mixed + 52 Core + 7 Theme ────────
     NF_EXT_MIXED("nf_ext_mixed", "Mixed", LyricsStyleCategory.NF_EXTREME, "mixed", supportsEmoji = true),
     NF_EXT_SLAM("nf_ext_slam", "Slam", LyricsStyleCategory.NF_EXTREME, "slam", supportsEmoji = true),
-    NF_EXT_ECHO("nf_ext_echo", "Echo", LyricsStyleCategory.NF_EXTREME, "echo", supportsEmoji = true),
+    NF_EXT_ECHO("nf_ext_echo", "Echo", LyricsStyleCategory.NF_EXTREME, "echo", supportsEmoji = true, showInPicker = false),
     NF_EXT_SKETCH("nf_ext_sketch", "Sketch", LyricsStyleCategory.NF_EXTREME, "sketch", supportsEmoji = true),
     NF_EXT_MARKER("nf_ext_marker", "Marker", LyricsStyleCategory.NF_EXTREME, "marker", supportsEmoji = true),
     NF_EXT_FLOOR("nf_ext_floor", "Floor", LyricsStyleCategory.NF_EXTREME, "floor", supportsEmoji = true),
@@ -91,10 +92,10 @@ enum class LyricsStyle(
     NF_EXT_HIGHLIGHTER("nf_ext_highlighter", "Highlighter", LyricsStyleCategory.NF_EXTREME, "highlighter"),
     NF_EXT_RIPPLE("nf_ext_ripple", "Ripple", LyricsStyleCategory.NF_EXTREME, "ripple", supportsEmoji = true),
     NF_EXT_STROBE("nf_ext_strobe", "Strobe", LyricsStyleCategory.NF_EXTREME, "strobe", isFlashing = true, supportsEmoji = true),
-    NF_EXT_CUBE("nf_ext_cube", "Cube", LyricsStyleCategory.NF_EXTREME, "cube", supportsEmoji = true),
+    NF_EXT_CUBE("nf_ext_cube", "Cube", LyricsStyleCategory.NF_EXTREME, "cube", supportsEmoji = true, showInPicker = false),
     NF_EXT_FLAP("nf_ext_flap", "Split-flap", LyricsStyleCategory.NF_EXTREME, "flap"),
     NF_EXT_FLIP("nf_ext_flip", "Flip", LyricsStyleCategory.NF_EXTREME, "flip", supportsEmoji = true),
-    NF_EXT_TUNNEL("nf_ext_tunnel", "Tunnel", LyricsStyleCategory.NF_EXTREME, "tunnel", supportsEmoji = true),
+    NF_EXT_TUNNEL("nf_ext_tunnel", "Tunnel", LyricsStyleCategory.NF_EXTREME, "tunnel", supportsEmoji = true, showInPicker = false),
     NF_EXT_SCRIPT("nf_ext_script", "Handwriting", LyricsStyleCategory.NF_EXTREME, "script", supportsEmoji = true),
     NF_EXT_STICKER("nf_ext_sticker", "Sticker", LyricsStyleCategory.NF_EXTREME, "sticker", supportsEmoji = true),
     NF_EXT_ARCADE("nf_ext_arcade", "Arcade", LyricsStyleCategory.NF_EXTREME, "arcade", supportsEmoji = true),
@@ -113,7 +114,7 @@ enum class LyricsStyle(
     NF_EXT_OUTLINE("nf_ext_outline", "Outline", LyricsStyleCategory.NF_EXTREME, "outline", supportsEmoji = true),
     NF_EXT_DREAMY("nf_ext_dreamy", "Dreamy", LyricsStyleCategory.NF_EXTREME, "dreamy", supportsEmoji = true),
     NF_EXT_VELOCITY("nf_ext_velocity", "Velocity", LyricsStyleCategory.NF_EXTREME, "velocity", supportsEmoji = true),
-    NF_EXT_SHATTER("nf_ext_shatter", "Shatter", LyricsStyleCategory.NF_EXTREME, "shatter", supportsEmoji = true),
+    NF_EXT_SHATTER("nf_ext_shatter", "Shatter", LyricsStyleCategory.NF_EXTREME, "shatter", supportsEmoji = true, showInPicker = false),
     NF_EXT_DUST("nf_ext_dust", "Particles", LyricsStyleCategory.NF_EXTREME, "dust", supportsEmoji = true),
     NF_EXT_FONTMIX("nf_ext_fontmix", "Font mix", LyricsStyleCategory.NF_EXTREME, "fontmix", supportsEmoji = true),
     NF_EXT_CINEMA("nf_ext_cinema", "Cinematic", LyricsStyleCategory.NF_EXTREME, "cinema"),
@@ -146,8 +147,20 @@ enum class LyricsStyle(
         get() = isExtreme || isNetherAnim
 
     companion object {
-        fun fromId(id: String?): LyricsStyle =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: WAVE
+        /** Deduplicated list displayed in the style picker (88 unique styles; legacy duplicate IDs still resolve via [fromId]). */
+        val pickerEntries: List<LyricsStyle> by lazy { entries.filter { it.showInPicker } }
+
+        fun fromId(id: String?): LyricsStyle {
+            val match = entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: return WAVE
+            // Redirect legacy duplicate Extreme IDs to their canonical refined style so pickers stay unified.
+            return when (match) {
+                NF_EXT_ECHO -> NF_ANIM_ECHO
+                NF_EXT_SHATTER -> NF_ANIM_SHATTER
+                NF_EXT_TUNNEL -> NF_ANIM_TUNNEL
+                NF_EXT_CUBE -> NF_ANIM_CUBE
+                else -> match
+            }
+        }
     }
 }
 

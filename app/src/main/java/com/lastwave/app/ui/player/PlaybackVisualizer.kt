@@ -567,28 +567,47 @@ internal fun DrawScope.drawLiveSpectrum(
     val bandTop: Float
     val bandHeight: Float
     val padX: Float
+    val usableW: Float
+    val wide = !isPreview && size.width > size.height * 1.15f
+    val effectiveAlphaBase = if (wide && placement != PlayerSpectrumPlacement.AROUND_ARTWORK) alphaBase * 0.84f else alphaBase
     when {
         isPreview -> {
             bandHeight = size.height * 0.78f
             bandTop = (size.height - bandHeight) * 0.5f
             padX = size.width * 0.06f
+            usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+        }
+        wide && placement == PlayerSpectrumPlacement.CENTER_BAND -> {
+            // In landscape, tuck cleanly under the left artwork pane so it never cuts across right controls.
+            bandHeight = (54.dp.toPx() * safeIntensity).coerceIn(28.dp.toPx(), 72.dp.toPx())
+            bandTop = (size.height - bandHeight - 18.dp.toPx()).coerceAtLeast(16.dp.toPx())
+            padX = 24.dp.toPx()
+            usableW = (size.width * 0.42f).coerceAtLeast(120.dp.toPx())
+        }
+        wide -> {
+            // Compact lower landscape stage so the spectrum frames controls instead of covering half the screen.
+            bandHeight = (min(size.height * 0.25f, 108.dp.toPx()) * safeIntensity).coerceIn(48.dp.toPx(), 108.dp.toPx())
+            bandTop = size.height - bandHeight
+            padX = 24.dp.toPx()
+            usableW = (size.width - padX * 2f).coerceAtLeast(1f)
         }
         placement == PlayerSpectrumPlacement.CENTER_BAND -> {
-            bandHeight = (78.dp.toPx() * safeIntensity).coerceIn(36.dp.toPx(), 96.dp.toPx())
+            bandHeight = (68.dp.toPx() * safeIntensity).coerceIn(32.dp.toPx(), 84.dp.toPx())
             val anchorBottom = if (sleeveBottomPx > 0f) sleeveBottomPx else size.height * 0.54f
             // Keep strip tucked just above the hero bottom edge so it never overlaps title/artist text.
-            bandTop = (anchorBottom - bandHeight - 6.dp.toPx())
+            bandTop = (anchorBottom - bandHeight - 8.dp.toPx())
                 .coerceIn(24.dp.toPx(), (size.height - bandHeight - 16.dp.toPx()).coerceAtLeast(24.dp.toPx()))
-            padX = 24.dp.toPx()
+            padX = 28.dp.toPx()
+            usableW = (size.width - padX * 2f).coerceAtLeast(1f)
         }
         else -> {
-            bandHeight = (196.dp.toPx() * safeIntensity).coerceIn(96.dp.toPx(), 230.dp.toPx())
+            bandHeight = (min(size.height * 0.20f, 168.dp.toPx()) * safeIntensity).coerceIn(82.dp.toPx(), 176.dp.toPx())
             bandTop = size.height - bandHeight
             padX = 0f
+            usableW = (size.width - padX * 2f).coerceAtLeast(1f)
         }
     }
 
-    val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
     when (style) {
         PlayerSpectrumStyle.MIRROR_CAPSULES -> drawMirrorCapsules(
             left = padX,
@@ -601,8 +620,8 @@ internal fun DrawScope.drawLiveSpectrum(
             glowEnabled = glowEnabled,
             primary = primaryColor,
             secondary = secondaryColor,
-            alphaBase = alphaBase,
-            barCount = if (isPreview) 28 else 44,
+            alphaBase = effectiveAlphaBase,
+            barCount = if (isPreview) 28 else if (wide) 64 else 52,
         )
         PlayerSpectrumStyle.FLUID_RIBBON -> drawFluidRibbon(
             left = padX,
@@ -614,7 +633,7 @@ internal fun DrawScope.drawLiveSpectrum(
             glowEnabled = glowEnabled,
             primary = primaryColor,
             secondary = secondaryColor,
-            alphaBase = alphaBase,
+            alphaBase = effectiveAlphaBase,
             bottomAnchored = placement == PlayerSpectrumPlacement.BOTTOM && !isPreview,
         )
         PlayerSpectrumStyle.STUDIO_BARS -> drawStudioBars(
@@ -628,26 +647,26 @@ internal fun DrawScope.drawLiveSpectrum(
             glowEnabled = glowEnabled,
             primary = primaryColor,
             secondary = secondaryColor,
-            alphaBase = alphaBase,
-            barCount = if (isPreview) 24 else 40,
+            alphaBase = effectiveAlphaBase,
+            barCount = if (isPreview) 24 else if (wide) 60 else 48,
             bottomFade = placement == PlayerSpectrumPlacement.BOTTOM && !isPreview,
         )
         PlayerSpectrumStyle.HALO_RING -> {
-            val radius = if (isPreview) size.minDimension * 0.25f else min(usableW, bandHeight) * 0.30f
-            val cx = size.width * 0.5f
-            val cy = if (isPreview) size.height * 0.5f else bandTop + bandHeight * 0.52f
+            val radius = if (isPreview) size.minDimension * 0.25f else min(usableW, bandHeight) * (if (wide) 0.34f else 0.31f)
+            val cx = if (wide && placement == PlayerSpectrumPlacement.CENTER_BAND) padX + usableW * 0.5f else size.width * 0.5f
+            val cy = if (isPreview) size.height * 0.5f else (bandTop + bandHeight * 0.50f).coerceIn(radius + 16.dp.toPx(), size.height - radius - 16.dp.toPx())
             drawCircularCrown(
                 center = Offset(cx, cy),
                 baseRadius = radius,
-                maxSpike = if (isPreview) size.minDimension * 0.19f * safeIntensity else radius * 0.58f * safeIntensity,
+                maxSpike = if (isPreview) size.minDimension * 0.19f * safeIntensity else radius * (if (wide) 0.46f else 0.56f) * safeIntensity,
                 buffers = buffers,
                 kick = safeKick,
                 peakHold = peakHold,
                 glowEnabled = glowEnabled,
                 primary = primaryColor,
                 secondary = secondaryColor,
-                alphaBase = alphaBase,
-                barCount = if (isPreview) 40 else 64,
+                alphaBase = effectiveAlphaBase,
+                barCount = if (isPreview) 40 else 72,
             )
         }
     }
@@ -671,7 +690,7 @@ private fun DrawScope.drawMirrorCapsules(
     val midY = top + height * 0.5f
     val maxHalf = height * 0.42f
     val step = width / barCount
-    val barW = (step * 0.54f).coerceAtLeast(2f)
+    val barW = (step * 0.50f).coerceAtLeast(2f)
     val radius = CornerRadius(barW * 0.5f, barW * 0.5f)
     val centerIdx = (barCount - 1) * 0.5f
     val normDenom = max(1f, centerIdx)
@@ -734,7 +753,7 @@ private fun DrawScope.drawFluidRibbon(
     alphaBase: Float,
     bottomAnchored: Boolean,
 ) {
-    val samples = 57
+    val samples = 65
     // Lift the resting baseline slightly when anchored at screen bottom so the stroke never halves.
     val baseY = if (bottomAnchored) top + height - 2.dp.toPx() else top + height * 0.86f
     val maxAmp = height * (if (bottomAnchored) 0.78f else 0.72f)
@@ -836,6 +855,14 @@ private fun DrawScope.drawStudioBars(
     val maxH = height * 0.86f
     val fillBrush = buffers.studioGradient(top, baseY, primary, secondary, bottomFade)
     val denom = max(1, barCount - 1).toFloat()
+
+    // Subtle baseline floor anchors Studio Bars cleanly on both portrait & landscape stages.
+    drawLine(
+        color = primary.copy(alpha = (alphaBase * 0.18f).coerceIn(0f, 1f)),
+        start = Offset(left, baseY - 1.dp.toPx()),
+        end = Offset(left + width, baseY - 1.dp.toPx()),
+        strokeWidth = 1.dp.toPx(),
+    )
 
     for (i in 0 until barCount) {
         val norm = i.toFloat() / denom

@@ -150,8 +150,8 @@ data class NetherLyricsOptions(
     val shaderBackdrop: NfShaderBackdrop = NfShaderBackdrop.OFF,
     /** Allow LastWave's music video backdrop to shine cleanly under Extreme lyrics when `groundsMode == APP_BG`. */
     val showMusicVideoBg: Boolean = true,
-    /** Subtle soft-vignette darkening behind lyrics (`0..0.8`) for sharp readability without muddying artwork. */
-    val scrimDarkening: Float = 0.14f,
+    /** Optional darkening behind lyrics (`0..0.8`); defaults to `0f` so LastWave's backdrop stays pure & vivid. */
+    val scrimDarkening: Float = 0f,
     /** Legacy flag retained off by default (bottom UnderLineOverlay caption bar removed). */
     val showReadableCaption: Boolean = false,
     /** Legacy flag retained off by default (bottom UnderLineOverlay caption bar removed). */

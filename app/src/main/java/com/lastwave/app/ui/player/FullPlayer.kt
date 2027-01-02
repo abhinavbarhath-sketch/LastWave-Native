@@ -1248,7 +1248,7 @@ internal fun FullPlayer(
                             decodeSizePx = 200,
                             transformations = staticBlurTransform,
                         )
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (bgLyrics) 0.40f else 0.52f)))
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (bgLyrics) 0.14f else 0.40f)))
                         Box(
                             Modifier
                                 .fillMaxSize()
@@ -1373,17 +1373,18 @@ internal fun FullPlayer(
                         )
                     }
                     // Beat sync skips both, as Lyra does: its shader already dims the flow.
-                    if (!bgBeatSync) {
+                    // Lyrics tab skips the heavy black wash so LastWave's vibrant artwork backdrop shines cleanly.
+                    if (!bgBeatSync && !bgLyrics) {
                         // Contrast scrim gradient (ensures text & controls are clear while preserving vibrant colors).
                         Box(
                             Modifier
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        0.00f to Color.Black.copy(alpha = 0.35f),
-                                        0.28f to Color.Black.copy(alpha = 0.15f),
-                                        0.65f to Color.Black.copy(alpha = 0.40f),
-                                        1.00f to Color.Black.copy(alpha = 0.72f),
+                                        0.00f to Color.Black.copy(alpha = 0.26f),
+                                        0.28f to Color.Black.copy(alpha = 0.10f),
+                                        0.65f to Color.Black.copy(alpha = 0.30f),
+                                        1.00f to Color.Black.copy(alpha = 0.58f),
                                     )
                                 )
                         )
@@ -1394,8 +1395,8 @@ internal fun FullPlayer(
                                 .background(
                                     Brush.radialGradient(
                                         0f to Color.Transparent,
-                                        0.65f to Color.Transparent,
-                                        1f to Color.Black.copy(alpha = 0.30f),
+                                        0.68f to Color.Transparent,
+                                        1f to Color.Black.copy(alpha = 0.22f),
                                         center = androidx.compose.ui.geometry.Offset(
                                             bgWidth * 0.50f,
                                             bgHeight * 0.40f,
@@ -1617,7 +1618,10 @@ internal fun FullPlayer(
                     coverCornerRadius = 22.dp,
                     coverCornerPx = { sz -> sleeveCornerShape.topStart.toPx(sz, density) },
                     heroBottomPx = { heroBottomPx },
-                    allowArtworkPlacement = { !playerLyricsActive && !showFullBleed && !isVideoActive && !isFullBleedVideo },
+                    allowArtworkPlacement = {
+                        !playerLyricsActive && !showFullBleed && !isVideoActive && !isFullBleedVideo &&
+                            !(isTabletLandscape && canvasFullBleedEnabled)
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1870,6 +1874,11 @@ internal fun FullPlayer(
                                     onCloseVideo = { changeVideoMode(false) },
                                     onEnterFullscreen = { isVideoFullscreen = true },
                                     resolvedArtworkUrl = resolvedAmbientUrl,
+                                    heroCoords = { heroRootCoords },
+                                    onSleeveBoundsChanged = { sleeveRectInHero = it },
+                                    onSleeveDragXChanged = { sleeveDragXState.floatValue = it },
+                                    onSleeveScaleChanged = { sleeveScaleState.floatValue = it },
+                                    onSleeveAlphaChanged = { sleeveAlphaState.floatValue = it },
                                 )
                             } else {
                                 // â”€â”€ Standard layout (lifted and balanced) â”€â”€â”€â”€â”€â”€
