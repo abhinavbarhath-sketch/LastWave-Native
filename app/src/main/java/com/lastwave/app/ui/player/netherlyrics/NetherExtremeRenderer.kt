@@ -264,17 +264,18 @@ internal class NetherExtremeRenderer {
                 if (posMs < lw.startMs) continue
                 val ageSec = (posMs - lw.startMs) / 1000f
                 val hh = layout.box.height
-                val size = (lw.fontSize * 0.88f).coerceIn(hh * 0.10f, hh * 0.21f)
+                // Match NetherFlow emoji.rs: bold 1.2× word size (14–28% of layout height).
+                val size = (lw.fontSize * 1.20f).coerceIn(hh * 0.14f, hh * 0.28f)
                 val endOfRow = layout.words.getOrNull(i + 1)?.rowIndex != lw.rowIndex
                 val top = lw.y - lw.asc
                 val ex = if (endOfRow) {
-                    (lw.x + lw.width * 0.5f + size * if (spec.key == "story") 0.56f else 0.34f)
-                        .coerceAtMost(width - size * 0.52f)
+                    (lw.x + lw.width * 0.5f + size * if (spec.key == "story") 0.56f else 0.28f)
+                        .coerceAtMost(width - size * 0.54f)
                 } else {
-                    lw.x.coerceIn(size * 0.52f, width - size * 0.52f)
+                    lw.x.coerceIn(size * 0.54f, width - size * 0.54f)
                 }
-                val ey = (if (endOfRow) top - size * 0.25f else top - size * 0.56f)
-                    .coerceIn(size * 0.52f, usableHeight - size * 0.52f)
+                val ey = (if (endOfRow) top - size * 0.12f else top - size * 0.44f)
+                    .coerceIn(size * 0.54f, usableHeight - size * 0.54f)
                 NetherEmojiEngine.drawReaction(
                     canvas = canvas,
                     context = context,

@@ -194,4 +194,33 @@ class NetherLyricsTest {
         assertThat(nf.backingWords.map { it.text }).containsExactly("oh", "yeah").inOrder()
         assertThat(nf.translation).isEqualTo("My heart aches on fire")
     }
+
+    @Test
+    fun emojiStemmingPopSpringWallPackingAndShatterShardsWork() {
+        assertThat(NetherEmojiEngine.wordToCode("burning")).isEqualTo("1f525")
+        assertThat(NetherEmojiEngine.wordToCode("burnin'")).isEqualTo("1f525")
+        assertThat(NetherEmojiEngine.wordToCode("cried")).isEqualTo("1f62d")
+        assertThat(NetherEmojiEngine.wordToCode("stars")).isEqualTo("2b50")
+        assertThat(NetherEmojiEngine.wordToCode("dancing")).isEqualTo("1f483")
+        assertThat(NetherEmojiEngine.wordToCode("dreams")).isEqualTo("1f4ab")
+        assertThat(NetherEmojiEngine.wordToCode("lovers")).isEqualTo("2764")
+
+        assertThat(NetherEmojiEngine.popSpring(0f)).isEqualTo(0f)
+        val mid = (1..20).maxOf { NetherEmojiEngine.popSpring(it * 0.03f) }
+        assertThat(mid).isGreaterThan(1.01f)
+        assertThat(NetherEmojiEngine.popSpring(1.5f)).isEqualTo(1f)
+
+        val rows = NetherAnimEasySpecial.packWallRows(listOf("we", "are", "unstoppable", "in", "fire"), wide = false)
+        assertThat(rows).containsExactly(listOf(0, 1), listOf(2), listOf(3, 4)).inOrder()
+
+        val s1 = NetherAnimShapes.buildWordShards(seed = 42, wordIdx = 0, aspect = 2.4f)
+        val s2 = NetherAnimShapes.buildWordShards(seed = 42, wordIdx = 0, aspect = 2.4f)
+        assertThat(s1.size).isGreaterThan(10)
+        assertThat(s1.size).isEqualTo(s2.size)
+        for (sh in s1) {
+            assertThat(sh.polyX.size).isAtLeast(3)
+            val norm = kotlin.math.hypot(sh.dirX, sh.dirY)
+            assertThat(norm).isWithin(0.01f).of(1f)
+        }
+    }
 }

@@ -8,8 +8,10 @@ package com.lastwave.app.ui.player.netherlyrics
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
@@ -30,13 +32,15 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 
 /**
  * Matches lyric words & inline emojis to Microsoft Fluent 3D Emoji WebP assets
  * under `assets/fluent_emoji/`, decodes them asynchronously into a 64-slot LRU cache,
- * publishes Compose state bumps when `index.json` or any bitmap finishes loading
- * (eliminating the race condition!), and draws NetherFlow's spring-popped reaction.
+ * publishes Compose state bumps when `index.json` or any bitmap finishes loading,
+ * and renders NetherFlow-faithful spring-popped 3D word-anchored reactions with
+ * 5-spot collision avoidance.
  */
 internal object NetherEmojiEngine {
     private const val ASSET_DIR = "fluent_emoji"
@@ -73,8 +77,19 @@ internal object NetherEmojiEngine {
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dstRect = RectF()
+    private val camera = Camera()
+    private val camMatrix = Matrix()
     private var lastGlowSize = -1f
     private var lastGlowShader: RadialGradient? = null
+
+    /** Word placement input for collision-free, word-anchored 3D Fluent Emojis. */
+    data class WordAnchor(
+        val wordIndex: Int,
+        val code: String,
+        val startMs: Long,
+        val rect: RectF,
+        val isEndOfRow: Boolean,
+    )
 
     private fun bumpIndexVersion() {
         mainHandler.post { _indexLoadedVersion.intValue = _indexLoadedVersion.intValue + 1 }
@@ -183,7 +198,16 @@ internal object NetherEmojiEngine {
         }
     }
 
-    /** Looks up a word's Fluent Emoji code (curated EN/HI/PA table first, then index.json, then simple plural stem). */
+    private fun lookupExact(key: String): String? {
+        if (key.length < 2) return null
+        NetherEmojiWords.TABLE[key]?.let { return it }
+        return indexWords?.get(key)
+    }
+
+    /**
+     * Looks up a word's Fluent Emoji code: curated EN/HI/PA table first, then `index.json`,
+     * then lyric-friendly suffix stems (`-ing`, `-in`, `-ed`, `-es`, `-s`, `-ies`, `-ly`, `-er`).
+     */
     fun wordToCode(raw: String): String? {
         val sb = StringBuilder()
         for (ch in raw.lowercase(Locale.ROOT)) {
@@ -191,13 +215,49 @@ internal object NetherEmojiEngine {
         }
         val key = sb.toString()
         if (key.length < 2) return null
-        NetherEmojiWords.TABLE[key]?.let { return it }
-        indexWords?.get(key)?.let { return it }
-        // Check singular stem for common plurals ("flames" -> "flame", "hearts" -> "heart").
-        if (key.length > 4 && key.endsWith('s')) {
-            val sing = key.dropLast(1)
-            NetherEmojiWords.TABLE[sing]?.let { return it }
-            indexWords?.get(sing)?.let { return it }
+        lookupExact(key)?.let { return it }
+
+        // Common English lyric inflections ("burnin'" -> "burn", "shinin" -> "shine", "cried" -> "cry").
+        val stems = ArrayList<String>(8)
+        if (key.length > 5 && key.endsWith("ing")) {
+            val base = key.dropLast(3)
+            stems.add(base)
+            stems.add(base + "e")
+            if (base.length >= 3 && base.last() == base[base.lastIndex - 1]) stems.add(base.dropLast(1))
+        } else if (key.length > 4 && key.endsWith("in")) {
+            val base = key.dropLast(2)
+            stems.add(base)
+            stems.add(base + "e")
+            if (base.length >= 3 && base.last() == base[base.lastIndex - 1]) stems.add(base.dropLast(1))
+        }
+        if (key.length > 4 && key.endsWith("ied")) {
+            stems.add(key.dropLast(3) + "y")
+        } else if (key.length > 4 && key.endsWith("ed")) {
+            val base = key.dropLast(2)
+            stems.add(base)
+            stems.add(base + "e")
+            if (base.length >= 3 && base.last() == base[base.lastIndex - 1]) stems.add(base.dropLast(1))
+        }
+        if (key.length > 4 && key.endsWith("ies")) {
+            stems.add(key.dropLast(3) + "y")
+        } else if (key.length > 4 && key.endsWith("es")) {
+            stems.add(key.dropLast(2))
+            stems.add(key.dropLast(1))
+        } else if (key.length > 3 && key.endsWith('s')) {
+            stems.add(key.dropLast(1))
+        }
+        if (key.length > 5 && key.endsWith("ly")) {
+            stems.add(key.dropLast(2))
+        }
+        if (key.length > 5 && key.endsWith("ers")) {
+            stems.add(key.dropLast(3))
+            stems.add(key.dropLast(2))
+        } else if (key.length > 4 && key.endsWith("er")) {
+            stems.add(key.dropLast(2))
+            stems.add(key.dropLast(1))
+        }
+        for (stem in stems) {
+            lookupExact(stem)?.let { return it }
         }
         return null
     }
@@ -251,10 +311,69 @@ internal object NetherEmojiEngine {
         return null
     }
 
+    /** NetherFlow damped spring (`easy.rs:228 pop_spring`): single crisp overshoot then settle. */
+    fun popSpring(ageSec: Float): Float {
+        if (ageSec <= 0f) return 0f
+        if (ageSec >= 1.2f) return 1f
+        val d = exp(-6.8f * ageSec)
+        return (1f - d * (cos(13.5f * ageSec) + 0.50f * sin(13.5f * ageSec))).coerceIn(0f, 1.35f)
+    }
+
+    /**
+     * NetherFlow 5-spot collision-free placement around a word box (`easy.rs:295-312`):
+     * prefers top-right corner, then right flank, bottom-right, left flank, and top-left —
+     * never covering sibling words or escaping the stage bounds.
+     */
+    internal fun pickClearSpot(
+        wordBox: RectF,
+        sizePx: Float,
+        stageBounds: RectF,
+        obstacles: List<RectF>,
+        selfIndex: Int = -1,
+    ): Pair<Float, Float>? {
+        val half = sizePx * 0.5f
+        val pad = sizePx * 0.08f
+        val candidates = arrayOf(
+            // (cx, cy, isCorner)
+            Triple(wordBox.right - sizePx * 0.08f, wordBox.top - sizePx * 0.22f, true),
+            Triple(wordBox.right + sizePx * 0.58f, wordBox.centerY(), false),
+            Triple(wordBox.right - sizePx * 0.08f, wordBox.bottom + sizePx * 0.22f, true),
+            Triple(wordBox.left - sizePx * 0.58f, wordBox.centerY(), false),
+            Triple(wordBox.left + sizePx * 0.08f, wordBox.top - sizePx * 0.22f, true),
+        )
+        val probe = RectF()
+        for ((rawX, rawY, isCorner) in candidates) {
+            val cx = if (isCorner) {
+                rawX.coerceIn(stageBounds.left + half + pad, stageBounds.right - half - pad)
+            } else rawX
+            val cy = rawY.coerceIn(stageBounds.top + half + pad, stageBounds.bottom - half - pad)
+            probe.set(cx - half * 0.90f, cy - half * 0.90f, cx + half * 0.90f, cy + half * 0.90f)
+            if (probe.left < stageBounds.left || probe.right > stageBounds.right ||
+                probe.top < stageBounds.top || probe.bottom > stageBounds.bottom
+            ) {
+                continue
+            }
+            var hits = false
+            for (j in obstacles.indices) {
+                if (j == selfIndex) continue
+                if (RectF.intersects(probe, obstacles[j])) {
+                    hits = true
+                    break
+                }
+            }
+            if (!hits) return cx to cy
+        }
+        // Soft fallback above word center if row is extremely tight (clamped inside stage).
+        val fx = wordBox.centerX().coerceIn(stageBounds.left + half + pad, stageBounds.right - half - pad)
+        val fy = (wordBox.top - half - sizePx * 0.14f).coerceIn(stageBounds.top + half + pad, stageBounds.bottom - half - pad)
+        return fx to fy
+    }
+
     /**
      * Draws a NetherFlow-style popping 3D Fluent Emoji reaction next to a sung word:
-     * spring overshoot (`eBack`), squash/stretch wobble, gentle float bob, 3D-like tilt,
-     * beat kick pulse, warm luminous back glow, and soft ground shadow.
+     * damped spring pop (`popSpring`), squash/stretch wobble, gentle float bob,
+     * true `Camera` 3D tilt (`rotateY` + `rotateZ`), beat kick pulse, crisp contact shadow,
+     * and a subtle warm ambient rim glow (no milky white sticker disc!).
      */
     fun drawReaction(
         canvas: Canvas,
@@ -270,43 +389,56 @@ internal object NetherEmojiEngine {
         alpha: Float = 1f,
     ) {
         val bmp = getBitmap(context, code) ?: return
-        val a = (ageSec - 0.02f) / 0.42f
+        val a = ageSec - 0.02f
         if (a <= 0f || alpha <= 0.01f) return
-        val pop = eBack(a)
-        val sq = 1f + 0.28f * sin(a.coerceAtMost(1f) * PI.toFloat() * 2f) * (1f - c01(a))
-        val beat = 1f + kick * 0.14f
-        val bobY = sin(nowMs / 420.0 + index).toFloat() * sizePx * 0.055f
-        val rzDeg = (sin(nowMs / 700.0 + index * 2.0).toFloat() * 0.12f + (1f - c01(a)) * 0.55f) * 57.2958f
-        val ryScale = cos(sin(nowMs / 900.0 + index).toFloat() * 0.25f).coerceAtLeast(0.84f)
+        val normA = a / 0.45f
+        val pop = popSpring(a)
+        val sq = 1f + 0.24f * sin(normA.coerceAtMost(1f) * PI.toFloat() * 2f) * (1f - c01(normA))
+        val beat = 1f + kick * 0.12f
+        val bobY = sin(nowMs / 430.0 + index * 1.1).toFloat() * sizePx * 0.052f
+        val rzDeg = (sin(nowMs / 740.0 + index * 2.0).toFloat() * 7.5f + (1f - c01(normA)) * 28f)
+        val ryDeg = sin(nowMs / 920.0 + index * 1.7).toFloat() * 14f
+        val rxDeg = cos(nowMs / 1100.0 + index * 0.8).toFloat() * 6f
         val finalScale = (pop * beat).coerceAtLeast(0.01f)
-        val sx = (finalScale / sq) * ryScale
+        val sx = finalScale / sq
         val sy = finalScale * sq
         val half = sizePx * 0.5f
-        val fadeAlpha = (c01(a * 2.8f) * alpha).coerceIn(0f, 1f)
+        val fadeAlpha = (c01(normA * 3.2f) * alpha).coerceIn(0f, 1f)
 
         canvas.save()
         canvas.translate(cx, cy + bobY)
+        // True subtle 3D perspective tilt via Camera (reused, zero allocations).
+        camera.save()
+        camera.rotateX(rxDeg)
+        camera.rotateY(ryDeg)
+        camera.getMatrix(camMatrix)
+        camera.restore()
+        canvas.concat(camMatrix)
         canvas.rotate(rzDeg)
         canvas.scale(sx, sy)
 
-        // Soft warm luminous halo behind the 3D emoji so it pops cleanly on any ground.
-        val glowR = half * 1.48f
+        // Subtle warm ambient rim glow (much cleaner than a milky opaque white circle).
+        val glowR = half * 1.24f
         if (abs(lastGlowSize - glowR) > 2f || lastGlowShader == null) {
             lastGlowSize = glowR
             lastGlowShader = RadialGradient(
                 0f, 0f, glowR.coerceAtLeast(1f),
-                intArrayOf(AndroidColor.argb(170, 255, 248, 230), AndroidColor.argb(55, 255, 248, 230), AndroidColor.TRANSPARENT),
-                floatArrayOf(0f, 0.52f, 1f),
+                intArrayOf(
+                    AndroidColor.argb(88, 255, 245, 224),
+                    AndroidColor.argb(26, 255, 245, 224),
+                    AndroidColor.TRANSPARENT,
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP,
             )
         }
         glowPaint.shader = lastGlowShader
-        glowPaint.alpha = (fadeAlpha * 195f).toInt().coerceIn(0, 255)
+        glowPaint.alpha = (fadeAlpha * 165f).toInt().coerceIn(0, 255)
         canvas.drawCircle(0f, 0f, glowR, glowPaint)
 
-        // Soft contact shadow offset downward.
-        shadowPaint.color = AndroidColor.argb((fadeAlpha * 105f).toInt().coerceIn(0, 255), 0, 0, 0)
-        canvas.drawCircle(sizePx * 0.06f, sizePx * 0.12f, half * 0.80f, shadowPaint)
+        // Crisp offset contact shadow grounding the 3D icon over bright or dark artwork.
+        shadowPaint.color = AndroidColor.argb((fadeAlpha * 120f).toInt().coerceIn(0, 255), 0, 0, 0)
+        canvas.drawCircle(sizePx * 0.055f, sizePx * 0.115f, half * 0.72f, shadowPaint)
 
         // Crisp 3D Fluent Emoji bitmap.
         drawPaint.alpha = (fadeAlpha * 255f).toInt().coerceIn(0, 255)
@@ -317,8 +449,80 @@ internal object NetherEmojiEngine {
     }
 
     /**
-     * Convenience helper for 2D/3D shapes and Easy styles: pops up to 2 active matching
-     * 3D Fluent Emojis floating cleanly in the upper corner / flank without covering lyrics.
+     * Renders persistent, word-anchored 3D Fluent Emojis for every matched word that has
+     * started on the current line — using NetherFlow's 5-spot collision avoidance so icons
+     * stay docked cleanly beside their own words for the entire line without covering lyrics.
+     */
+    fun drawWordAnchoredReactions(
+        canvas: Canvas,
+        context: Context,
+        anchors: List<WordAnchor>,
+        posMs: Long,
+        nowMs: Double,
+        kick: Float,
+        sizePx: Float,
+        stageWidth: Float,
+        stageHeight: Float,
+        opts: NetherLyricsOptions,
+        wordObstacles: List<RectF> = emptyList(),
+        extraObstacles: List<RectF> = emptyList(),
+        alpha: Float = 1f,
+    ) {
+        if (!opts.emojiEnabled || anchors.isEmpty() || alpha <= 0.01f) return
+        val stage = RectF(10f, 10f, stageWidth - 10f, stageHeight - 10f)
+        val baseObstacles = ArrayList<RectF>(wordObstacles.size + anchors.size + extraObstacles.size)
+        if (wordObstacles.isNotEmpty()) {
+            for (r in wordObstacles) {
+                baseObstacles.add(RectF(r).apply { inset(-sizePx * 0.06f, -sizePx * 0.04f) })
+            }
+        } else {
+            for (a in anchors) {
+                baseObstacles.add(RectF(a.rect).apply { inset(-sizePx * 0.06f, -sizePx * 0.04f) })
+            }
+        }
+        baseObstacles.addAll(extraObstacles)
+
+        // Keep up to 3 persistent reactions per line so dense emoji lines never clutter.
+        val activeAnchors = anchors.filter { posMs >= it.startMs }.takeLast(3)
+        for (anchor in activeAnchors) {
+            val age = ((posMs - anchor.startMs) / 1000f).coerceAtLeast(0f)
+            val selfIdx = if (wordObstacles.isNotEmpty()) anchor.wordIndex else anchors.indexOf(anchor)
+            val spot = pickClearSpot(
+                wordBox = anchor.rect,
+                sizePx = sizePx,
+                stageBounds = stage,
+                obstacles = baseObstacles,
+                selfIndex = selfIdx,
+            ) ?: continue
+            drawReaction(
+                canvas = canvas,
+                context = context,
+                code = anchor.code,
+                cx = spot.first,
+                cy = spot.second,
+                sizePx = sizePx,
+                ageSec = age,
+                nowMs = nowMs,
+                kick = kick,
+                index = anchor.wordIndex,
+                alpha = alpha,
+            )
+            // Reserve placed emoji footprint so later emojis on the same line never stack.
+            baseObstacles.add(
+                RectF(
+                    spot.first - sizePx * 0.45f,
+                    spot.second - sizePx * 0.45f,
+                    spot.first + sizePx * 0.45f,
+                    spot.second + sizePx * 0.45f,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Orbital fallback for swirling 3D shapes (`globe`, `helix`, `dna`, `tornado`, `black_hole`,
+     * `atom`, `orbit`, `tunnel`, `cube`, `ribbon`, `cylinder`, `spiral`): floats matched 3D
+     * emojis along the focal shoulder arc near the center stage rather than pinned far in corners.
      */
     fun drawLineReactions(
         canvas: Canvas,
@@ -333,27 +537,25 @@ internal object NetherEmojiEngine {
     ) {
         if (!opts.emojiEnabled) return
         val activeW = line.activeWordIndex(posMs).coerceAtLeast(0)
-        val candidates = ArrayList<Pair<Int, NfWord>>(2)
+        val candidates = ArrayList<Pair<Int, NfWord>>(3)
         for (i in 0..activeW.coerceAtMost(line.words.lastIndex)) {
             val w = line.words[i]
             if (w.emojiCode != null) candidates.add(i to w)
         }
         if (candidates.isEmpty()) return
         val shown = candidates.takeLast(2)
-        val size = (minOf(width, height) * 0.135f).coerceIn(48f, 118f)
+        val size = (minOf(width, height) * 0.145f).coerceIn(54f, 128f)
+        val cxStage = width * 0.5f
+        val cyStage = height * 0.48f
+        val rx = minOf(width * 0.34f, size * 2.5f)
+        val ry = minOf(height * 0.25f, size * 2.1f)
         shown.forEachIndexed { slot, (wi, word) ->
             val code = word.emojiCode ?: return@forEachIndexed
             val age = ((posMs - word.startMs) / 1000f).coerceAtLeast(0f)
-            val cx = if (shown.size == 1 || slot == 1) {
-                width - size * 0.82f
-            } else {
-                size * 0.82f
-            }
-            val cy = if (slot == 0 && shown.size == 2) {
-                height * 0.22f
-            } else {
-                height * 0.17f
-            }
+            val ang = if (shown.size == 1) -0.95f else if (slot == 0) -2.2f else -0.82f
+            val drift = sin(nowMs / 1600.0 + wi).toFloat() * 0.08f
+            val cx = (cxStage + cos(ang + drift) * rx).coerceIn(size * 0.62f, width - size * 0.62f)
+            val cy = (cyStage + sin(ang + drift) * ry).coerceIn(size * 0.68f, height - size * 0.68f)
             drawReaction(canvas, context, code, cx, cy, size, age, nowMs, kick, wi)
         }
     }
