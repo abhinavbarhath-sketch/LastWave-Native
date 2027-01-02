@@ -130,14 +130,29 @@ class NetherLyricsTest {
         val defaults = NetherLyricsOptions()
         assertThat(defaults.colorMode).isEqualTo(NfColorMode.LASTWAVE)
         assertThat(defaults.groundsMode).isEqualTo(NfGroundsMode.APP_BG)
-        assertThat(defaults.shaderBackdrop).isEqualTo(NfShaderBackdrop.AUTO)
+        assertThat(defaults.shaderBackdrop).isEqualTo(NfShaderBackdrop.OFF)
+        assertThat(NfShaderBackdrop.fromId(null)).isEqualTo(NfShaderBackdrop.OFF)
         assertThat(defaults.emojiOnAllStyles).isTrue()
         assertThat(defaults.usesLastWaveTheme).isTrue()
-        assertThat(defaults.showReadableCaption).isTrue()
-        assertThat(defaults.scrimDarkening).isEqualTo(0.28f)
+        assertThat(defaults.showReadableCaption).isFalse()
+        assertThat(defaults.showBackingVocals).isFalse()
+        assertThat(defaults.showTranslationLine).isFalse()
+        assertThat(defaults.scrimDarkening).isEqualTo(0.14f)
         assertThat(defaults.glowLevel).isEqualTo(0.95f)
         assertThat(defaults.kickIntensity).isEqualTo(1.0f)
         assertThat(defaults.copy(colorMode = NfColorMode.ORIGINAL).usesLastWaveTheme).isFalse()
+
+        val agslShaders = listOf(
+            NetherShaderBackdrop.AGSL_AURORA,
+            NetherShaderBackdrop.AGSL_SOUL,
+            NetherShaderBackdrop.AGSL_BEAMS,
+            NetherShaderBackdrop.AGSL_BLACK_HOLE,
+            NetherShaderBackdrop.AGSL_PRISM,
+            NetherShaderBackdrop.AGSL_GALAXY,
+        )
+        for (src in agslShaders) {
+            assertThat(src).contains("return half4(col * alpha, alpha);")
+        }
 
         val disabled = setOf("strobe", "slam", "echo")
         val pool = NetherExtremeLooks.mixedPool(

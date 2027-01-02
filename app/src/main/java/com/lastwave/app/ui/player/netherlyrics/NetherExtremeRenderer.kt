@@ -143,7 +143,7 @@ internal class NetherExtremeRenderer {
 
         // Subtle cut-zoom + beat kick pulse around screen center.
         val zoom = 1f + burst * 0.055f * opts.kickIntensity.coerceAtMost(1.5f) + kick * 0.022f
-        val usableHeight = if (opts.showReadableCaption) height * 0.86f else height
+        val usableHeight = height
         val area = NfBox(0f, 0f, width, usableHeight)
         val layoutKey = (shotKey.toLong() shl 20) xor
             (spec.key.hashCode().toLong() shl 8) xor

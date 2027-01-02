@@ -726,9 +726,9 @@ class SettingsPreferences @Inject constructor(
         val NF_CUSTOM_SECONDARY = intPreferencesKey("lw_nf_lyrics_custom_secondary")
         val NF_EMOJI_ENABLED = booleanPreferencesKey("lw_nf_lyrics_emoji")
         val NF_EMOJI_ALL = booleanPreferencesKey("lw_nf_lyrics_emoji_all")
-        val NF_SHADER_BG = stringPreferencesKey("lw_nf_lyrics_shader_bg")
+        val NF_SHADER_BG = stringPreferencesKey("lw_nf_lyrics_shader_bg_v2")
         val NF_VIDEO_BG = booleanPreferencesKey("lw_nf_lyrics_video_bg")
-        val NF_SCRIM_DARK = floatPreferencesKey("lw_nf_lyrics_scrim_dark")
+        val NF_SCRIM_DARK = floatPreferencesKey("lw_nf_lyrics_scrim_dark_v2")
         val NF_READABLE_CAPTION = booleanPreferencesKey("lw_nf_lyrics_readable_caption")
         val NF_SHOW_BACKING = booleanPreferencesKey("lw_nf_lyrics_show_backing")
         val NF_SHOW_TRANSLATION = booleanPreferencesKey("lw_nf_lyrics_show_translation")
@@ -966,10 +966,10 @@ class SettingsPreferences @Inject constructor(
                     emojiOnAllStyles = p.readSafely(Keys.NF_EMOJI_ALL) ?: true,
                     shaderBackdrop = com.lastwave.app.ui.player.netherlyrics.NfShaderBackdrop.fromId(p.readSafely(Keys.NF_SHADER_BG)),
                     showMusicVideoBg = p.readSafely(Keys.NF_VIDEO_BG) ?: true,
-                    scrimDarkening = (p.readSafely(Keys.NF_SCRIM_DARK) ?: 0.28f).coerceIn(0f, 0.80f),
-                    showReadableCaption = p.readSafely(Keys.NF_READABLE_CAPTION) ?: true,
-                    showBackingVocals = p.readSafely(Keys.NF_SHOW_BACKING) ?: true,
-                    showTranslationLine = p.readSafely(Keys.NF_SHOW_TRANSLATION) ?: true,
+                    scrimDarkening = (p.readSafely(Keys.NF_SCRIM_DARK) ?: 0.14f).coerceIn(0f, 0.80f),
+                    showReadableCaption = p.readSafely(Keys.NF_READABLE_CAPTION) ?: false,
+                    showBackingVocals = p.readSafely(Keys.NF_SHOW_BACKING) ?: false,
+                    showTranslationLine = p.readSafely(Keys.NF_SHOW_TRANSLATION) ?: false,
                     linesAround = com.lastwave.app.ui.player.netherlyrics.NfLinesAround.fromId(p.readSafely(Keys.NF_LINES_AROUND)),
                     biggerAccentWord = p.readSafely(Keys.NF_BIGGER_ACCENT) ?: true,
                     capsMode = com.lastwave.app.ui.player.netherlyrics.NfCapsMode.fromId(p.readSafely(Keys.NF_CAPS_MODE)),

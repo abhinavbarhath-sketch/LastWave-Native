@@ -468,21 +468,12 @@ private fun NetherCustomizeCard(
             )
 
             Spacer(Modifier.height(2.dp))
-            SectionLabel("EMOJIS & UNDER-LINE")
+            SectionLabel("EMOJIS")
             OptionSwitchRow("3D Fluent Emojis", options.emojiEnabled) {
                 onChange(options.copy(emojiEnabled = it))
             }
             OptionSwitchRow("Emojis on all styles", options.emojiOnAllStyles) {
                 onChange(options.copy(emojiOnAllStyles = it))
-            }
-            OptionSwitchRow("Readable line caption", options.showReadableCaption) {
-                onChange(options.copy(showReadableCaption = it))
-            }
-            OptionSwitchRow("Backing vocals", options.showBackingVocals) {
-                onChange(options.copy(showBackingVocals = it))
-            }
-            OptionSwitchRow("Translation line", options.showTranslationLine) {
-                onChange(options.copy(showTranslationLine = it))
             }
 
             Spacer(Modifier.height(2.dp))

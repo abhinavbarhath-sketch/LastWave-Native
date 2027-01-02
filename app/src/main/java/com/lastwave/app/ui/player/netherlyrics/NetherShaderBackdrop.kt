@@ -172,9 +172,9 @@ internal class NetherShaderBackdrop {
                 paint.shader = RadialGradient(
                     cx, cy, r,
                     intArrayOf(
-                        AndroidColor.argb((170 * al).toInt(), 4, 2, 10),
-                        a.toArgbWithAlpha((0.40f + kick * 0.15f) * al),
-                        b.toArgbWithAlpha(0.18f * al),
+                        AndroidColor.argb((135 * al).toInt(), 4, 2, 10),
+                        a.toArgbWithAlpha((0.36f + kick * 0.12f) * al),
+                        b.toArgbWithAlpha(0.16f * al),
                         AndroidColor.TRANSPARENT,
                     ),
                     floatArrayOf(0.22f, 0.34f, 0.62f, 1f),
@@ -242,55 +242,56 @@ internal class NetherShaderBackdrop {
             }
         """
 
-        private const val AGSL_AURORA = AGSL_COMMON + """
+        internal const val AGSL_AURORA = AGSL_COMMON + """
             half4 main(float2 frag) {
                 float2 uv = frag / max(uRes, float2(1.0));
                 float aspect = uRes.x / max(uRes.y, 1.0);
                 float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
-                float t = uTime * 0.32;
+                float t = uTime * 0.30;
                 float n1 = vnoise(p * 2.4 + float2(t, -t * 0.6));
-                float n2 = vnoise(p * 3.8 + float2(-t * 0.8, t * 0.7) + n1 * 1.4);
-                float ribbon = smoothstep(0.18, 0.82, sin((p.y + n2 * 0.42 + t * 0.25) * 4.5) * 0.5 + 0.5);
-                float vig = 1.0 - smoothstep(0.28, 1.12, length(p));
-                float glow = (0.28 + uEnergy * 0.18 + uKick * 0.24) * vig * ribbon;
-                float3 col = mix(uColA, uColB, clamp(n2 * 1.2 - 0.1, 0.0, 1.0)) * (glow + n1 * 0.16 * vig);
-                float alpha = clamp((glow + n1 * 0.12 * vig) * uIntensity, 0.0, 0.78);
+                float n2 = vnoise(p * 3.6 + float2(-t * 0.7, t * 0.6) + n1 * 1.2);
+                float ribbon = smoothstep(0.20, 0.84, sin((p.y + n2 * 0.40 + t * 0.22) * 4.2) * 0.5 + 0.5);
+                float vig = 1.0 - smoothstep(0.25, 1.08, length(p));
+                float glow = (0.24 + uEnergy * 0.15 + uKick * 0.18) * vig * ribbon;
+                float3 col = clamp(mix(uColA, uColB, clamp(n2 * 1.15 - 0.08, 0.0, 1.0)) * (0.72 + n1 * 0.28), 0.0, 1.0);
+                float alpha = clamp((glow + n1 * 0.10 * vig) * uIntensity, 0.0, 0.56);
                 return half4(col * alpha, alpha);
             }
         """
 
-        private const val AGSL_SOUL = AGSL_COMMON + """
+        internal const val AGSL_SOUL = AGSL_COMMON + """
             half4 main(float2 frag) {
                 float2 uv = frag / max(uRes, float2(1.0));
                 float dx = uv.x - (0.5 + 0.05 * sin(uTime * 0.5));
                 float haze = exp(-dx * dx * 8.5) * smoothstep(1.05, 0.12, uv.y);
                 float rays = 0.5 + 0.5 * sin(uv.x * 26.0 + vnoise(float2(uv.x * 6.0, uTime * 0.3)) * 2.2);
                 float d = length(float2(dx * 1.25, (uv.y - 0.42)));
-                float core = exp(-d * d * (3.6 - uBass * 0.8));
-                float energy = (core * 0.55 + haze * rays * 0.28) * (0.78 + uKick * 0.42);
-                float3 col = mix(uColB, mix(uColA, float3(1.0, 0.96, 0.92), 0.35), clamp(core * 1.3, 0.0, 1.0));
-                float alpha = clamp(energy * uIntensity, 0.0, 0.74);
+                float core = exp(-d * d * (3.6 - uBass * 0.7));
+                float energy = (core * 0.48 + haze * rays * 0.22) * (0.78 + uKick * 0.34);
+                float3 col = clamp(mix(uColB, mix(uColA, float3(1.0, 0.96, 0.92), 0.28), clamp(core * 1.25, 0.0, 1.0)), 0.0, 1.0);
+                float alpha = clamp(energy * uIntensity, 0.0, 0.56);
                 return half4(col * alpha, alpha);
             }
         """
 
-        private const val AGSL_BEAMS = AGSL_COMMON + """
+        internal const val AGSL_BEAMS = AGSL_COMMON + """
             half4 main(float2 frag) {
                 float2 uv = frag / max(uRes, float2(1.0));
                 float aspect = uRes.x / max(uRes.y, 1.0);
                 float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.18);
                 float ang = atan(p.x, max(p.y, -0.3));
                 float dist = length(p);
-                float fan = pow(max(0.0, cos(ang * 5.0 + sin(uTime * 0.45) * 1.1)), 5.0);
-                float fan2 = pow(max(0.0, cos(ang * 3.0 - uTime * 0.28)), 4.0);
-                float falloff = smoothstep(1.35, 0.05, dist) * (0.65 + uKick * 0.60);
-                float3 col = uColA * fan + uColB * fan2 * 0.7;
-                float alpha = clamp((fan * 0.36 + fan2 * 0.22) * falloff * uIntensity, 0.0, 0.70);
-                return half4(col * falloff * uIntensity, alpha);
+                float fan = pow(max(0.0, cos(ang * 5.0 + sin(uTime * 0.42) * 1.0)), 5.0);
+                float fan2 = pow(max(0.0, cos(ang * 3.0 - uTime * 0.26)), 4.0);
+                float falloff = smoothstep(1.30, 0.06, dist) * (0.62 + uKick * 0.44);
+                float mixAmt = fan2 / max(fan + fan2, 0.001);
+                float3 col = clamp(mix(uColA, uColB, mixAmt * 0.8), 0.0, 1.0);
+                float alpha = clamp((fan * 0.30 + fan2 * 0.18) * falloff * uIntensity, 0.0, 0.48);
+                return half4(col * alpha, alpha);
             }
         """
 
-        private const val AGSL_BLACK_HOLE = AGSL_COMMON + """
+        internal const val AGSL_BLACK_HOLE = AGSL_COMMON + """
             half4 main(float2 frag) {
                 float2 uv = frag / max(uRes, float2(1.0));
                 float aspect = uRes.x / max(uRes.y, 1.0);
@@ -298,45 +299,48 @@ internal class NetherShaderBackdrop {
                 float2 dp = float2(p.x, p.y * 2.45);
                 float r = length(dp);
                 float ang = atan(dp.y, dp.x);
-                float swirl = vnoise(float2(r * 7.0 - uTime * 0.9, ang * 2.4 + r * 3.0));
+                float swirl = vnoise(float2(r * 7.0 - uTime * 0.85, ang * 2.4 + r * 3.0));
                 float ring = exp(-pow((r - 0.28 - uBass * 0.03) * 9.0, 2.0));
-                float disk = exp(-pow((r - 0.34) * 4.2, 2.0)) * (0.45 + swirl * 0.85);
-                float hole = 1.0 - smoothstep(0.14, 0.19, length(p));
-                float3 col = mix(uColB, uColA, clamp(ring + swirl * 0.4, 0.0, 1.0)) * (ring * 0.95 + disk * 0.55) * (0.8 + uKick * 0.45);
-                float alpha = clamp((ring * 0.72 + disk * 0.42 + hole * 0.55) * uIntensity, 0.0, 0.82);
-                return half4(col * (1.0 - hole * 0.85) * uIntensity, alpha);
-            }
-        """
-
-        private const val AGSL_PRISM = AGSL_COMMON + """
-            half4 main(float2 frag) {
-                float2 uv = frag / max(uRes, float2(1.0));
-                float t = uTime * 0.5;
-                float band = uv.x * 1.4 + uv.y * 0.9 + vnoise(uv * 3.0 + float2(t * 0.3, -t * 0.2)) * 0.35;
-                float3 rainbow = 0.5 + 0.5 * cos(6.28318 * (band + t * 0.22 + float3(0.0, 0.33, 0.67)));
-                float gleam = pow(max(0.0, sin((uv.x - uv.y * 0.8) * 9.0 + t * 1.4)), 4.0);
-                float3 col = mix(mix(uColA, uColB, uv.y), rainbow, 0.58) * (0.55 + gleam * 0.6 + uKick * 0.35);
-                float alpha = clamp((0.20 + gleam * 0.22 + uEnergy * 0.12) * uIntensity, 0.0, 0.62);
+                float disk = exp(-pow((r - 0.34) * 4.2, 2.0)) * (0.45 + swirl * 0.75);
+                float hole = 1.0 - smoothstep(0.13, 0.20, length(p));
+                float glow = clamp((ring * 0.88 + disk * 0.50) * (0.8 + uKick * 0.35), 0.0, 1.0);
+                float3 col = clamp(mix(uColB, uColA, clamp(ring + swirl * 0.4, 0.0, 1.0)) * glow, 0.0, 1.0) * (1.0 - hole * 0.88);
+                float alpha = clamp((ring * 0.62 + disk * 0.36 + hole * 0.46) * uIntensity, 0.0, 0.62);
                 return half4(col * alpha, alpha);
             }
         """
 
-        private const val AGSL_GALAXY = AGSL_COMMON + """
+        internal const val AGSL_PRISM = AGSL_COMMON + """
+            half4 main(float2 frag) {
+                float2 uv = frag / max(uRes, float2(1.0));
+                float t = uTime * 0.45;
+                float band = uv.x * 1.3 + uv.y * 0.8 + vnoise(uv * 2.8 + float2(t * 0.3, -t * 0.2)) * 0.30;
+                float3 rainbow = 0.5 + 0.5 * cos(6.28318 * (band + t * 0.20 + float3(0.0, 0.33, 0.67)));
+                float gleam = pow(max(0.0, sin((uv.x - uv.y * 0.8) * 8.0 + t * 1.2)), 4.0);
+                float3 base = mix(mix(uColA, uColB, uv.y), rainbow, 0.42);
+                float3 col = clamp(base * (0.66 + gleam * 0.34), 0.0, 1.0);
+                float alpha = clamp((0.14 + gleam * 0.16 + uEnergy * 0.10 + uKick * 0.08) * uIntensity, 0.0, 0.46);
+                return half4(col * alpha, alpha);
+            }
+        """
+
+        internal const val AGSL_GALAXY = AGSL_COMMON + """
             half4 main(float2 frag) {
                 float2 uv = frag / max(uRes, float2(1.0));
                 float aspect = uRes.x / max(uRes.y, 1.0);
                 float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.45);
                 float r = length(p);
                 float a = atan(p.y, p.x);
-                float spiral = sin(a * 2.0 + r * 7.5 - uTime * 0.45) * 0.5 + 0.5;
+                float spiral = sin(a * 2.0 + r * 7.5 - uTime * 0.42) * 0.5 + 0.5;
                 float neb = vnoise(p * 3.2 + float2(uTime * 0.1, -uTime * 0.08));
-                float arms = exp(-r * 2.1) * (0.35 + spiral * 0.65) * (0.6 + neb * 0.6);
+                float arms = exp(-r * 2.1) * (0.35 + spiral * 0.65) * (0.58 + neb * 0.55);
                 float2 cell = floor(frag / 26.0);
                 float2 local = fract(frag / 26.0) - 0.5;
-                float star = step(0.92, hash(cell)) * smoothstep(0.16, 0.0, length(local)) * (0.5 + 0.5 * sin(uTime * 3.0 + hash(cell) * 20.0));
-                float3 col = mix(uColB, uColA, neb) * arms * (0.9 + uKick * 0.45) + float3(1.0) * star * 0.85;
-                float alpha = clamp((arms * 0.68 + star * 0.72) * uIntensity, 0.0, 0.76);
-                return half4(col * uIntensity, alpha);
+                float star = step(0.92, hash(cell)) * smoothstep(0.16, 0.0, length(local)) * (0.5 + 0.5 * sin(uTime * 2.8 + hash(cell) * 20.0));
+                float3 nebCol = mix(uColB, uColA, neb) * clamp(0.75 + uKick * 0.25, 0.0, 1.0);
+                float3 col = clamp(mix(nebCol, float3(1.0), clamp(star * 1.4, 0.0, 1.0)), 0.0, 1.0);
+                float alpha = clamp((arms * 0.54 + star * 0.58) * uIntensity, 0.0, 0.58);
+                return half4(col * alpha, alpha);
             }
         """
     }

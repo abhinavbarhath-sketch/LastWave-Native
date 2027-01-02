@@ -66,7 +66,7 @@ internal class NetherAnimEasySpecial {
         val line = lines[activeIdx]
         val prevLine = lines.getOrNull(activeIdx - 1)
         val cx = width * 0.5f
-        val cy = if (opts.showReadableCaption && key !in SELF_READABLE_KEYS) height * 0.43f else height * 0.47f
+        val cy = height * 0.47f
         val activeWordIdx = line.activeWordIndex(posMs).coerceAtLeast(0)
         val lineAgeSec = ((posMs - line.startMs) / 1000f).coerceAtLeast(0f)
         val timeSec = nowMs / 1000.0

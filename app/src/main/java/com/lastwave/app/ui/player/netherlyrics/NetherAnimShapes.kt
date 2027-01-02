@@ -267,7 +267,7 @@ internal class NetherAnimShapes {
         }
 
         val cx = width * 0.5f
-        val cy = if (opts.showReadableCaption) height * 0.44f else height * 0.48f
+        val cy = height * 0.48f
         val halfW = width * 0.5f
         val halfH = height * 0.5f
         val lineAgeSec = ((nowMs - lineBornMs) / 1000.0).toFloat().coerceAtLeast(0f)

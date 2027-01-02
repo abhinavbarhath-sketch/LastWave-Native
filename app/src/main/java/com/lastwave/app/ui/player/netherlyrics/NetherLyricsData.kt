@@ -125,7 +125,7 @@ enum class NfShaderBackdrop(val id: String, val label: String) {
     ;
 
     companion object {
-        fun fromId(id: String?): NfShaderBackdrop = entries.firstOrNull { it.id == id } ?: AUTO
+        fun fromId(id: String?): NfShaderBackdrop = entries.firstOrNull { it.id == id } ?: OFF
     }
 }
 
@@ -146,18 +146,18 @@ data class NetherLyricsOptions(
     val emojiEnabled: Boolean = true,
     /** Show 3D Fluent Emojis across EVERY style (including 2D/3D shapes, all Easy styles & typographic Extreme looks). */
     val emojiOnAllStyles: Boolean = true,
-    /** Reactive NetherFlow-style shader backdrop (`Auto`, `Off`, `Soul`, `Aurora`, `Beams`, `Black Hole`, `Prism`, `Galaxy`). */
-    val shaderBackdrop: NfShaderBackdrop = NfShaderBackdrop.AUTO,
+    /** Reactive NetherFlow-style shader backdrop (defaults to `Off` so LastWave's blurred/fluid backdrop shines cleanly). */
+    val shaderBackdrop: NfShaderBackdrop = NfShaderBackdrop.OFF,
     /** Allow LastWave's music video backdrop to shine cleanly under Extreme lyrics when `groundsMode == APP_BG`. */
     val showMusicVideoBg: Boolean = true,
-    /** Subtle dark scrim behind lyrics (`Extreme darkening`: 0..0.8) for sharp readability over any cover. */
-    val scrimDarkening: Float = 0.28f,
-    /** Pinned readable subtitle line beneath 2D/3D/Extreme styles so lyrics are always effortless to read. */
-    val showReadableCaption: Boolean = true,
-    /** Show timed backing vocals under the active line (NetherFlow `Backing vocals`). */
-    val showBackingVocals: Boolean = true,
-    /** Show translation line under the active line when available (NetherFlow `Translation line`). */
-    val showTranslationLine: Boolean = true,
+    /** Subtle soft-vignette darkening behind lyrics (`0..0.8`) for sharp readability without muddying artwork. */
+    val scrimDarkening: Float = 0.14f,
+    /** Legacy flag retained off by default (bottom UnderLineOverlay caption bar removed). */
+    val showReadableCaption: Boolean = false,
+    /** Legacy flag retained off by default (bottom UnderLineOverlay caption bar removed). */
+    val showBackingVocals: Boolean = false,
+    /** Legacy flag retained off by default (bottom UnderLineOverlay caption bar removed). */
+    val showTranslationLine: Boolean = false,
     /** Which surrounding lines appear (`Scroll`, `DNA` second strand, `Tunnel`, `Cube`). */
     val linesAround: NfLinesAround = NfLinesAround.BOTH,
     /** Make each line's longest word bigger & emphasized (`Bigger accent word`). */
