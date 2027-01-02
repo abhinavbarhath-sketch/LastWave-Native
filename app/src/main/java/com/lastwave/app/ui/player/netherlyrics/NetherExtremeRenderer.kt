@@ -513,6 +513,7 @@ internal class NetherExtremeRenderer {
                     rect.set(first.x - first.width * 0.5f - padX, first.y - first.fontSize * 0.52f - padY, last.x + last.width * 0.5f + padX, last.y + first.fontSize * 0.52f + padY)
                     shapePaint.color = when (opts.colorMode) {
                         NfColorMode.LASTWAVE -> primary.toArgbWithAlpha(0.90f)
+                        NfColorMode.CUSTOM -> Color(opts.customPrimaryArgb).toArgbWithAlpha(0.90f)
                         NfColorMode.WHITE -> AndroidColor.argb(235, 255, 255, 255)
                         NfColorMode.ORIGINAL -> AndroidColor.WHITE
                     }
@@ -837,6 +838,7 @@ internal class NetherExtremeRenderer {
                 sy = sx
                 fillCol = when (opts.colorMode) {
                     NfColorMode.LASTWAVE -> primary
+                    NfColorMode.CUSTOM -> Color(opts.customPrimaryArgb)
                     NfColorMode.WHITE -> Color.White
                     NfColorMode.ORIGINAL -> fillCol
                 }
@@ -905,7 +907,10 @@ internal class NetherExtremeRenderer {
                 ty += (1f - back) * 32f
                 canvas.save()
                 canvas.translate(0f, ty - lw.y)
-                shapePaint.color = if (isMine) primary.toArgbWithAlpha(0.95f) else AndroidColor.argb(215, 44, 44, 52)
+                shapePaint.color = if (isMine) {
+                    if (opts.colorMode == NfColorMode.CUSTOM) Color(opts.customPrimaryArgb).toArgbWithAlpha(0.95f)
+                    else primary.toArgbWithAlpha(0.95f)
+                } else AndroidColor.argb(215, 44, 44, 52)
                 canvas.drawRoundRect(rect, lw.fontSize * 0.45f, lw.fontSize * 0.45f, shapePaint)
                 canvas.restore()
                 fillCol = Color.White
@@ -913,6 +918,7 @@ internal class NetherExtremeRenderer {
             "story" -> {
                 fillCol = when (opts.colorMode) {
                     NfColorMode.LASTWAVE -> if (luma(primary) > 0.55f) Color.Black else Color.White
+                    NfColorMode.CUSTOM -> if (luma(Color(opts.customPrimaryArgb)) > 0.55f) Color.Black else Color.White
                     NfColorMode.WHITE, NfColorMode.ORIGINAL -> Color.Black
                 }
                 sx = back; sy = back
@@ -1006,6 +1012,8 @@ internal class NetherExtremeRenderer {
                     shapePaint.color = when {
                         opts.colorMode == NfColorMode.LASTWAVE && gi % 2 == 0 -> primary.toArgbWithAlpha(0.92f)
                         opts.colorMode == NfColorMode.LASTWAVE -> secondary.toArgbWithAlpha(0.92f)
+                        opts.colorMode == NfColorMode.CUSTOM && gi % 2 == 0 -> Color(opts.customPrimaryArgb).toArgbWithAlpha(0.92f)
+                        opts.colorMode == NfColorMode.CUSTOM -> Color(opts.customSecondaryArgb).toArgbWithAlpha(0.92f)
                         gi % 3 == 0 -> AndroidColor.rgb(245, 238, 222)
                         gi % 3 == 1 -> AndroidColor.rgb(220, 46, 46)
                         else -> AndroidColor.rgb(24, 24, 28)
