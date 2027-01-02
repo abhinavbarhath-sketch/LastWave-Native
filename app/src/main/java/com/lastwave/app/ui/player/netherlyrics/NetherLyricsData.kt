@@ -7,6 +7,8 @@ package com.lastwave.app.ui.player.netherlyrics
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import com.lastwave.app.data.lyrics.LyricLine
+import com.lastwave.app.data.lyrics.LyricSyllable
+import com.lastwave.app.data.lyrics.VocalRole
 import com.lastwave.app.data.lyrics.isRtlText
 import kotlin.math.max
 
@@ -39,10 +41,22 @@ enum class NfColorMode(val id: String, val label: String) {
     LASTWAVE("lastwave", "LastWave"),
     WHITE("white", "White"),
     ORIGINAL("original", "Original"),
+    CUSTOM("custom", "Yours"),
     ;
 
     companion object {
         fun fromId(id: String?): NfColorMode = entries.firstOrNull { it.id == id } ?: LASTWAVE
+    }
+}
+
+/** Separate ground switch matching NetherFlow `Extreme grounds` (`App's background` vs `Look's own`). */
+enum class NfGroundsMode(val id: String, val label: String) {
+    APP_BG("app_bg", "App backdrop"),
+    LOOK_OWN("look_own", "Look's own"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): NfGroundsMode = entries.firstOrNull { it.id == id } ?: APP_BG
     }
 }
 
@@ -74,25 +88,86 @@ enum class NfCapsMode(val id: String, val label: String) {
     }
 }
 
-/** Persistent customization options for ported NetherFlow lyrics styles & emojis. */
+/** Sung word vertical lift matching NetherFlow `Sung word lift`. */
+enum class NfWordLift(val id: String, val label: String, val factor: Float) {
+    OFF("off", "Off", 0f),
+    SMALL("small", "Small", 1f),
+    BIG("big", "Big", 2f),
+    ;
+
+    companion object {
+        fun fromId(id: String?): NfWordLift = entries.firstOrNull { it.id == id } ?: SMALL
+    }
+}
+
+/** Word entrance rise/energy matching NetherFlow `Word entrance`. */
+enum class NfWordEntrance(val id: String, val label: String, val factor: Float) {
+    GENTLE("gentle", "Gentle", 0.5f),
+    NORMAL("normal", "Normal", 1f),
+    STRONG("strong", "Strong", 1.6f),
+    ;
+
+    companion object {
+        fun fromId(id: String?): NfWordEntrance = entries.firstOrNull { it.id == id } ?: NORMAL
+    }
+}
+
+/** Reactive shader scene drawn behind lyrics (AGSL RuntimeShader on API 33+, Canvas fallback API 29-32). */
+enum class NfShaderBackdrop(val id: String, val label: String) {
+    AUTO("auto", "Auto"),
+    OFF("off", "Off"),
+    SOUL("soul", "Soul"),
+    AURORA("aurora", "Aurora"),
+    BEAMS("beams", "Beams"),
+    BLACK_HOLE("black_hole", "Black Hole"),
+    PRISM("prism", "Prism"),
+    GALAXY("galaxy", "Galaxy"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): NfShaderBackdrop = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+/** Persistent customization options for ported NetherFlow lyrics styles, shaders & 3D Fluent Emojis. */
 @Immutable
 data class NetherLyricsOptions(
-    /** Default true: adapt look colors & grounds to LastWave's artwork palette & player backdrop. */
+    /** Legacy flag kept in sync with `colorMode != ORIGINAL` for backward compatibility. */
     val followLastWaveTheme: Boolean = true,
-    /** Explicit color mode (`LastWave`, `White`, or `Original` look colors & grounds). */
+    /** Explicit word/accent color mode (`LastWave`, `White`, `Original`, or `Yours`). */
     val colorMode: NfColorMode = NfColorMode.LASTWAVE,
+    /** Separate ground mode: defaults to `APP_BG` (LastWave theme + dark scrim), or `LOOK_OWN` for Paper/Blood/Y2K/Lime/Mesh. */
+    val groundsMode: NfGroundsMode = NfGroundsMode.APP_BG,
+    /** User custom primary ARGB for `NfColorMode.CUSTOM` (`Yours`). */
+    val customPrimaryArgb: Int = 0xFFFF5F6D.toInt(),
+    /** User custom secondary ARGB for `NfColorMode.CUSTOM` (`Yours`). */
+    val customSecondaryArgb: Int = 0xFF7C9CFF.toInt(),
     /** Show popping Microsoft 3D Fluent Emojis on matching words & inline emojis. */
     val emojiEnabled: Boolean = true,
+    /** Show 3D Fluent Emojis across EVERY style (including 2D/3D shapes, all Easy styles & typographic Extreme looks). */
+    val emojiOnAllStyles: Boolean = true,
+    /** Reactive NetherFlow-style shader backdrop (`Auto`, `Off`, `Soul`, `Aurora`, `Beams`, `Black Hole`, `Prism`, `Galaxy`). */
+    val shaderBackdrop: NfShaderBackdrop = NfShaderBackdrop.AUTO,
+    /** Allow LastWave's music video backdrop to shine cleanly under Extreme lyrics when `groundsMode == APP_BG`. */
+    val showMusicVideoBg: Boolean = true,
     /** Subtle dark scrim behind lyrics (`Extreme darkening`: 0..0.8) for sharp readability over any cover. */
-    val scrimDarkening: Float = 0.36f,
+    val scrimDarkening: Float = 0.28f,
     /** Pinned readable subtitle line beneath 2D/3D/Extreme styles so lyrics are always effortless to read. */
     val showReadableCaption: Boolean = true,
+    /** Show timed backing vocals under the active line (NetherFlow `Backing vocals`). */
+    val showBackingVocals: Boolean = true,
+    /** Show translation line under the active line when available (NetherFlow `Translation line`). */
+    val showTranslationLine: Boolean = true,
     /** Which surrounding lines appear (`Scroll`, `DNA` second strand, `Tunnel`, `Cube`). */
     val linesAround: NfLinesAround = NfLinesAround.BOTH,
     /** Make each line's longest word bigger & emphasized (`Bigger accent word`). */
     val biggerAccentWord: Boolean = true,
     /** Letter casing override (`Lyrics capitals`). */
     val capsMode: NfCapsMode = NfCapsMode.LOOK,
+    /** Sung word vertical lift (`Off`, `Small`, `Big`). */
+    val wordLift: NfWordLift = NfWordLift.SMALL,
+    /** Word entrance energy (`Gentle`, `Normal`, `Strong`). */
+    val wordEntrance: NfWordEntrance = NfWordEntrance.NORMAL,
     /** Opacity of not-yet-sung words (`Words still to sing`: 0.10..0.70). */
     val upcomingWordAlpha: Float = 0.34f,
     /** Softness multiplier for word sweep edge (`0.4` Sharp, `1.0` Soft, `1.8` Very soft). */
@@ -107,10 +182,12 @@ data class NetherLyricsOptions(
     val mixedMood: MixedMood = MixedMood.BY_SONG,
     /** How frequently `Mixed` rotates looks. */
     val mixedChangeMode: MixedChangeMode = MixedChangeMode.EVERY_FEW_WORDS,
+    /** Disabled look keys for `Mixed` mode (`emptySet()` = all 59 looks enabled). */
+    val disabledMixedLooks: Set<String> = emptySet(),
     /** Glow intensity multiplier (0 = Off, 0.5 = Soft, 1.0 = Full). */
-    val glowLevel: Float = 0.80f,
+    val glowLevel: Float = 0.95f,
     /** Audio beat kick & cut-zoom multiplier (0 = Off, 0.5 = Gentle, 1.0 = Normal, 1.5 = Strong). */
-    val kickIntensity: Float = 0.85f,
+    val kickIntensity: Float = 1.0f,
     /** Allow strobe/cut flashes (always WCAG 2.3.1 limited to <= 1 per 500 ms). */
     val flashesEnabled: Boolean = true,
     /** Force LastWave's lyric typeface across every Extreme look instead of each look's own font. */
@@ -132,7 +209,7 @@ internal data class NfWord(
     val isAccent: Boolean = false,
 )
 
-/** A staged lyric line adapted from LastWave's [LyricLine] with guaranteed word timings. */
+/** A staged lyric line adapted from LastWave's [LyricLine] with guaranteed word timings & optional backing vocals/translation. */
 @Immutable
 internal data class NfLine(
     val sourceIndex: Int,
@@ -145,6 +222,8 @@ internal data class NfLine(
     val isWordSynced: Boolean,
     val isLoud: Boolean,
     val songPartIndex: Int,
+    val backingWords: List<NfWord> = emptyList(),
+    val translation: String? = null,
 ) {
     fun progressAt(posMs: Long, wordIdx: Int): Float {
         val w = words.getOrNull(wordIdx) ?: return 0f
@@ -159,14 +238,28 @@ internal data class NfLine(
         }
         return last
     }
+
+    fun activeBackingWordIndex(posMs: Long): Int {
+        var last = -1
+        for (i in backingWords.indices) {
+            if (posMs >= backingWords[i].startMs) last = i else break
+        }
+        return last
+    }
 }
 
 /**
  * Adapts LastWave's [LyricLine] list into timed [NfLine]s.
- * Synthesizes smooth proportional word timings for line-synced tracks so every
- * NetherFlow animation and Extreme look stays fluid regardless of lyrics source.
+ * - Properly separates word-synced tokens across trimmed API providers (`AppleMusicLyricsApi`,
+ *   `LastWaveLyricsApi`, `TtmlParser`) using `appendToPrevious`, NOT trailing whitespace!
+ * - Separates `isBackground = true` syllables into [NfLine.backingWords] so backing vocals
+ *   never corrupt the lead word stream.
+ * - Attaches optional translations from [subLines].
  */
-internal fun buildNetherLines(lines: List<LyricLine>): List<NfLine> {
+internal fun buildNetherLines(
+    lines: List<LyricLine>,
+    subLines: List<String?>? = null,
+): List<NfLine> {
     if (lines.isEmpty()) return emptyList()
     val result = ArrayList<NfLine>(lines.size)
     // Detect chorus-like repeated lines so `Mixed` naturally energizes choruses.
@@ -185,12 +278,36 @@ internal fun buildNetherLines(lines: List<LyricLine>): List<NfLine> {
         if (i > 0 && line.timeMs - lines[i - 1].timeMs > 4_800L) {
             partIdx++
         }
-        val words = if (line.syllables.isNotEmpty() && line.hasSyllables) {
-            buildWordsFromSyllables(line, lineEnd)
-        } else {
-            buildWordsFromLine(raw, line.timeMs, lineEnd)
+        val leadSyls = line.syllables.filter { !it.isBackground }
+        val backSyls = line.syllables.filter { it.isBackground }
+        val isBgOnly = line.role == VocalRole.BACKGROUND_SUBLINE || (line.hasSyllables && leadSyls.isEmpty())
+
+        // Attach background-only lines as backing words of the previous line when close in time.
+        if (isBgOnly && result.isNotEmpty() && backSyls.isNotEmpty()) {
+            val prev = result.last()
+            if (line.timeMs <= prev.endMs + 2_200L) {
+                val extra = buildWordsFromSyllables(backSyls, lineEnd)
+                if (extra.isNotEmpty()) {
+                    result[result.lastIndex] = prev.copy(
+                        backingWords = prev.backingWords + extra,
+                        endMs = max(prev.endMs, extra.last().endMs),
+                    )
+                    continue
+                }
+            }
+        }
+
+        val words = when {
+            leadSyls.isNotEmpty() -> buildWordsFromSyllables(leadSyls, lineEnd)
+            backSyls.isNotEmpty() -> buildWordsFromSyllables(backSyls, lineEnd)
+            else -> buildWordsFromLine(raw, line.timeMs, lineEnd)
         }
         if (words.isEmpty()) continue
+
+        val backingWords = if (leadSyls.isNotEmpty() && backSyls.isNotEmpty()) {
+            buildWordsFromSyllables(backSyls, lineEnd)
+        } else emptyList()
+
         // Pick the longest meaningful word as the accent word (matching NetherFlow `accent`).
         var accentIdx = 0
         var bestLen = -1
@@ -206,8 +323,9 @@ internal fun buildNetherLines(lines: List<LyricLine>): List<NfLine> {
         }
         val norm = raw.lowercase()
         val isRepeated = (normalizedCounts[norm] ?: 0) >= 2
-        val hasEnergyPunct = raw.contains('!') || raw == raw.uppercase() && raw.any { it.isLetter() }
+        val hasEnergyPunct = raw.contains('!') || (raw == raw.uppercase() && raw.any { it.isLetter() })
         val isLoud = isRepeated || hasEnergyPunct || (partIdx % 2 == 1 && markedWords.size <= 7)
+        val translation = subLines?.getOrNull(i)?.trim()?.takeIf { it.isNotEmpty() && it != raw }
         result += NfLine(
             sourceIndex = i,
             text = raw,
@@ -219,28 +337,43 @@ internal fun buildNetherLines(lines: List<LyricLine>): List<NfLine> {
             isWordSynced = line.hasSyllables && line.syllables.isNotEmpty(),
             isLoud = isLoud,
             songPartIndex = partIdx,
+            backingWords = backingWords,
+            translation = translation,
         )
     }
     return result
 }
 
-private fun buildWordsFromSyllables(line: LyricLine, lineEnd: Long): List<NfWord> {
-    val grouped = ArrayList<NfWord>()
+/**
+ * Joins syllable fragments into whole words properly for ALL LastWave lyrics providers:
+ * - Apple Music / LastWave / TTML trim trailing spaces and set `appendToPrevious = true`
+ *   only when a fragment continues the previous word ("with" + "drawals").
+ * - Raw untrimmed LRC providers may keep trailing whitespace inside `syllable.text`.
+ */
+internal fun buildWordsFromSyllables(syllables: List<LyricSyllable>, lineEnd: Long): List<NfWord> {
+    if (syllables.isEmpty()) return emptyList()
+    val grouped = ArrayList<NfWord>(syllables.size)
     val curText = StringBuilder()
     var curStart = -1L
     var curEnd = -1L
-    val syllables = line.syllables
     for (i in syllables.indices) {
         val syl = syllables[i]
         val part = syl.text
         if (part.isEmpty()) continue
-        val nextStart = syllables.getOrNull(i + 1)?.timeMs ?: lineEnd
+        val trimmed = part.trim()
+        if (trimmed.isEmpty()) continue
+        val next = syllables.getOrNull(i + 1)
+        val nextStart = next?.timeMs ?: lineEnd
         val sylEnd = syl.durationMs.takeIf { it > 0L }?.let { syl.timeMs + it } ?: max(syl.timeMs + 80L, nextStart)
+
         if (curStart < 0L) curStart = syl.timeMs
-        curText.append(part.trimEnd())
+        curText.append(trimmed)
         curEnd = max(curEnd, sylEnd)
-        val nextContinues = syllables.getOrNull(i + 1)?.appendToPrevious == true
-        val endsWord = (!nextContinues && part.lastOrNull()?.isWhitespace() == true) || i == syllables.lastIndex
+
+        val nextContinues = next?.appendToPrevious == true
+        // Split when next syllable starts a new word (trimmed providers set appendToPrevious = false),
+        // OR when this fragment itself ended with whitespace, OR at end of line.
+        val endsWord = next == null || !nextContinues || part.last().isWhitespace()
         if (endsWord) {
             val rawWord = curText.toString().trim()
             if (rawWord.isNotEmpty()) {
@@ -251,6 +384,14 @@ private fun buildWordsFromSyllables(line: LyricLine, lineEnd: Long): List<NfWord
             curText.setLength(0)
             curStart = -1L
             curEnd = -1L
+        }
+    }
+    if (curText.isNotEmpty() && curStart >= 0L) {
+        val rawWord = curText.toString().trim()
+        if (rawWord.isNotEmpty()) {
+            val (code, cleaned) = NetherEmojiEngine.resolveForWord(rawWord)
+            val display = cleaned.ifBlank { rawWord }
+            grouped += NfWord(display, rawWord, curStart, max(curStart + 60L, curEnd), code)
         }
     }
     return grouped

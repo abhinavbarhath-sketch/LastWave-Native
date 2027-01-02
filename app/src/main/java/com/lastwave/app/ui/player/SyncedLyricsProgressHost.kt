@@ -107,6 +107,7 @@ internal fun SyncedLyricsProgressHost(
                 player.seekTo(target)
             },
             onLongClickLine = onLongClickLine,
+            subLines = subLines,
             artworkUrl = state.current?.artworkUrl,
             modifier = modifier,
         )

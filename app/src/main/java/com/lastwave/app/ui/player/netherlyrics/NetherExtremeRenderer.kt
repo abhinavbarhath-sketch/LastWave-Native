@@ -8,6 +8,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.BlurMaskFilter
+import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.LinearGradient
@@ -46,7 +47,13 @@ internal class NetherExtremeRenderer {
     private val rect = RectF()
     private val path = Path()
     private val shaderMatrix = Matrix()
+    private val camera = Camera()
+    private val cameraMatrix = Matrix()
     private val flashLimiter = NetherFlashLimiter()
+    var lastResolvedLookKey: String = ""
+        private set
+    private var halftoneShader: BitmapShader? = null
+    private var halftoneColor: Int = 0
     private var lastShotKey: Int = -1
     private var lastCutMs: Double = 0.0
     private var cachedLayout: NfShotLayout? = null
@@ -109,14 +116,16 @@ internal class NetherExtremeRenderer {
                 mood = opts.mixedMood,
                 flashesEnabled = opts.flashesEnabled,
                 includeThemeLooks = true,
+                disabledLooks = opts.disabledMixedLooks,
             )
             NetherRand(seedForPick xor 0x19a3c7).pick(pool)
         } else {
             NetherExtremeLooks.byKey(selectedLookKey) ?: NetherExtremeLooks.ALL.first()
         }
+        lastResolvedLookKey = spec.key
 
         val rand = NetherRand(shotKey xor spec.key.hashCode())
-        val ground = NetherExtremeLooks.resolveGround(spec, rand, opts.colorMode)
+        val ground = NetherExtremeLooks.resolveGround(spec, rand, opts.groundsMode)
         val cols = NetherExtremeLooks.resolveColors(
             spec = spec,
             rand = rand,
@@ -125,6 +134,8 @@ internal class NetherExtremeRenderer {
             secondary = secondaryColor,
             foreground = foregroundColor,
             colorMode = opts.colorMode,
+            customPrimaryArgb = opts.customPrimaryArgb,
+            customSecondaryArgb = opts.customSecondaryArgb,
         )
 
         // Draw look ground (skipped/transparent when using LastWave theme or White mode).
@@ -243,8 +254,9 @@ internal class NetherExtremeRenderer {
         // Foreground HUD overlays (cinema letterbox bars, VHS REC HUD, tactical reticles, killfeed tag).
         drawLookForegroundProps(canvas, spec, layout, width, height, posMs, nowMs, timeSec, kick, cols, primaryColor, opts)
 
-        // Popping Microsoft 3D Fluent Emojis on eligible looks!
-        if (opts.emojiEnabled && spec.key !in NetherEmojiEngine.NO_EMOJI_KEYS) {
+        // Popping Microsoft 3D Fluent Emojis across eligible looks (or ALL looks when emojiOnAllStyles is on!).
+        val allowEmoji = opts.emojiEnabled && (opts.emojiOnAllStyles || spec.key !in NetherEmojiEngine.NO_EMOJI_KEYS)
+        if (allowEmoji) {
             for (i in layout.words.indices) {
                 val lw = layout.words[i]
                 val code = lw.emojiCode ?: continue
@@ -1162,18 +1174,45 @@ internal class NetherExtremeRenderer {
             }
         }
 
+        val liftOffY = if (isLatest && sung) -lw.fontSize * 0.06f * opts.wordLift.factor else 0f
+        val entScale = if (sung) 1f + (back - 1f) * (opts.wordEntrance.factor - 1f).coerceAtLeast(0f) else 1f
         canvas.save()
-        canvas.translate(tx, ty)
+        canvas.translate(tx, ty + liftOffY)
+        // Subtle 3D perspective tilt on kinetic card/flip/extrude looks via Camera!
+        if (spec.key == "flip" || spec.key == "cube" || spec.key == "velocity" || spec.key == "extrude") {
+            camera.save()
+            camera.setLocation(0f, 0f, -12f)
+            val ageTilt = (1f - eOut(ageSec / 0.36f)) * 28f * opts.wordEntrance.factor
+            when (spec.key) {
+                "flip" -> camera.rotateX(ageTilt)
+                "cube" -> camera.rotateY(ageTilt * (if (index % 2 == 0) 1f else -1f))
+                "velocity" -> camera.rotateY(-12f - ageTilt * 0.4f)
+                "extrude" -> {
+                    camera.rotateX(8f)
+                    camera.rotateY(-10f)
+                }
+            }
+            camera.getMatrix(cameraMatrix)
+            camera.restore()
+            canvas.concat(cameraMatrix)
+        }
         canvas.rotate(rotDeg)
-        canvas.scale(sx, sy)
+        canvas.scale(sx * entScale, sy * entScale)
         if (skewX != 0f) fillPaint.textSkewX = skewX
 
-        // Optional outer neon/glow pass.
-        if (opts.glowLevel > 0.05f && spec.glow > 0f && alpha > 0.2f) {
-            val gRad = (spec.glow * 14f * opts.glowLevel * (0.85f + kick * 0.45f)).coerceIn(2f, 38f)
-            glowPaint.maskFilter = BlurMaskFilter(gRad, BlurMaskFilter.Blur.NORMAL)
+        // Dual-pass outer neon/atmospheric bloom (tight halo + wide glow) matching `extreme.wgsl`.
+        if (opts.glowLevel > 0.05f && (spec.glow > 0f || isLatest) && alpha > 0.16f) {
+            val gStrength = max(0.35f, spec.glow)
+            val wideRad = (gStrength * 22f * opts.glowLevel * (0.85f + kick * 0.50f)).coerceIn(3f, 42f)
+            glowPaint.maskFilter = BlurMaskFilter(wideRad, BlurMaskFilter.Blur.NORMAL)
             glowPaint.color = (if (spec.material == NfMaterial.NEON) lineCol else cols.echo)
-                .toArgbWithAlpha(min(0.82f, 0.45f * opts.glowLevel * spec.glow) * alpha)
+                .toArgbWithAlpha(min(0.88f, 0.58f * opts.glowLevel * gStrength) * alpha)
+            canvas.drawText(displayText, 0f, baseOffsetY, glowPaint)
+
+            val tightRad = (gStrength * 7f * opts.glowLevel * (0.9f + kick * 0.35f)).coerceIn(2f, 16f)
+            glowPaint.maskFilter = BlurMaskFilter(tightRad, BlurMaskFilter.Blur.NORMAL)
+            glowPaint.color = mixColor(if (spec.material == NfMaterial.NEON) lineCol else cols.echo, Color.White, 0.45f)
+                .toArgbWithAlpha(min(0.75f, 0.42f * opts.glowLevel * gStrength) * alpha)
             canvas.drawText(displayText, 0f, baseOffsetY, glowPaint)
             glowPaint.maskFilter = null
         }
@@ -1265,11 +1304,24 @@ internal class NetherExtremeRenderer {
             }
             NfMaterial.HALFTONE_DOTS -> {
                 fillPaint.clearShadowLayer()
-                fillPaint.color = fillCol.toArgbWithAlpha(alpha)
+                val argb = fillCol.toArgbWithAlpha(alpha)
+                if (halftoneShader == null || halftoneColor != argb) {
+                    halftoneColor = argb
+                    val tile = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+                    val tc = Canvas(tile)
+                    val tp = Paint(Paint.ANTI_ALIAS_FLAG)
+                    tc.drawColor(argb)
+                    tp.color = cols.echo.toArgbWithAlpha(0.55f)
+                    tc.drawCircle(4f, 4f, 3.2f, tp)
+                    tc.drawCircle(12f, 12f, 3.2f, tp)
+                    halftoneShader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+                }
                 strokePaint.color = AndroidColor.WHITE
                 strokePaint.strokeWidth = max(6f, lw.fontSize * 0.11f)
                 canvas.drawText(displayText, 0f, baseOffsetY, strokePaint)
+                fillPaint.shader = halftoneShader
                 canvas.drawText(displayText, 0f, baseOffsetY, fillPaint)
+                fillPaint.shader = null
             }
             NfMaterial.INK -> {
                 if (spec.key == "karaoke" && sung) {
@@ -1290,12 +1342,16 @@ internal class NetherExtremeRenderer {
                     fillPaint.color = fillCol.toArgbWithAlpha(alpha)
                     canvas.drawText(displayText, 0f, baseOffsetY, fillPaint)
                     if (spec.wear > 0.25f) {
-                        // Subtle worn-print speck distress dots (deterministic).
-                        shapePaint.color = if (opts.colorMode != NfColorMode.ORIGINAL) AndroidColor.argb(54, 0, 0, 0) else AndroidColor.argb(48, 255, 255, 255)
-                        for (s in 0 until 5) {
-                            val sxp = (hash2(s + index * 7, 13) - 0.5f) * lw.width * 0.8f
-                            val syp = (hash2(s + index * 7, 29) - 0.5f) * lw.fontSize * 0.65f
-                            canvas.drawCircle(sxp, syp, 1.5f + hash2(s, 3) * 2.5f, shapePaint)
+                        // Richer worn-print chip distress (deterministic ink/paper flecks).
+                        shapePaint.color = if (opts.groundsMode == NfGroundsMode.APP_BG || !ground.isLight) {
+                            AndroidColor.argb(68, 8, 6, 10)
+                        } else {
+                            AndroidColor.argb(64, 244, 236, 224)
+                        }
+                        for (s in 0 until 14) {
+                            val sxp = (hash2(s + index * 7, 13) - 0.5f) * lw.width * 0.88f
+                            val syp = (hash2(s + index * 7, 29) - 0.5f) * lw.fontSize * 0.68f
+                            canvas.drawCircle(sxp, syp, 1.4f + hash2(s, 3) * 3.4f, shapePaint)
                         }
                     }
                 }

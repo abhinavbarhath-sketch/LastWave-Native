@@ -2,6 +2,7 @@ package com.lastwave.app.ui.player.netherlyrics
 
 import com.google.common.truth.Truth.assertThat
 import com.lastwave.app.data.lyrics.LyricLine
+import com.lastwave.app.data.lyrics.LyricSyllable
 import com.lastwave.app.ui.player.LyricsStyle
 import com.lastwave.app.ui.player.LyricsStyleCategory
 import org.junit.Test
@@ -114,8 +115,12 @@ class NetherLyricsTest {
     @Test
     fun readabilityOptionsEnumsRoundTripAndHaveSensibleDefaults() {
         for (m in NfColorMode.entries) assertThat(NfColorMode.fromId(m.id)).isEqualTo(m)
+        for (g in NfGroundsMode.entries) assertThat(NfGroundsMode.fromId(g.id)).isEqualTo(g)
         for (l in NfLinesAround.entries) assertThat(NfLinesAround.fromId(l.id)).isEqualTo(l)
         for (c in NfCapsMode.entries) assertThat(NfCapsMode.fromId(c.id)).isEqualTo(c)
+        for (w in NfWordLift.entries) assertThat(NfWordLift.fromId(w.id)).isEqualTo(w)
+        for (e in NfWordEntrance.entries) assertThat(NfWordEntrance.fromId(e.id)).isEqualTo(e)
+        for (s in NfShaderBackdrop.entries) assertThat(NfShaderBackdrop.fromId(s.id)).isEqualTo(s)
         assertThat(NfLinesAround.BOTH.showPrev).isTrue()
         assertThat(NfLinesAround.BOTH.showNext).isTrue()
         assertThat(NfLinesAround.NEXT_ONLY.showPrev).isFalse()
@@ -124,9 +129,54 @@ class NetherLyricsTest {
 
         val defaults = NetherLyricsOptions()
         assertThat(defaults.colorMode).isEqualTo(NfColorMode.LASTWAVE)
+        assertThat(defaults.groundsMode).isEqualTo(NfGroundsMode.APP_BG)
+        assertThat(defaults.shaderBackdrop).isEqualTo(NfShaderBackdrop.AUTO)
+        assertThat(defaults.emojiOnAllStyles).isTrue()
         assertThat(defaults.usesLastWaveTheme).isTrue()
         assertThat(defaults.showReadableCaption).isTrue()
-        assertThat(defaults.scrimDarkening).isEqualTo(0.36f)
+        assertThat(defaults.scrimDarkening).isEqualTo(0.28f)
+        assertThat(defaults.glowLevel).isEqualTo(0.95f)
+        assertThat(defaults.kickIntensity).isEqualTo(1.0f)
         assertThat(defaults.copy(colorMode = NfColorMode.ORIGINAL).usesLastWaveTheme).isFalse()
+
+        val disabled = setOf("strobe", "slam", "echo")
+        val pool = NetherExtremeLooks.mixedPool(
+            isLoud = true,
+            mood = MixedMood.LOUD_ONLY,
+            flashesEnabled = true,
+            disabledLooks = disabled,
+        )
+        assertThat(pool.none { it.key in disabled }).isTrue()
+        assertThat(NetherExtremeLooks.resolveGround(NetherExtremeLooks.byKey("acid")!!, NetherRand(1), NfGroundsMode.APP_BG))
+            .isEqualTo(NfGround.CLEAR)
+        assertThat(NetherExtremeLooks.resolveGround(NetherExtremeLooks.byKey("acid")!!, NetherRand(1), NfGroundsMode.LOOK_OWN))
+            .isEqualTo(NfGround.LIME)
+    }
+
+    @Test
+    fun trimmedWordSyncedSyllablesSplitIntoSeparateWordsWithEmojisAndBacking() {
+        val line = LyricLine(
+            timeMs = 1000L,
+            durationMs = 3000L,
+            text = "My dil withdrawals on fire",
+            syllables = listOf(
+                LyricSyllable(1000L, 300L, "My", isBackground = false, appendToPrevious = false),
+                LyricSyllable(1300L, 400L, "dil", isBackground = false, appendToPrevious = false),
+                LyricSyllable(1700L, 250L, "with", isBackground = false, appendToPrevious = false),
+                LyricSyllable(1950L, 350L, "drawals", isBackground = false, appendToPrevious = true),
+                LyricSyllable(2300L, 300L, "on", isBackground = false, appendToPrevious = false),
+                LyricSyllable(2600L, 400L, "fire", isBackground = false, appendToPrevious = false),
+                LyricSyllable(2500L, 400L, "oh", isBackground = true, appendToPrevious = false),
+                LyricSyllable(2900L, 400L, "yeah", isBackground = true, appendToPrevious = false),
+            ),
+        )
+        val staged = buildNetherLines(listOf(line), subLines = listOf("My heart aches on fire"))
+        assertThat(staged).hasSize(1)
+        val nf = staged[0]
+        assertThat(nf.words.map { it.text }).containsExactly("My", "dil", "withdrawals", "on", "fire").inOrder()
+        assertThat(nf.words[1].emojiCode).isEqualTo("2764")
+        assertThat(nf.words[4].emojiCode).isEqualTo("1f525")
+        assertThat(nf.backingWords.map { it.text }).containsExactly("oh", "yeah").inOrder()
+        assertThat(nf.translation).isEqualTo("My heart aches on fire")
     }
 }

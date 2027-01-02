@@ -268,25 +268,32 @@ internal object NetherExtremeLooks {
         mood: MixedMood,
         flashesEnabled: Boolean,
         includeThemeLooks: Boolean = true,
+        disabledLooks: Set<String> = emptySet(),
     ): List<ExtremeLookSpec> {
         val wantLoud = when (mood) {
             MixedMood.CALM_ONLY -> false
             MixedMood.LOUD_ONLY -> true
             MixedMood.BY_SONG -> isLoud
         }
-        val candidates = ALL.filter { spec ->
+        val poolCandidates = ALL.filter { spec ->
             (includeThemeLooks || !spec.isThemeLook) &&
                 (mood != MixedMood.BY_SONG && ((wantLoud && spec.pool == NfPool.LOUD) || (!wantLoud && spec.pool == NfPool.CALM)) ||
                     mood == MixedMood.BY_SONG && spec.pool != if (wantLoud) NfPool.CALM else NfPool.LOUD)
         }.ifEmpty { ALL }
+        val filteredDisabled = if (disabledLooks.isNotEmpty()) {
+            poolCandidates.filterNot { it.key in disabledLooks }
+        } else poolCandidates
+        val candidates = filteredDisabled.ifEmpty {
+            ALL.filterNot { it.key in disabledLooks }.ifEmpty { ALL }
+        }
         return if (!flashesEnabled && candidates.size > 1) {
-            candidates.filterNot { it.isFlashing }
+            candidates.filterNot { it.isFlashing }.ifEmpty { candidates }
         } else candidates
     }
 
     /**
-     * Computes final colors for a shot, defaulting to LastWave's artwork-derived theme
-     * when `followLastWaveTheme` is true (preserving contrast on light/dark grounds).
+     * Computes final colors for a shot, supporting LastWave theme, White, Original,
+     * and user Custom (`Yours`) palettes while protecting contrast on light grounds.
      */
     fun resolveColors(
         spec: ExtremeLookSpec,
@@ -296,35 +303,44 @@ internal object NetherExtremeLooks {
         secondary: Color,
         foreground: Color,
         colorMode: NfColorMode,
+        customPrimaryArgb: Int = 0xFFFF5F6D.toInt(),
+        customSecondaryArgb: Int = 0xFF7C9CFF.toInt(),
     ): NfLookColors {
+        val isLight = ground.isLight
         val raw = spec.colors(rand, primary, secondary)
         if (colorMode == NfColorMode.ORIGINAL) return raw
         if (colorMode == NfColorMode.WHITE) {
-            return NfLookColors(foreground, foreground, Color.White, primary)
+            val wCol = if (isLight) Color(0.08f, 0.08f, 0.10f) else Color.White
+            return NfLookColors(wCol, wCol, if (isLight) primary else Color.White, primary)
         }
-        val isLight = false // LastWave theme mode keeps player translucent dark backdrop
+        val (palA, palB) = if (colorMode == NfColorMode.CUSTOM) {
+            Color(customPrimaryArgb) to Color(customSecondaryArgb)
+        } else {
+            primary to secondary
+        }
+        val baseInk = if (isLight) Color(0.09f, 0.08f, 0.10f) else foreground
         val themeFill = when (spec.key) {
             "acid", "comic", "highlighter", "story", "sketch", "marker", "typewriter", "stack", "doodle" ->
-                mixColor(foreground, primary, 0.22f)
-            "neon", "decode", "dreamy", "swirl", "liquid" -> mixColor(primary, foreground, 0.50f)
-            "cinema", "script" -> mixColor(foreground, secondary, 0.28f)
-            else -> if (luma(raw.fill) < 0.25f) foreground else mixColor(raw.fill, foreground, 0.52f)
-        }.ensureReadableOn(isLight, foreground)
+                mixColor(baseInk, palA, 0.24f)
+            "neon", "decode", "dreamy", "swirl", "liquid" -> mixColor(palA, baseInk, 0.45f)
+            "cinema", "script" -> mixColor(baseInk, palB, 0.30f)
+            else -> if (!isLight && luma(raw.fill) < 0.25f) baseInk else mixColor(raw.fill, mixColor(palA, baseInk, 0.45f), 0.55f)
+        }.ensureReadableOn(isLight, baseInk)
         val themeLine = when (spec.key) {
-            "outline", "neon", "sticker", "chrome", "liquid" -> primary
-            else -> if (raw.line == Color.Transparent) Color.Transparent else mixColor(secondary, foreground, 0.24f)
+            "outline", "neon", "sticker", "chrome", "liquid" -> palA
+            else -> if (raw.line == Color.Transparent) Color.Transparent else mixColor(palB, baseInk, 0.24f)
         }
-        val themeEcho = mixColor(primary, secondary, 0.42f).ensureReadableOn(isLight, primary)
+        val themeEcho = mixColor(palA, palB, 0.42f).ensureReadableOn(isLight, palA)
         val themeHl = when (spec.key) {
-            "highlighter", "karaoke", "captions", "killfeed", "story", "label" -> primary
-            else -> mixColor(secondary, primary, 0.35f)
+            "highlighter", "karaoke", "captions", "killfeed", "story", "label" -> palA
+            else -> mixColor(palB, palA, 0.35f)
         }
         return NfLookColors(themeFill, themeLine, themeEcho, themeHl)
     }
 
-    /** Resolves which ground renders; when using LastWave theme or White mode, uses CLEAR translucent backdrop. */
-    fun resolveGround(spec: ExtremeLookSpec, rand: NetherRand, colorMode: NfColorMode): NfGround {
-        if (colorMode != NfColorMode.ORIGINAL) return NfGround.CLEAR
+    /** Resolves which ground renders independently of word colors (`APP_BG` vs `LOOK_OWN`). */
+    fun resolveGround(spec: ExtremeLookSpec, rand: NetherRand, groundsMode: NfGroundsMode): NfGround {
+        if (groundsMode == NfGroundsMode.APP_BG) return NfGround.CLEAR
         val alt = spec.altGround
         return if (alt != null && rand.nextFloat() < spec.altGroundProb) alt else spec.ground
     }

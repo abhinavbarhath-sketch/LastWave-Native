@@ -6,6 +6,7 @@
  */
 package com.lastwave.app.ui.player.netherlyrics
 
+import android.content.Context
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
@@ -228,6 +229,7 @@ internal class NetherAnimShapes {
 
     fun render(
         canvas: Canvas,
+        context: Context,
         key: String,
         width: Float,
         height: Float,
@@ -275,8 +277,11 @@ internal class NetherAnimShapes {
         val lp = exitP * exitP
         val t = (nowMs / 1000.0).toFloat()
         val unlitAlpha = opts.upcomingWordAlpha.coerceIn(0.14f, 0.72f)
-        val inkColor = if (opts.colorMode == NfColorMode.WHITE) Color.White else foreground
-        val accentColor = if (opts.colorMode == NfColorMode.WHITE) Color.White else primary
+        val (inkColor, accentColor, secColor) = when (opts.colorMode) {
+            NfColorMode.WHITE -> Triple(Color.White, Color.White, Color.White)
+            NfColorMode.CUSTOM -> Triple(foreground, Color(opts.customPrimaryArgb), Color(opts.customSecondaryArgb))
+            NfColorMode.LASTWAVE, NfColorMode.ORIGINAL -> Triple(foreground, primary, secondary)
+        }
 
         val italicFace = Typeface.create(playerTypeface, Typeface.BOLD_ITALIC)
         val measure: (String, Float, Boolean) -> Float = { s, f, em ->
@@ -289,16 +294,16 @@ internal class NetherAnimShapes {
         when (key) {
             "cylinder" -> renderCylinder(line, width, height, posMs, dtSec, lp, opts, measure, inkColor, accentColor, unlitAlpha)
             "globe" -> renderGlobe(canvas, cx, cy, line, width, height, posMs, nowMs, dtSec, lp, kick, opts, measure, inkColor, accentColor, unlitAlpha)
-            "helix" -> renderHelix(canvas, cx, cy, line, lines, activeIdx, width, height, posMs, nowMs, dtSec, lp, kick, false, opts, measure, inkColor, accentColor, secondary, unlitAlpha)
-            "dna" -> renderHelix(canvas, cx, cy, line, lines, activeIdx, width, height, posMs, nowMs, dtSec, lp, kick, true, opts, measure, inkColor, accentColor, secondary, unlitAlpha)
+            "helix" -> renderHelix(canvas, cx, cy, line, lines, activeIdx, width, height, posMs, nowMs, dtSec, lp, kick, false, opts, measure, inkColor, accentColor, secColor, unlitAlpha)
+            "dna" -> renderHelix(canvas, cx, cy, line, lines, activeIdx, width, height, posMs, nowMs, dtSec, lp, kick, true, opts, measure, inkColor, accentColor, secColor, unlitAlpha)
             "tornado" -> renderTornado(line, width, height, posMs, lineAgeSec, dtSec, lp, kick, opts, measure, inkColor, accentColor, unlitAlpha)
-            "black_hole" -> renderBlackHole(canvas, cx, cy, line, width, height, posMs, nowMs, dtSec, lp, kick, opts, measure, inkColor, accentColor, secondary, unlitAlpha)
+            "black_hole" -> renderBlackHole(canvas, cx, cy, line, width, height, posMs, nowMs, dtSec, lp, kick, opts, measure, inkColor, accentColor, secColor, unlitAlpha)
             "orbit" -> renderOrbit(canvas, cx, cy, line, width, height, posMs, nowMs, dtSec, lp, kick, opts, measure, inkColor, accentColor, unlitAlpha)
-            "atom" -> renderAtom(canvas, cx, cy, line, width, height, posMs, nowMs, lineAgeSec, lp, kick, opts, measure, inkColor, accentColor, secondary, unlitAlpha)
+            "atom" -> renderAtom(canvas, cx, cy, line, width, height, posMs, nowMs, lineAgeSec, lp, kick, opts, measure, inkColor, accentColor, secColor, unlitAlpha)
             "swarm" -> renderSwarm(line, width, height, posMs, nowMs, lp, kick, opts, measure, inkColor, accentColor, unlitAlpha)
-            "fireworks" -> renderFireworks(canvas, cx, cy, line, width, height, posMs, lp, opts, measure, inkColor, accentColor, secondary, unlitAlpha)
+            "fireworks" -> renderFireworks(canvas, cx, cy, line, width, height, posMs, lp, opts, measure, inkColor, accentColor, secColor, unlitAlpha)
             "spiral" -> renderSpiral(line, width, height, posMs, dtSec, lp, kick, opts, measure, inkColor, accentColor, unlitAlpha)
-            "ribbon" -> renderRibbon(line, width, height, posMs, t, dtSec, kick, opts, measure, inkColor, accentColor, secondary, unlitAlpha)
+            "ribbon" -> renderRibbon(line, width, height, posMs, t, dtSec, kick, opts, measure, inkColor, accentColor, secColor, unlitAlpha)
             "wave" -> renderWave(line, width, height, posMs, t, kick, opts, measure, inkColor, accentColor, unlitAlpha)
             "shatter" -> renderShatter(line, width, height, posMs, lp, opts, measure, inkColor, accentColor, unlitAlpha)
             "tunnel" -> renderTunnel(canvas, cx, cy, lines, activeIdx, width, height, lineP, kick, opts, playerTypeface, inkColor, accentColor)
@@ -312,30 +317,37 @@ internal class NetherAnimShapes {
             for (p in drawList) {
                 if (p.fs < 4f) continue
                 val face = if (p.italic) italicFace else playerTypeface
-                if (p.glowRadius > 0.5f && opts.glowLevel > 0.08f) {
+                if (p.glowRadius > 0.5f && opts.glowLevel > 0.05f) {
                     glowPaint.typeface = face
                     glowPaint.textSize = p.fs
-                    glowPaint.maskFilter = BlurMaskFilter((p.glowRadius * opts.glowLevel).coerceIn(2f, 26f), BlurMaskFilter.Blur.NORMAL)
-                    glowPaint.color = p.glowArgb
+                    val liftY = if (p.glowRadius >= 12f) -p.fs * 0.05f * opts.wordLift.factor else 0f
                     canvas.save()
-                    canvas.translate(cx + p.x, cy + p.y)
+                    canvas.translate(cx + p.x, cy + p.y + liftY)
                     if (p.rotRad != 0f) canvas.rotate(p.rotRad * 57.2958f)
                     if (p.sx != 1f || p.sy != 1f) canvas.scale(p.sx, p.sy)
+                    glowPaint.maskFilter = BlurMaskFilter(max(3f, p.glowRadius * 1.35f * opts.glowLevel).coerceAtMost(32f), BlurMaskFilter.Blur.NORMAL)
+                    glowPaint.color = p.glowArgb
+                    canvas.drawText(p.text, 0f, -(glowPaint.descent() + glowPaint.ascent()) * 0.5f, glowPaint)
+                    glowPaint.maskFilter = BlurMaskFilter(max(2f, p.glowRadius * 0.55f * opts.glowLevel).coerceAtMost(14f), BlurMaskFilter.Blur.NORMAL)
+                    glowPaint.color = Color.White.toArgbWithAlpha(0.32f * opts.glowLevel)
                     canvas.drawText(p.text, 0f, -(glowPaint.descent() + glowPaint.ascent()) * 0.5f, glowPaint)
                     canvas.restore()
                     glowPaint.maskFilter = null
                 }
+                val liftY = if (p.glowRadius >= 12f) -p.fs * 0.05f * opts.wordLift.factor else 0f
                 paint.typeface = face
                 paint.textSize = p.fs
                 paint.color = p.colorArgb
                 canvas.save()
-                canvas.translate(cx + p.x, cy + p.y)
+                canvas.translate(cx + p.x, cy + p.y + liftY)
                 if (p.rotRad != 0f) canvas.rotate(p.rotRad * 57.2958f)
                 if (p.sx != 1f || p.sy != 1f) canvas.scale(p.sx, p.sy)
                 canvas.drawText(p.text, 0f, -(paint.descent() + paint.ascent()) * 0.5f, paint)
                 canvas.restore()
             }
         }
+        // Pop 3D Fluent Emojis cleanly in upper flanks on ALL 16 2D/3D shapes!
+        NetherEmojiEngine.drawLineReactions(canvas, context, line, posMs, nowMs, kick, width, height, opts)
         return true
     }
 

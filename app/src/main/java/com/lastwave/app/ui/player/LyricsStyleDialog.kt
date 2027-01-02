@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -63,10 +64,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.lastwave.app.R
 import com.lastwave.app.ui.player.netherlyrics.MixedChangeMode
 import com.lastwave.app.ui.player.netherlyrics.MixedMood
+import com.lastwave.app.ui.player.netherlyrics.NetherExtremeLooks
 import com.lastwave.app.ui.player.netherlyrics.NetherLyricsOptions
 import com.lastwave.app.ui.player.netherlyrics.NfCapsMode
 import com.lastwave.app.ui.player.netherlyrics.NfColorMode
+import com.lastwave.app.ui.player.netherlyrics.NfGroundsMode
 import com.lastwave.app.ui.player.netherlyrics.NfLinesAround
+import com.lastwave.app.ui.player.netherlyrics.NfShaderBackdrop
+import com.lastwave.app.ui.player.netherlyrics.NfWordEntrance
+import com.lastwave.app.ui.player.netherlyrics.NfWordLift
 import com.lastwave.app.ui.skin.SkinCornerShape
 import com.lastwave.app.ui.theme.LiquidSlider
 import com.lastwave.app.ui.theme.ThemedIcon as Icon
@@ -340,12 +346,14 @@ private fun NetherCustomizeCard(
     onChange: (NetherLyricsOptions) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    var showMixedChecklist by rememberSaveable { mutableStateOf(false) }
+
     Surface(
         shape = SkinCornerShape(18.dp),
         color = scheme.surfaceContainerHighest.copy(alpha = 0.30f),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 330.dp),
+            .heightIn(max = 350.dp),
     ) {
         Column(
             modifier = Modifier
@@ -358,7 +366,7 @@ private fun NetherCustomizeCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SectionLabel("READABILITY", Modifier.weight(1f))
+                SectionLabel("BACKDROP & READABILITY", Modifier.weight(1f))
                 Surface(
                     onClick = { onChange(NetherLyricsOptions()) },
                     shape = CircleShape,
@@ -373,8 +381,20 @@ private fun NetherCustomizeCard(
                     )
                 }
             }
-            OptionSwitchRow("Readable line caption", options.showReadableCaption) {
-                onChange(options.copy(showReadableCaption = it))
+            OptionChipRow(
+                label = "Shader bg",
+                items = NfShaderBackdrop.entries.map { it to it.label },
+                selected = options.shaderBackdrop,
+                onSelect = { onChange(options.copy(shaderBackdrop = it)) },
+            )
+            OptionChipRow(
+                label = "Grounds",
+                items = NfGroundsMode.entries.map { it to it.label },
+                selected = options.groundsMode,
+                onSelect = { onChange(options.copy(groundsMode = it)) },
+            )
+            OptionSwitchRow("Music video behind lyrics", options.showMusicVideoBg) {
+                onChange(options.copy(showMusicVideoBg = it))
             }
             OptionSliderRow(
                 label = "Backdrop darkening ${(options.scrimDarkening * 100).roundToInt()}%",
@@ -402,7 +422,7 @@ private fun NetherCustomizeCard(
             )
 
             Spacer(Modifier.height(2.dp))
-            SectionLabel("APPEARANCE & THEME")
+            SectionLabel("APPEARANCE & COLORS")
             OptionChipRow(
                 label = "Color mode",
                 items = NfColorMode.entries.map { it to it.label },
@@ -416,8 +436,17 @@ private fun NetherCustomizeCard(
                     )
                 },
             )
-            OptionSwitchRow("3D Fluent Emojis", options.emojiEnabled) {
-                onChange(options.copy(emojiEnabled = it))
+            if (options.colorMode == NfColorMode.CUSTOM) {
+                SwatchPickerRow(
+                    label = "Primary",
+                    selectedArgb = options.customPrimaryArgb,
+                    onSelect = { onChange(options.copy(customPrimaryArgb = it)) },
+                )
+                SwatchPickerRow(
+                    label = "Secondary",
+                    selectedArgb = options.customSecondaryArgb,
+                    onSelect = { onChange(options.copy(customSecondaryArgb = it)) },
+                )
             }
             OptionSwitchRow("Use LastWave lyric font", options.usePlayerFont) {
                 onChange(options.copy(usePlayerFont = it))
@@ -439,7 +468,37 @@ private fun NetherCustomizeCard(
             )
 
             Spacer(Modifier.height(2.dp))
+            SectionLabel("EMOJIS & UNDER-LINE")
+            OptionSwitchRow("3D Fluent Emojis", options.emojiEnabled) {
+                onChange(options.copy(emojiEnabled = it))
+            }
+            OptionSwitchRow("Emojis on all styles", options.emojiOnAllStyles) {
+                onChange(options.copy(emojiOnAllStyles = it))
+            }
+            OptionSwitchRow("Readable line caption", options.showReadableCaption) {
+                onChange(options.copy(showReadableCaption = it))
+            }
+            OptionSwitchRow("Backing vocals", options.showBackingVocals) {
+                onChange(options.copy(showBackingVocals = it))
+            }
+            OptionSwitchRow("Translation line", options.showTranslationLine) {
+                onChange(options.copy(showTranslationLine = it))
+            }
+
+            Spacer(Modifier.height(2.dp))
             SectionLabel("MOTION & EXTREME")
+            OptionChipRow(
+                label = "Word lift",
+                items = NfWordLift.entries.map { it to it.label },
+                selected = options.wordLift,
+                onSelect = { onChange(options.copy(wordLift = it)) },
+            )
+            OptionChipRow(
+                label = "Entrance",
+                items = NfWordEntrance.entries.map { it to it.label },
+                selected = options.wordEntrance,
+                onSelect = { onChange(options.copy(wordEntrance = it)) },
+            )
             OptionChipRow(
                 label = "Word size",
                 items = listOf(0.8f to "0.8×", 1.0f to "1×", 1.2f to "1.2×", 1.45f to "1.45×"),
@@ -464,6 +523,31 @@ private fun NetherCustomizeCard(
                 selected = options.mixedChangeMode,
                 onSelect = { onChange(options.copy(mixedChangeMode = it)) },
             )
+            val enabledCount = NetherExtremeLooks.ALL.size - options.disabledMixedLooks.size
+            Surface(
+                onClick = { showMixedChecklist = true },
+                shape = SkinCornerShape(12.dp),
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Mixed looks checklist",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "$enabledCount / ${NetherExtremeLooks.ALL.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary,
+                    )
+                }
+            }
             OptionSliderRow(
                 label = "Glow ${(options.glowLevel * 100).roundToInt()}%",
                 value = options.glowLevel,
@@ -478,6 +562,154 @@ private fun NetherCustomizeCard(
             )
             OptionSwitchRow("Flashes (WCAG ≤ 2/s)", options.flashesEnabled) {
                 onChange(options.copy(flashesEnabled = it))
+            }
+        }
+    }
+
+    if (showMixedChecklist) {
+        MixedLooksChecklistDialog(
+            disabledKeys = options.disabledMixedLooks,
+            onUpdate = { onChange(options.copy(disabledMixedLooks = it)) },
+            onDismiss = { showMixedChecklist = false },
+        )
+    }
+}
+
+private val CUSTOM_SWATCHES = listOf(
+    0xFFFF5F6D.toInt(),
+    0xFF7C9CFF.toInt(),
+    0xFF00E5A3.toInt(),
+    0xFFFFC837.toInt(),
+    0xFFFF40C5.toInt(),
+    0xFF39D0FF.toInt(),
+    0xFFFF7844.toInt(),
+    0xFFFFFFFF.toInt(),
+)
+
+@Composable
+private fun SwatchPickerRow(
+    label: String,
+    selectedArgb: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(84.dp),
+        )
+        CUSTOM_SWATCHES.forEach { argb ->
+            val active = argb == selectedArgb
+            Box(
+                modifier = Modifier
+                    .size(if (active) 28.dp else 24.dp)
+                    .clip(CircleShape)
+                    .background(Color(argb))
+                    .border(
+                        width = if (active) 2.5.dp else 1.dp,
+                        color = if (active) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.25f),
+                        shape = CircleShape,
+                    )
+                    .clickable { onSelect(argb) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MixedLooksChecklistDialog(
+    disabledKeys: Set<String>,
+    onUpdate: (Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = SkinCornerShape(24.dp),
+            color = scheme.surfaceContainerHigh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.75f),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Mixed looks (${NetherExtremeLooks.ALL.size - disabledKeys.size}/${NetherExtremeLooks.ALL.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        onClick = { onUpdate(emptySet()) },
+                        shape = CircleShape,
+                        color = scheme.primaryContainer,
+                        contentColor = scheme.onPrimaryContainer,
+                    ) {
+                        Text(
+                            text = "All on",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close")
+                    }
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(NetherExtremeLooks.ALL, key = { it.key }) { look ->
+                        val enabled = look.key !in disabledKeys
+                        Surface(
+                            onClick = {
+                                val next = if (enabled) disabledKeys + look.key else disabledKeys - look.key
+                                onUpdate(next)
+                            },
+                            shape = SkinCornerShape(12.dp),
+                            color = if (enabled) scheme.primaryContainer.copy(alpha = 0.72f)
+                            else scheme.surfaceContainerHighest.copy(alpha = 0.35f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = look.displayName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (enabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (enabled) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
