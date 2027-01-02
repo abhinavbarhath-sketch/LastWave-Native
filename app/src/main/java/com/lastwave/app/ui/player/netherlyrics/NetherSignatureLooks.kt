@@ -25,6 +25,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.lastwave.app.ui.player.hasNonLatinScript
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -38,9 +39,13 @@ import kotlin.math.sqrt
 internal class NetherSignatureLooks {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        setShadowLayer(10f, 0f, 3f, AndroidColor.argb(165, 0, 0, 0))
+        letterSpacing = -0.014f
+        setShadowLayer(8f, 0f, 2f, AndroidColor.argb(115, 0, 0, 0))
     }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        letterSpacing = -0.014f
+    }
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val camera = Camera()
@@ -87,13 +92,16 @@ internal class NetherSignatureLooks {
         playerTypeface: Typeface,
     ) {
         val line = lines[activeIdx]
+        val track = if (line.text.hasNonLatinScript()) 0f else -0.014f
+        paint.letterSpacing = track
+        glowPaint.letterSpacing = track
         val italicFace = Typeface.create(playerTypeface, Typeface.BOLD_ITALIC)
         val maxW = min(w * 0.84f, 920f)
         val maxFs = min(w, h) * 0.112f * opts.wordSizeScale.coerceIn(0.8f, 1.3f)
 
         // Balanced even rows (binary search width matching `soul.rs:even`).
         val (fs, rows) = layoutBalancedSoulRows(line, maxW, maxFs, opts, playerTypeface, italicFace)
-        val lh = fs * 1.24f
+        val lh = fs * 1.36f
         val startY = cy - (rows.size - 1) * lh * 0.5f - h * 0.04f
 
         // Compute per-row horizontal layout + row timing spans.
@@ -206,14 +214,14 @@ internal class NetherSignatureLooks {
                 glowPaint.textSize = pw.fs
                 val baseY = pw.y + riseY + liftY - (paint.descent() + paint.ascent()) * 0.5f
 
-                // Dual-pass volumetric white-hot halo around active/lit words!
+                // Soft dual-pass volumetric bloom around active/lit words without whiteout glare.
                 if (litActive > 0.05f && opts.glowLevel > 0.05f) {
                     val gA = litActive * (1f - afterWord * 0.55f) * opts.glowLevel * e
-                    glowPaint.maskFilter = BlurMaskFilter(max(4f, 28f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                    glowPaint.color = accent.toArgbWithAlpha(0.55f * gA)
+                    glowPaint.maskFilter = BlurMaskFilter(max(4f, 22f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
+                    glowPaint.color = accent.toArgbWithAlpha(0.36f * gA)
                     canvas.drawText(pw.word.text, pw.x, baseY, glowPaint)
-                    glowPaint.maskFilter = BlurMaskFilter(max(2f, 10f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                    glowPaint.color = Color.White.toArgbWithAlpha(0.45f * gA)
+                    glowPaint.maskFilter = BlurMaskFilter(max(2f, 9f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
+                    glowPaint.color = Color.White.toArgbWithAlpha(0.26f * gA)
                     canvas.drawText(pw.word.text, pw.x, baseY, glowPaint)
                     glowPaint.maskFilter = null
                 }
@@ -691,11 +699,11 @@ internal class NetherSignatureLooks {
 
             // Dual bloom (tight neon + wide atmospheric halo) matching `glitch.rs`.
             if (opts.glowLevel > 0.05f) {
-                glowPaint.maskFilter = BlurMaskFilter(max(4f, fitFs * 0.26f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                glowPaint.color = accent.toArgbWithAlpha(0.75f * opts.glowLevel * alpha)
+                glowPaint.maskFilter = BlurMaskFilter(max(4f, fitFs * 0.22f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
+                glowPaint.color = accent.toArgbWithAlpha(0.48f * opts.glowLevel * alpha)
                 canvas.drawText(rowText, gCx, baseY, glowPaint)
-                glowPaint.maskFilter = BlurMaskFilter(max(2f, fitFs * 0.08f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                glowPaint.color = secondary.toArgbWithAlpha(0.65f * opts.glowLevel * alpha)
+                glowPaint.maskFilter = BlurMaskFilter(max(2f, fitFs * 0.07f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
+                glowPaint.color = secondary.toArgbWithAlpha(0.40f * opts.glowLevel * alpha)
                 canvas.drawText(rowText, gCx, baseY, glowPaint)
                 glowPaint.maskFilter = null
             }
@@ -883,8 +891,8 @@ internal class NetherSignatureLooks {
 
                 // Bloom behind the smeared word.
                 if (opts.glowLevel > 0.05f) {
-                    glowPaint.maskFilter = BlurMaskFilter(max(4f, rFs * 0.22f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                    glowPaint.color = accent.toArgbWithAlpha(0.55f * alpha * opts.glowLevel)
+                    glowPaint.maskFilter = BlurMaskFilter(max(4f, rFs * 0.18f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
+                    glowPaint.color = accent.toArgbWithAlpha(0.36f * alpha * opts.glowLevel)
                     canvas.drawText(word.text, wx + dirX * fromOff, baseY + dirY * fromOff, glowPaint)
                     glowPaint.maskFilter = null
                 }

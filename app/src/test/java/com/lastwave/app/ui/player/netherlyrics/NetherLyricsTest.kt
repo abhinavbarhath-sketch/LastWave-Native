@@ -138,7 +138,8 @@ class NetherLyricsTest {
         assertThat(defaults.showBackingVocals).isFalse()
         assertThat(defaults.showTranslationLine).isFalse()
         assertThat(defaults.scrimDarkening).isEqualTo(0f)
-        assertThat(defaults.glowLevel).isEqualTo(0.95f)
+        assertThat(defaults.upcomingWordAlpha).isEqualTo(0.38f)
+        assertThat(defaults.glowLevel).isEqualTo(0.62f)
         assertThat(defaults.kickIntensity).isEqualTo(1.0f)
         assertThat(defaults.copy(colorMode = NfColorMode.ORIGINAL).usesLastWaveTheme).isFalse()
 
@@ -238,5 +239,25 @@ class NetherLyricsTest {
             val norm = kotlin.math.hypot(sh.dirX, sh.dirY)
             assertThat(norm).isWithin(0.01f).of(1f)
         }
+    }
+
+    @Test
+    fun scrollWrappingAndComfortDefaultsAreConsistent() {
+        assertThat(LYRIC_PRECUE_LEAD_MS).isIn(35L..70L)
+        val wrapped = NetherAnimEasySpecial.wrapScrollRows(
+            wordWidths = floatArrayOf(80f, 110f, 95f, 120f, 90f),
+            spaceWidth = 14f,
+            maxWidth = 240f,
+        )
+        assertThat(wrapped).containsExactly(listOf(0, 1), listOf(2, 3), listOf(4)).inOrder()
+
+        val wave = LyricsStyle.WAVE.toThemeSpec()
+        val flow = LyricsStyle.FLOW.toThemeSpec()
+        val halo = LyricsStyle.HALO.toThemeSpec()
+        assertThat(wave.lineHeightMultiplier).isAtLeast(1.30f)
+        assertThat(wave.blurFutureLines).isTrue()
+        assertThat(wave.scrollAnchorFraction).isWithin(0.04f).of(0.32f)
+        assertThat(flow.inactiveScaleFalloff.last()).isAtLeast(0.76f)
+        assertThat(halo.previousLineAlpha).isGreaterThan(0.15f)
     }
 }

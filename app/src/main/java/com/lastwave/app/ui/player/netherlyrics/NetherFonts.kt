@@ -6,10 +6,13 @@ package com.lastwave.app.ui.player.netherlyrics
 
 import android.content.Context
 import android.graphics.Typeface
+import android.os.Build
 import androidx.annotation.FontRes
 import androidx.core.content.res.ResourcesCompat
 import com.lastwave.app.R
+import com.lastwave.app.data.local.AppFont
 import com.lastwave.app.ui.player.hasNonLatinScript
+import com.lastwave.app.ui.theme.BOLD_FONT_BOOST
 import java.util.concurrent.ConcurrentHashMap
 
 /** Logical font slots matching NetherFlow `raster.rs` (`KF`). */
@@ -57,6 +60,62 @@ internal enum class NfFont(
 /** Process-wide Typeface cache for NetherFlow looks; safely falls back for non-Latin scripts. */
 internal object NetherFonts {
     private val cache = ConcurrentHashMap<Int, Typeface>()
+    private val playerCache = ConcurrentHashMap<Int, Typeface>()
+
+    /**
+     * Resolves LastWave's real variable lyric typeface (Google Sans Flex display cut or the
+     * user's chosen [AppFont]) for Canvas-based NetherFlow styles so Easy/2D/3D/Scroll match
+     * LastWave's native Wave/Flow/Halo typography instead of falling back to system Roboto.
+     */
+    fun resolvePlayerTypeface(
+        context: Context,
+        appFont: AppFont = AppFont.GOOGLE_SANS_FLEX,
+        bold: Boolean = false,
+    ): Typeface {
+        if (appFont == AppFont.SYSTEM) return Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val cacheKey = (appFont.ordinal shl 1) or if (bold) 1 else 0
+        return playerCache.getOrPut(cacheKey) {
+            val resId = when (appFont) {
+                AppFont.GOOGLE_SANS_FLEX, AppFont.LOCAL -> R.font.google_sans_flex
+                AppFont.INTER -> R.font.inter
+                AppFont.PLUS_JAKARTA_SANS -> R.font.plus_jakarta_sans
+                AppFont.DM_SANS -> R.font.dm_sans
+                AppFont.MANROPE -> R.font.manrope
+                AppFont.OUTFIT -> R.font.outfit
+                AppFont.SPACE_GROTESK -> R.font.space_grotesk
+                AppFont.RED_HAT_DISPLAY -> R.font.red_hat_display
+                AppFont.RUBIK -> R.font.rubik
+                AppFont.WORK_SANS -> R.font.work_sans
+                AppFont.IBM_PLEX_SANS -> R.font.ibm_plex_sans
+                AppFont.MONTSERRAT -> R.font.montserrat
+                AppFont.NUNITO -> R.font.nunito
+                AppFont.QUICKSAND -> R.font.quicksand
+                AppFont.RALEWAY -> R.font.raleway_700_normal
+                AppFont.BRICOLAGE_GROTESQUE -> R.font.bricolage_grotesque
+                AppFont.FRAUNCES -> R.font.fraunces_soft
+                AppFont.PLAYFAIR_DISPLAY -> R.font.playfair_display_700_normal
+                AppFont.SPACE_MONO -> R.font.space_mono_700_normal
+                AppFont.SYSTEM -> return@getOrPut Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val builtVar = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && appFont == AppFont.GOOGLE_SANS_FLEX) {
+                runCatching {
+                    val weight = (760f + if (bold) BOLD_FONT_BOOST else 0f).toInt().coerceIn(400, 1000)
+                    val font = android.graphics.fonts.Font.Builder(context.resources, resId)
+                        .setFontVariationSettings("'wght' $weight, 'wdth' 100, 'ROND' 0, 'opsz' 40")
+                        .build()
+                    val family = android.graphics.fonts.FontFamily.Builder(font).build()
+                    Typeface.CustomFallbackBuilder(family)
+                        .setSystemFallback("sans-serif")
+                        .build()
+                }.getOrNull()
+            } else null
+            // Prefer Android resource variable-font loading so compressed/packaged resources always work.
+            val loaded = builtVar ?: runCatching {
+                ResourcesCompat.getFont(context, resId)?.let { Typeface.create(it, Typeface.BOLD) }
+            }.getOrNull()
+            loaded ?: Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+    }
 
     fun resolve(
         context: Context,

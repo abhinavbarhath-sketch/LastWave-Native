@@ -516,7 +516,7 @@ fun ModernLyricsPanel(
                                     fontSize = baseSize.sp,
                                     lineHeight = (baseSize * themeSpec.lineHeightMultiplier).sp,
                                     fontWeight = themeSpec.activeFontWeight,
-                                    letterSpacing = themeSpec.letterSpacing ?: (-0.6).sp,
+                                    letterSpacing = themeSpec.letterSpacing ?: (-0.014f * baseSize).sp,
                                     textMotion = TextMotion.Animated,
                                 )
                             }
@@ -528,7 +528,7 @@ fun ModernLyricsPanel(
                                     fontSize = baseSize.sp,
                                     lineHeight = (baseSize * themeSpec.lineHeightMultiplier).sp,
                                     fontWeight = themeSpec.inactiveFontWeight,
-                                    letterSpacing = themeSpec.letterSpacing ?: (-0.3).sp,
+                                    letterSpacing = themeSpec.letterSpacing ?: (-0.010f * baseSize).sp,
                                     textMotion = TextMotion.Animated,
                                 )
                             }
@@ -539,9 +539,9 @@ fun ModernLyricsPanel(
                                 currentTextStyle.copy(
                                     fontFamily = readingFont ?: com.lastwave.app.ui.theme.lyricsSubLineFontFamily(boldFont, appFont),
                                     fontSize = (16f * effectiveFontScale).sp,
-                                    lineHeight = (22f * effectiveFontScale).sp,
+                                    lineHeight = (23f * effectiveFontScale).sp,
                                     fontWeight = FontWeight.Medium,
-                                    letterSpacing = (-0.1).sp,
+                                    letterSpacing = 0.sp,
                                     textMotion = TextMotion.Animated,
                                 )
                             }

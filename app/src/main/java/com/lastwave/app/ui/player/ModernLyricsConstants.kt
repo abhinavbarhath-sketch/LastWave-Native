@@ -59,12 +59,12 @@ internal data class LyricsStyleState(
 
 internal val LocalLyricsStyleState = androidx.compose.runtime.compositionLocalOf { LyricsStyleState() }
 
-/** The sung row is anchored this far from the top of the viewport. */
-internal const val LYRIC_ANCHOR_FRACTION = 0.18f
+/** The sung row is anchored near the upper optical third for relaxed reading. */
+internal const val LYRIC_ANCHOR_FRACTION = 0.30f
 
 /** Spacing inside a stanza and the breath between stanzas. */
-internal val LYRIC_LINE_GAP = 20.dp
-internal val LYRIC_STANZA_GAP = 40.dp
+internal val LYRIC_LINE_GAP = 22.dp
+internal val LYRIC_STANZA_GAP = 44.dp
 
 /** Backing vocals: shift below the lead and strength relative to it. */
 internal val LYRIC_BACKING_SHIFT = 7.5.dp
@@ -77,8 +77,8 @@ internal const val LYRIC_UNISON_WIDTH = 0.85f
 /** Text alpha of rows that are not being sung (row alpha falls off on top). */
 internal const val LYRIC_IDLE_TEXT_ALPHA = 0.85f
 
-/** Keep unsung Wave ink below the highlight so its forward sweep stays visible. */
-internal const val LYRIC_LIT_BASE_ALPHA = 0.30f
+/** Keep unsung Wave ink softly legible below the highlight while preserving sweep contrast. */
+internal const val LYRIC_LIT_BASE_ALPHA = 0.34f
 
 /** Maximum letter lift; small enough to keep neighbouring visual rows clear. */
 internal val LYRIC_LIFT = 2.5.dp
@@ -129,9 +129,9 @@ internal fun Modifier.lyricsFadingEdge(
 internal enum class LyricSide { Start, End, Center }
 
 
-/** Wave halo radius and the unchanged opacity for themed letter halos. */
-internal val LYRIC_GLOW_RADIUS = 9.dp
-internal const val LYRIC_GLOW_ALPHA = 0.5f
+/** Soft Wave halo radius and restrained opacity so bright covers stay crisp. */
+internal val LYRIC_GLOW_RADIUS = 7.dp
+internal const val LYRIC_GLOW_ALPHA = 0.32f
 
 
 internal fun activeLineIndex(lines: List<LyricLine>, positionMs: Long): Int {

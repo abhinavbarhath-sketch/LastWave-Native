@@ -737,7 +737,7 @@ class SettingsPreferences @Inject constructor(
         val NF_CAPS_MODE = stringPreferencesKey("lw_nf_lyrics_caps_mode")
         val NF_WORD_LIFT = stringPreferencesKey("lw_nf_lyrics_word_lift")
         val NF_WORD_ENTRANCE = stringPreferencesKey("lw_nf_lyrics_word_entrance")
-        val NF_UPCOMING_ALPHA = floatPreferencesKey("lw_nf_lyrics_upcoming_alpha")
+        val NF_UPCOMING_ALPHA = floatPreferencesKey("lw_nf_lyrics_upcoming_alpha_v2")
         val NF_SWEEP_EDGE = floatPreferencesKey("lw_nf_lyrics_sweep_edge")
         val NF_WORD_SIZE = floatPreferencesKey("lw_nf_lyrics_word_size")
         val NF_WORDS_PER_SHOT = intPreferencesKey("lw_nf_lyrics_words_per_shot")
@@ -745,7 +745,7 @@ class SettingsPreferences @Inject constructor(
         val NF_MIXED_MOOD = stringPreferencesKey("lw_nf_lyrics_mixed_mood")
         val NF_MIXED_CHANGE = stringPreferencesKey("lw_nf_lyrics_mixed_change")
         val NF_MIXED_DISABLED = stringPreferencesKey("lw_nf_lyrics_mixed_disabled")
-        val NF_GLOW = floatPreferencesKey("lw_nf_lyrics_glow")
+        val NF_GLOW = floatPreferencesKey("lw_nf_lyrics_glow_v2")
         val NF_KICK = floatPreferencesKey("lw_nf_lyrics_kick")
         val NF_FLASHES = booleanPreferencesKey("lw_nf_lyrics_flashes")
         val NF_PLAYER_FONT = booleanPreferencesKey("lw_nf_lyrics_player_font")
@@ -975,7 +975,7 @@ class SettingsPreferences @Inject constructor(
                     capsMode = com.lastwave.app.ui.player.netherlyrics.NfCapsMode.fromId(p.readSafely(Keys.NF_CAPS_MODE)),
                     wordLift = com.lastwave.app.ui.player.netherlyrics.NfWordLift.fromId(p.readSafely(Keys.NF_WORD_LIFT)),
                     wordEntrance = com.lastwave.app.ui.player.netherlyrics.NfWordEntrance.fromId(p.readSafely(Keys.NF_WORD_ENTRANCE)),
-                    upcomingWordAlpha = (p.readSafely(Keys.NF_UPCOMING_ALPHA) ?: 0.34f).coerceIn(0.10f, 0.70f),
+                    upcomingWordAlpha = (p.readSafely(Keys.NF_UPCOMING_ALPHA) ?: 0.38f).coerceIn(0.10f, 0.70f),
                     sweepEdgeSoftness = (p.readSafely(Keys.NF_SWEEP_EDGE) ?: 1.0f).coerceIn(0.4f, 1.8f),
                     wordSizeScale = (p.readSafely(Keys.NF_WORD_SIZE) ?: 1.0f).coerceIn(0.8f, 1.45f),
                     wordsPerShot = (p.readSafely(Keys.NF_WORDS_PER_SHOT) ?: 3).coerceIn(2, 5),
@@ -987,7 +987,7 @@ class SettingsPreferences @Inject constructor(
                         .map { it.trim() }
                         .filter { it.isNotEmpty() }
                         .toSet(),
-                    glowLevel = (p.readSafely(Keys.NF_GLOW) ?: 0.95f).coerceIn(0f, 1f),
+                    glowLevel = (p.readSafely(Keys.NF_GLOW) ?: 0.62f).coerceIn(0f, 1f),
                     kickIntensity = (p.readSafely(Keys.NF_KICK) ?: 1.0f).coerceIn(0f, 1.5f),
                     flashesEnabled = p.readSafely(Keys.NF_FLASHES) ?: true,
                     usePlayerFont = p.readSafely(Keys.NF_PLAYER_FONT) ?: false,

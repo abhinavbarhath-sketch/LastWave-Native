@@ -129,6 +129,9 @@ enum class NfShaderBackdrop(val id: String, val label: String) {
     }
 }
 
+/** Subtle visual pre-cue lead (~3 frames @ 60fps) so words arrive smoothly on-beat. */
+internal const val LYRIC_PRECUE_LEAD_MS = 45L
+
 /** Persistent customization options for ported NetherFlow lyrics styles, shaders & 3D Fluent Emojis. */
 @Immutable
 data class NetherLyricsOptions(
@@ -169,7 +172,7 @@ data class NetherLyricsOptions(
     /** Word entrance energy (`Gentle`, `Normal`, `Strong`). */
     val wordEntrance: NfWordEntrance = NfWordEntrance.NORMAL,
     /** Opacity of not-yet-sung words (`Words still to sing`: 0.10..0.70). */
-    val upcomingWordAlpha: Float = 0.34f,
+    val upcomingWordAlpha: Float = 0.38f,
     /** Softness multiplier for word sweep edge (`0.4` Sharp, `1.0` Soft, `1.8` Very soft). */
     val sweepEdgeSoftness: Float = 1.0f,
     /** Scale multiplier for Extreme shot words (0.8 / 1.0 / 1.2 / 1.45). */
@@ -185,7 +188,7 @@ data class NetherLyricsOptions(
     /** Disabled look keys for `Mixed` mode (`emptySet()` = all 59 looks enabled). */
     val disabledMixedLooks: Set<String> = emptySet(),
     /** Glow intensity multiplier (0 = Off, 0.5 = Soft, 1.0 = Full). */
-    val glowLevel: Float = 0.95f,
+    val glowLevel: Float = 0.62f,
     /** Audio beat kick & cut-zoom multiplier (0 = Off, 0.5 = Gentle, 1.0 = Normal, 1.5 = Strong). */
     val kickIntensity: Float = 1.0f,
     /** Allow strobe/cut flashes (always WCAG 2.3.1 limited to <= 1 per 500 ms). */

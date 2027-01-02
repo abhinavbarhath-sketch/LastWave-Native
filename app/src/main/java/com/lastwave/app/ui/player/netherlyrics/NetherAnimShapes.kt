@@ -18,6 +18,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.ui.graphics.Color
+import com.lastwave.app.ui.player.hasNonLatinScript
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan
@@ -49,9 +50,13 @@ import kotlin.math.sqrt
 internal class NetherAnimShapes {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        setShadowLayer(10f, 0f, 3f, AndroidColor.argb(170, 0, 0, 0))
+        letterSpacing = -0.014f
+        setShadowLayer(8f, 0f, 2f, AndroidColor.argb(120, 0, 0, 0))
     }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        letterSpacing = -0.014f
+    }
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shardPath = Path()
     private val drawList = ArrayList<DrawPiece>(160)
@@ -209,12 +214,12 @@ internal class NetherAnimShapes {
                 }
             }
             rows = rowList
-            if ((rows.size <= 3 && rows.size * fs * 1.18f <= maxH * 0.62f) || fs <= 18f) break
+            if ((rows.size <= 3 && rows.size * fs * 1.36f <= maxH * 0.68f) || fs <= 18f) break
             fs *= 0.88f
         }
         val rowCount = rows.size
         val positioned = ArrayList<PlacedCh>(chs.size)
-        val lh = fs * 1.18f
+        val lh = fs * 1.36f
         for (ri in rows.indices) {
             val r = rows[ri]
             if (r.isEmpty()) continue
@@ -306,6 +311,9 @@ internal class NetherAnimShapes {
             NfColorMode.LASTWAVE, NfColorMode.ORIGINAL -> Triple(foreground, primary, secondary)
         }
 
+        val track = if (line.text.hasNonLatinScript()) 0f else -0.014f
+        paint.letterSpacing = track
+        glowPaint.letterSpacing = track
         val italicFace = Typeface.create(playerTypeface, Typeface.BOLD_ITALIC)
         val measure: (String, Float, Boolean) -> Float = { s, f, em ->
             paint.typeface = if (em) italicFace else playerTypeface
@@ -349,11 +357,11 @@ internal class NetherAnimShapes {
                     canvas.translate(cx + p.x, cy + p.y + liftY)
                     if (p.rotRad != 0f) canvas.rotate(p.rotRad * 57.2958f)
                     if (p.sx != 1f || p.sy != 1f) canvas.scale(p.sx, p.sy)
-                    glowPaint.maskFilter = BlurMaskFilter(max(3f, p.glowRadius * 1.35f * opts.glowLevel).coerceAtMost(32f), BlurMaskFilter.Blur.NORMAL)
+                    glowPaint.maskFilter = BlurMaskFilter(max(3f, p.glowRadius * 1.10f * opts.glowLevel).coerceAtMost(26f), BlurMaskFilter.Blur.NORMAL)
                     glowPaint.color = p.glowArgb
                     canvas.drawText(p.text, 0f, -(glowPaint.descent() + glowPaint.ascent()) * 0.5f, glowPaint)
-                    glowPaint.maskFilter = BlurMaskFilter(max(2f, p.glowRadius * 0.55f * opts.glowLevel).coerceAtMost(14f), BlurMaskFilter.Blur.NORMAL)
-                    glowPaint.color = Color.White.toArgbWithAlpha(0.32f * opts.glowLevel)
+                    glowPaint.maskFilter = BlurMaskFilter(max(2f, p.glowRadius * 0.45f * opts.glowLevel).coerceAtMost(12f), BlurMaskFilter.Blur.NORMAL)
+                    glowPaint.color = Color.White.toArgbWithAlpha(0.20f * opts.glowLevel)
                     canvas.drawText(p.text, 0f, -(glowPaint.descent() + glowPaint.ascent()) * 0.5f, glowPaint)
                     canvas.restore()
                     glowPaint.maskFilter = null

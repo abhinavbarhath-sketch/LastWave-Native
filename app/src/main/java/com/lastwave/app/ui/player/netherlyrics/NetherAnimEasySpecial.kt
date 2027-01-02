@@ -20,6 +20,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.ui.graphics.Color
+import com.lastwave.app.ui.player.hasNonLatinScript
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -31,21 +32,34 @@ import kotlin.math.sin
 internal class NetherAnimEasySpecial {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        setShadowLayer(10f, 0f, 3f, AndroidColor.argb(165, 0, 0, 0))
+        letterSpacing = -0.014f
+        setShadowLayer(8f, 0f, 2f, AndroidColor.argb(115, 0, 0, 0))
     }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        letterSpacing = -0.014f
+    }
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
     private val camera = Camera()
     private val camMatrix = Matrix()
     private val signatures = NetherSignatureLooks()
+    private val scrollBlur1 = BlurMaskFilter(1.4f, BlurMaskFilter.Blur.NORMAL)
+    private val scrollBlur2 = BlurMaskFilter(2.4f, BlurMaskFilter.Blur.NORMAL)
+    private val scrollBlur3 = BlurMaskFilter(3.4f, BlurMaskFilter.Blur.NORMAL)
 
-    // Critically damped spring state for `scroll` (matching NetherFlow `scroll.rs` k = 7.5).
+    // Critically damped spring state + cached absolute layout for `scroll` (matching NetherFlow `scroll.rs` k = 7.5).
     private var scrollY = 0f
     private var scrollV = 0f
     private var scrollInit = false
     private var lastScrollLineIdx = -1
     private var lastNowMs = 0.0
+    private var cachedScrollKey = 0L
+    private var cachedScrollRows: List<List<List<Int>>> = emptyList()
+    private var cachedScrollWidths: List<FloatArray> = emptyList()
+    private var cachedScrollHeights = FloatArray(0)
+    private var cachedScrollTops = FloatArray(0)
+    private var cachedScrollSpaceW = 0f
 
     private data class PlacedPop(val i: Int, val word: NfWord, val wx: Float, val wy: Float, val tw: Float, val isAct: Boolean, val endOfRow: Boolean)
     private data class DriftItem(
@@ -94,8 +108,11 @@ internal class NetherAnimEasySpecial {
             NfColorMode.LASTWAVE, NfColorMode.ORIGINAL -> Triple(foreground, primary, secondary)
         }
 
+        val track = if (line.text.hasNonLatinScript()) 0f else -0.014f
         paint.typeface = playerTypeface
         glowPaint.typeface = playerTypeface
+        paint.letterSpacing = track
+        glowPaint.letterSpacing = track
         paint.textSkewX = 0f
         paint.textScaleX = 1f
 
@@ -149,22 +166,63 @@ internal class NetherAnimEasySpecial {
         return obstacles
     }
 
-    /** Scroll: critically damped spring (`k=7.5`), soft word sweep, `wordLift`, and persistent 3D Emojis! */
+    /** Scroll: Apple Music / NetherFlow optical 32% anchor, wrapped balanced lines, DoF blur & per-word soft bloom. */
     private fun renderScroll(
         canvas: Canvas, context: Context, w: Float, h: Float,
         lines: List<NfLine>, activeIdx: Int, posMs: Long, nowMs: Double, dt: Float, kick: Float,
         opts: NetherLyricsOptions, accent: Color, ink: Color,
     ) {
-        val anchorY = h * 0.36f
+        val anchorY = h * 0.32f
         val baseFs = min(w * 0.068f, 44f) * opts.wordSizeScale.coerceIn(0.8f, 1.25f)
-        val lineGap = baseFs * 2.15f
-        val targetY = activeIdx * lineGap
+        val maxColW = min(w * 0.84f, baseFs * 22f)
+        val rowLh = baseFs * 1.34f
+        val liftMul = opts.wordLift.factor
+
+        // Cache absolute wrapped layout for the whole song once per width/font change so `scrollY` never shifts across window edges.
+        val lineGap = baseFs * 0.90f
+        val scrollKey = ((lines.size.toLong() shl 48) xor
+            (lines.firstOrNull()?.text.hashCode().toLong() and 0xFFFFL shl 32) xor
+            (baseFs.toBits().toLong() and 0xFFFFL shl 16) xor
+            (maxColW.toInt().toLong() and 0xFFFFL) xor
+            paint.typeface.hashCode().toLong())
+        if (scrollKey != cachedScrollKey || cachedScrollTops.size != lines.size) {
+            paint.textSize = baseFs
+            val spaceW = paint.measureText(" ")
+            val rowsList = ArrayList<List<List<Int>>>(lines.size)
+            val widthsList = ArrayList<FloatArray>(lines.size)
+            val heights = FloatArray(lines.size)
+            val tops = FloatArray(lines.size)
+            var accY = 0f
+            for (idx in lines.indices) {
+                val ln = lines[idx]
+                paint.letterSpacing = if (ln.text.hasNonLatinScript()) 0f else -0.014f
+                val ws = FloatArray(ln.words.size) { wi -> paint.measureText(ln.words[wi].text) }
+                val rows = wrapScrollRows(ws, spaceW, maxColW)
+                rowsList.add(rows)
+                widthsList.add(ws)
+                val lh = max(1, rows.size) * rowLh
+                heights[idx] = lh
+                tops[idx] = accY
+                accY += lh + lineGap
+            }
+            cachedScrollRows = rowsList
+            cachedScrollWidths = widthsList
+            cachedScrollHeights = heights
+            cachedScrollTops = tops
+            cachedScrollSpaceW = spaceW
+            cachedScrollKey = scrollKey
+            scrollInit = false
+        }
+        val spaceW = cachedScrollSpaceW
+        val targetY = cachedScrollTops[activeIdx]
         if (!scrollInit || abs(activeIdx - lastScrollLineIdx) > 4) {
             scrollY = targetY
             scrollV = 0f
             scrollInit = true
         } else {
             val k = 7.5f
+            val far = h * 1.5f
+            scrollY = scrollY.coerceIn(targetY - far, targetY + far)
             val x = scrollY - targetY
             val e = exp(-k * dt)
             scrollY = targetY + (x + (scrollV + k * x) * dt) * e
@@ -172,79 +230,102 @@ internal class NetherAnimEasySpecial {
         }
         lastScrollLineIdx = activeIdx
 
-        val edgeZone = h * 0.18f
+        val edgeZone = h * 0.20f
         val activeWIdx = lines[activeIdx].activeWordIndex(posMs).coerceAtLeast(0)
-        val liftMul = opts.wordLift.factor
+        val windowStart = (activeIdx - 4).coerceAtLeast(0)
+        val windowEnd = (activeIdx + 5).coerceAtMost(lines.lastIndex)
 
-        for (offset in -4..5) {
-            val idx = activeIdx + offset
-            if (idx !in lines.indices) continue
+        for (idx in windowStart..windowEnd) {
+            val offset = idx - activeIdx
             if (offset < 0 && !opts.linesAround.showPrev) continue
             if (offset > 0 && !opts.linesAround.showNext) continue
             val ln = lines[idx]
-            val y = anchorY + (idx * lineGap - scrollY)
-            if (y < -lineGap || y > h + lineGap) continue
-            val topFade = c01(y / edgeZone).let { it * it * (3f - 2f * it) }
-            val botFade = c01((h - y) / edgeZone).let { it * it * (3f - 2f * it) }
+            val rows = cachedScrollRows[idx]
+            val ws = cachedScrollWidths[idx]
+            val lineH = cachedScrollHeights[idx]
+            val lineTopY = anchorY + (cachedScrollTops[idx] - scrollY)
+            if (lineTopY + lineH < -rowLh || lineTopY > h + rowLh) continue
+
+            val midY = lineTopY + lineH * 0.5f
+            val topFade = c01(midY / edgeZone).let { it * it * (3f - 2f * it) }
+            val botFade = c01((h - midY) / edgeZone).let { it * it * (3f - 2f * it) }
             val edgeAlpha = topFade * botFade
             if (edgeAlpha <= 0.02f) continue
 
             val isAct = idx == activeIdx
+            val dist = abs(offset)
             val baseAlpha = when {
                 isAct -> 1f
-                offset < 0 -> 0.30f
-                else -> (0.58f - (offset - 1) * 0.12f).coerceAtLeast(0.22f)
+                offset < 0 -> (0.36f - (dist - 1) * 0.08f).coerceAtLeast(0.18f)
+                else -> (0.56f - (dist - 1) * 0.14f).coerceAtLeast(0.18f)
             } * edgeAlpha
-            val fs = fitTextSize(ln.text, w * 0.86f, baseFs) * (if (isAct) 1.0f + kick * 0.025f else 0.94f)
+            val scaleFactor = if (isAct) 1.02f + kick * 0.016f else (0.95f - (dist - 1) * 0.025f).coerceAtLeast(0.90f)
+            val fs = baseFs * scaleFactor
+            val track = if (ln.text.hasNonLatinScript()) 0f else -0.014f
+            paint.letterSpacing = track
+            glowPaint.letterSpacing = track
             paint.textSize = fs
             glowPaint.textSize = fs
-            val baseY = y - (paint.descent() + paint.ascent()) * 0.5f
+            val rowSpace = spaceW * scaleFactor
+            val scrollBlur = when {
+                isAct -> null
+                dist == 1 -> scrollBlur1
+                dist == 2 -> scrollBlur2
+                else -> scrollBlur3
+            }
 
             if (isAct) {
-                if (opts.glowLevel > 0.05f) {
-                    glowPaint.maskFilter = BlurMaskFilter(max(4f, 18f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                    glowPaint.color = accent.toArgbWithAlpha(0.58f * opts.glowLevel * edgeAlpha)
-                    canvas.drawText(ln.text, w * 0.5f, baseY, glowPaint)
-                    glowPaint.maskFilter = null
-                }
-                val space = paint.measureText(" ")
-                val totalW = ln.words.sumOf { paint.measureText(it.text).toDouble() }.toFloat() + space * (ln.words.size - 1)
-                var x = w * 0.5f - totalW * 0.5f
                 val softPx = max(8f, fs * 0.18f * opts.sweepEdgeSoftness)
                 val wordRects = ArrayList<RectF>(ln.words.size)
                 val anchors = ArrayList<NetherEmojiEngine.WordAnchor>(3)
-                for (wi in ln.words.indices) {
-                    val word = ln.words[wi]
-                    val tw = paint.measureText(word.text)
-                    val wx = x + tw * 0.5f
-                    val p = ln.progressAt(posMs, wi)
-                    val wLift = if (wi == activeWIdx && p > 0f && p < 1f) -fs * 0.06f * liftMul else 0f
-                    val wr = RectF(x, y - fs * 0.56f + wLift, x + tw, y + fs * 0.52f + wLift)
-                    wordRects.add(wr)
-                    if (word.emojiCode != null) {
-                        anchors.add(NetherEmojiEngine.WordAnchor(wi, word.emojiCode, word.startMs, wr, wi == ln.words.lastIndex))
+                var ry = lineTopY + rowLh * 0.5f
+                for (row in rows) {
+                    val rowW = row.sumOf { (ws[it] * scaleFactor).toDouble() }.toFloat() + rowSpace * max(0, row.size - 1)
+                    var x = w * 0.5f - rowW * 0.5f
+                    val baseY = ry - (paint.descent() + paint.ascent()) * 0.5f
+                    for (wi in row) {
+                        val word = ln.words[wi]
+                        val tw = ws[wi] * scaleFactor
+                        val wx = x + tw * 0.5f
+                        val p = ln.progressAt(posMs, wi)
+                        val wLift = if (wi == activeWIdx && p > 0f && p < 1f) -fs * 0.05f * liftMul else 0f
+                        val wr = RectF(x, ry - fs * 0.56f + wLift, x + tw, ry + fs * 0.52f + wLift)
+                        wordRects.add(wr)
+                        if (word.emojiCode != null) {
+                            anchors.add(NetherEmojiEngine.WordAnchor(wi, word.emojiCode, word.startMs, wr, wi == ln.words.lastIndex))
+                        }
+                        // Soft per-word bloom only on active/sung syllables — no full-line neon glare.
+                        if (p > 0.02f && opts.glowLevel > 0.05f) {
+                            val bloomStrength = (0.15f + 0.85f * p) * opts.glowLevel * edgeAlpha
+                            val rad = max(3f, fs * 0.24f * opts.glowLevel).coerceAtMost(20f)
+                            glowPaint.maskFilter = BlurMaskFilter(rad, BlurMaskFilter.Blur.NORMAL)
+                            glowPaint.color = mixColor(ink, accent, 0.35f).toArgbWithAlpha(0.28f * bloomStrength)
+                            canvas.drawText(word.text, wx, baseY + wLift, glowPaint)
+                            glowPaint.maskFilter = null
+                        }
+                        when {
+                            p >= 1f -> {
+                                paint.color = ink.toArgbWithAlpha(edgeAlpha)
+                                canvas.drawText(word.text, wx, baseY, paint)
+                            }
+                            p <= 0f -> {
+                                paint.color = ink.toArgbWithAlpha(opts.upcomingWordAlpha * edgeAlpha)
+                                canvas.drawText(word.text, wx, baseY, paint)
+                            }
+                            else -> {
+                                val cutX = x + p * (tw + softPx) - softPx * 0.5f
+                                paint.shader = LinearGradient(
+                                    cutX - softPx * 0.5f, baseY + wLift, cutX + softPx * 0.5f, baseY + wLift,
+                                    intArrayOf(ink.toArgbWithAlpha(edgeAlpha), ink.toArgbWithAlpha(opts.upcomingWordAlpha * edgeAlpha)),
+                                    null, Shader.TileMode.CLAMP,
+                                )
+                                canvas.drawText(word.text, wx, baseY + wLift, paint)
+                                paint.shader = null
+                            }
+                        }
+                        x += tw + rowSpace
                     }
-                    when {
-                        p >= 1f -> {
-                            paint.color = ink.toArgbWithAlpha(edgeAlpha)
-                            canvas.drawText(word.text, wx, baseY, paint)
-                        }
-                        p <= 0f -> {
-                            paint.color = ink.toArgbWithAlpha(opts.upcomingWordAlpha * edgeAlpha)
-                            canvas.drawText(word.text, wx, baseY, paint)
-                        }
-                        else -> {
-                            val cutX = x + p * (tw + softPx) - softPx * 0.5f
-                            paint.shader = LinearGradient(
-                                cutX - softPx * 0.5f, baseY + wLift, cutX + softPx * 0.5f, baseY + wLift,
-                                intArrayOf(ink.toArgbWithAlpha(edgeAlpha), ink.toArgbWithAlpha(opts.upcomingWordAlpha * edgeAlpha)),
-                                null, Shader.TileMode.CLAMP,
-                            )
-                            canvas.drawText(word.text, wx, baseY + wLift, paint)
-                            paint.shader = null
-                        }
-                    }
-                    x += tw + space
+                    ry += rowLh
                 }
                 NetherEmojiEngine.drawWordAnchoredReactions(
                     canvas = canvas,
@@ -253,7 +334,7 @@ internal class NetherAnimEasySpecial {
                     posMs = posMs,
                     nowMs = nowMs,
                     kick = kick,
-                    sizePx = (fs * 1.18f).coerceIn(42f, 92f),
+                    sizePx = (fs * 1.15f).coerceIn(42f, 92f),
                     stageWidth = w,
                     stageHeight = h,
                     opts = opts,
@@ -261,8 +342,16 @@ internal class NetherAnimEasySpecial {
                     alpha = edgeAlpha,
                 )
             } else {
-                paint.color = (if (offset > 0) mixColor(ink, accent, 0.32f) else ink).toArgbWithAlpha(baseAlpha)
-                canvas.drawText(ln.text, w * 0.5f, baseY, paint)
+                paint.color = (if (offset > 0) mixColor(ink, accent, 0.24f) else ink).toArgbWithAlpha(baseAlpha)
+                paint.maskFilter = scrollBlur
+                var ry = lineTopY + rowLh * 0.5f
+                for (row in rows) {
+                    val rowText = row.joinToString(" ") { ln.words[it].text }
+                    val baseY = ry - (paint.descent() + paint.ascent()) * 0.5f
+                    canvas.drawText(rowText, w * 0.5f, baseY, paint)
+                    ry += rowLh
+                }
+                paint.maskFilter = null
             }
         }
     }
@@ -344,8 +433,8 @@ internal class NetherAnimEasySpecial {
                     canvas.translate(wx, cy + wLift)
                     canvas.scale(pop, pop)
                     if (opts.glowLevel > 0.05f) {
-                        glowPaint.maskFilter = BlurMaskFilter(max(4f, 16f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                        glowPaint.color = accent.toArgbWithAlpha(0.50f * opts.glowLevel * edgeFade)
+                        glowPaint.maskFilter = BlurMaskFilter(max(4f, 14f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
+                        glowPaint.color = accent.toArgbWithAlpha(0.34f * opts.glowLevel * edgeFade)
                         rect.set(-tw * 0.5f - 18f, -fs * 0.62f, tw * 0.5f + 18f, fs * 0.56f)
                         canvas.drawRoundRect(rect, 18f, 18f, glowPaint)
                         glowPaint.maskFilter = null
@@ -446,8 +535,8 @@ internal class NetherAnimEasySpecial {
             canvas.scale(sc, sc)
             if (isAct) {
                 if (opts.glowLevel > 0.05f) {
-                    glowPaint.maskFilter = BlurMaskFilter(max(4f, 18f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                    glowPaint.color = accent.toArgbWithAlpha(0.55f * opts.glowLevel)
+                    glowPaint.maskFilter = BlurMaskFilter(max(4f, 14f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
+                    glowPaint.color = accent.toArgbWithAlpha(0.36f * opts.glowLevel)
                     rect.set(-tw * 0.5f - 16f, -fs * 0.62f, tw * 0.5f + 16f, fs * 0.56f)
                     canvas.drawRoundRect(rect, 18f, 18f, glowPaint)
                     glowPaint.maskFilter = null
@@ -554,8 +643,8 @@ internal class NetherAnimEasySpecial {
             canvas.scale(it.sc, it.sc)
             if (it.isAct) {
                 if (opts.glowLevel > 0.05f) {
-                    glowPaint.maskFilter = BlurMaskFilter(max(4f, 16f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                    glowPaint.color = accent.toArgbWithAlpha(0.52f * opts.glowLevel * it.alpha)
+                    glowPaint.maskFilter = BlurMaskFilter(max(4f, 14f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
+                    glowPaint.color = accent.toArgbWithAlpha(0.34f * opts.glowLevel * it.alpha)
                     rect.set(-it.tw * 0.5f - 16f, -fs * 0.58f, it.tw * 0.5f + 16f, fs * 0.52f)
                     canvas.drawRoundRect(rect, 14f, 14f, glowPaint)
                     glowPaint.maskFilter = null
@@ -670,8 +759,8 @@ internal class NetherAnimEasySpecial {
                     val tileLeft = if (posMs < endMs) leftB else rightB - span
                     rect.set(tileLeft, -fs * 0.54f, tileLeft + span, fs * 0.48f)
                     if (opts.glowLevel > 0.05f) {
-                        glowPaint.maskFilter = BlurMaskFilter(max(4f, 14f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
-                        glowPaint.color = accent.toArgbWithAlpha(0.45f * opts.glowLevel * tileGrow)
+                        glowPaint.maskFilter = BlurMaskFilter(max(4f, 12f * opts.glowLevel), BlurMaskFilter.Blur.NORMAL)
+                        glowPaint.color = accent.toArgbWithAlpha(0.32f * opts.glowLevel * tileGrow)
                         canvas.drawRoundRect(rect, 10f, 10f, glowPaint)
                         glowPaint.maskFilter = null
                     }
@@ -741,6 +830,33 @@ internal class NetherAnimEasySpecial {
     }
 
     companion object {
+        /**
+         * Wraps word indices into comfortable multi-line rows capped at [maxWidth]
+         * so long lines wrap cleanly like Apple Music / NetherFlow `scroll.rs` instead
+         * of shrinking onto one tiny horizontal line.
+         */
+        internal fun wrapScrollRows(
+            wordWidths: FloatArray,
+            spaceWidth: Float,
+            maxWidth: Float,
+        ): List<List<Int>> {
+            if (wordWidths.isEmpty()) return listOf(emptyList())
+            val rows = ArrayList<MutableList<Int>>()
+            rows.add(mutableListOf())
+            var x = 0f
+            for (i in wordWidths.indices) {
+                val tw = wordWidths[i]
+                if (x > 0f && x + tw > maxWidth) {
+                    rows.add(mutableListOf(i))
+                    x = tw + spaceWidth
+                } else {
+                    rows.last().add(i)
+                    x += tw + spaceWidth
+                }
+            }
+            return rows
+        }
+
         /**
          * Dynamic poster-brick packing matching NetherFlow `easy.rs:488-498`:
          * pairs short words together (`<= 9` chars, or `12` in long lines) and keeps long words solo.

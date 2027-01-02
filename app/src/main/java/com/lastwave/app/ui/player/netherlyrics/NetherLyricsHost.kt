@@ -5,8 +5,8 @@
 package com.lastwave.app.ui.player.netherlyrics
 
 import android.graphics.Bitmap
-import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -52,7 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -75,6 +75,12 @@ import com.lastwave.app.ui.common.ExpressiveMotion
 import com.lastwave.app.ui.player.LocalCanvasMotionSource
 import com.lastwave.app.ui.player.LocalPlayerForeground
 import com.lastwave.app.ui.player.LyricsStyle
+import com.lastwave.app.ui.player.hasNonLatinScript
+import com.lastwave.app.ui.player.lyricsFadingEdge
+import com.lastwave.app.ui.theme.LocalAppFont
+import com.lastwave.app.ui.theme.LocalUseBoldFont
+import com.lastwave.app.ui.theme.liquidGlassContainerColor
+import com.lastwave.app.ui.theme.lyricsLeadFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -143,7 +149,14 @@ internal fun NetherLyricsHost(
     val animEasyRenderer = remember { NetherAnimEasySpecial() }
     val animShapesRenderer = remember { NetherAnimShapes() }
     val shaderBackdrop = remember { NetherShaderBackdrop() }
-    val playerTypeface = remember { Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+    val appFont = LocalAppFont.current
+    val boldFont = LocalUseBoldFont.current
+    val playerTypeface = remember(context, appFont, boldFont) {
+        NetherFonts.resolvePlayerTypeface(context, appFont, boldFont)
+    }
+    val browseFontFamily = remember(appFont, boldFont) {
+        lyricsLeadFontFamily(boldFont, appFont)
+    }
 
     // Interactive native-LastWave controls state.
     var browseOpen by remember { mutableStateOf(false) }
@@ -177,7 +190,7 @@ internal fun NetherLyricsHost(
     }
     LaunchedEffect(browseOpen) {
         if (browseOpen && nfLines.isNotEmpty()) {
-            listState.scrollToItem((activeLineIdx - 2).coerceAtLeast(0))
+            listState.animateScrollToItem((activeLineIdx - 2).coerceAtLeast(0))
         }
     }
 
@@ -301,6 +314,7 @@ internal fun NetherLyricsHost(
             val _frame = beatState.frameTick.longValue
             val _emojiDecoded = NetherEmojiEngine.decodedVersion.value
             val posMs = currentPositionMs()
+            val visualPosMs = posMs + LYRIC_PRECUE_LEAD_MS
             val nowMs = beatState.timeSec * 1000.0
             val kick = beatState.kick
             val w = size.width
@@ -336,7 +350,7 @@ internal fun NetherLyricsHost(
                         width = w,
                         height = h,
                         lines = nfLines,
-                        posMs = posMs,
+                        posMs = visualPosMs,
                         nowMs = nowMs,
                         kickRaw = kick,
                         selectedLookKey = style.nfKey,
@@ -348,7 +362,7 @@ internal fun NetherLyricsHost(
                         playerTypeface = playerTypeface,
                     )
                 } else if (style.isNetherAnim) {
-                    val activeIdx = findActiveNfLineIndex(nfLines, posMs).coerceAtLeast(0)
+                    val activeIdx = findActiveNfLineIndex(nfLines, visualPosMs).coerceAtLeast(0)
                     val handledEasy = animEasyRenderer.render(
                         canvas = native,
                         context = context,
@@ -357,7 +371,7 @@ internal fun NetherLyricsHost(
                         height = h,
                         lines = nfLines,
                         activeIdx = activeIdx,
-                        posMs = posMs,
+                        posMs = visualPosMs,
                         nowMs = nowMs,
                         kick = kick * options.kickIntensity,
                         opts = options,
@@ -375,7 +389,7 @@ internal fun NetherLyricsHost(
                             height = h,
                             lines = nfLines,
                             activeIdx = activeIdx,
-                            posMs = posMs,
+                            posMs = visualPosMs,
                             nowMs = nowMs,
                             kick = kick * options.kickIntensity,
                             opts = options,
@@ -460,33 +474,60 @@ internal fun NetherLyricsHost(
                         indication = null,
                     ) { browseOpen = false },
             ) {
+                val blurDist2 = remember {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) BlurEffect(1.6f, 1.6f) else null
+                }
+                val blurDist3 = remember {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) BlurEffect(3.0f, 3.0f) else null
+                }
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 72.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .lyricsFadingEdge(topFadeDp = 36.dp, bottomFadeDp = 104.dp),
                 ) {
                     itemsIndexed(nfLines, key = { idx, it -> "${it.sourceIndex}_$idx" }) { idx, ln ->
                         val isAct = idx == activeLineIdx
                         val dist = abs(idx - activeLineIdx)
                         val rowAlpha = when {
                             isAct -> 1f
-                            dist == 1 -> 0.72f
-                            dist == 2 -> 0.50f
-                            else -> 0.36f
+                            dist == 1 -> 0.64f
+                            dist == 2 -> 0.44f
+                            else -> 0.30f
                         }
+                        val rowScale = when {
+                            isAct -> 1.02f
+                            dist == 1 -> 0.96f
+                            else -> 0.92f
+                        }
+                        val rowEffect = when {
+                            isAct || dist <= 1 -> null
+                            dist == 2 -> blurDist2
+                            else -> blurDist3
+                        }
+                        val rowFontSize = if (isAct) 24.sp else 21.sp
+                        val rowFont = if (ln.text.hasNonLatinScript()) androidx.compose.ui.text.font.FontFamily.Default else browseFontFamily
                         Text(
                             text = ln.text,
                             style = MaterialTheme.typography.headlineSmall.copy(
-                                fontWeight = if (isAct) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                fontSize = if (isAct) 24.sp else 20.sp,
-                                lineHeight = if (isAct) 30.sp else 26.sp,
+                                fontFamily = rowFont,
+                                fontWeight = if (isAct) FontWeight.Bold else FontWeight.SemiBold,
+                                fontSize = rowFontSize,
+                                lineHeight = (rowFontSize.value * 1.34f).sp,
+                                letterSpacing = if (ln.text.hasNonLatinScript()) 0.sp else (-0.014f * rowFontSize.value).sp,
                             ),
-                            color = if (isAct) shaderA else foreground,
+                            color = if (isAct) foreground else foreground.copy(alpha = 0.92f),
                             textAlign = TextAlign.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .alpha(rowAlpha)
+                                .graphicsLayer {
+                                    alpha = rowAlpha
+                                    scaleX = rowScale
+                                    scaleY = rowScale
+                                    renderEffect = rowEffect
+                                }
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSeek(ln.startMs)
@@ -496,11 +537,11 @@ internal fun NetherLyricsHost(
                         )
                     }
                 }
-                // Compact floating return-to-live chip using LastWave's expressive pill language.
+                // Compact floating return-to-live chip using LastWave's expressive glass pill language.
                 Surface(
                     onClick = { browseOpen = false },
                     shape = CircleShape,
-                    color = shaderA.copy(alpha = 0.24f),
+                    color = liquidGlassContainerColor(shaderA.copy(alpha = 0.22f)),
                     contentColor = foreground,
                     modifier = Modifier
                         .align(Alignment.TopCenter)

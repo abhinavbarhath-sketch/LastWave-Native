@@ -174,8 +174,10 @@ internal fun KaraokeFillText(
     }
     val baseStyle = remember(fillStyle, themeSpec) {
         if (themeSpec?.inactiveTextDropShadow == true) {
-            fillStyle.copy(shadow = Shadow(Color.Black.copy(alpha = 0.15f), Offset(0f, 3f), 5f))
-        } else fillStyle
+            fillStyle.copy(shadow = Shadow(Color.Black.copy(alpha = 0.16f), Offset(0f, 2f), 5f))
+        } else {
+            fillStyle.copy(shadow = Shadow(Color.Black.copy(alpha = 0.20f), Offset(0f, 1.5f), 4f))
+        }
     }
     var layout by remember(vocal, fillStyle) { mutableStateOf<TextLayoutResult?>(null) }
     val wave = remember(vocal, layout, themeSpec, completionMs, motionScale) {
@@ -200,12 +202,12 @@ internal fun KaraokeFillText(
             // Wave halos share the highlight fill so every sung letter stays lit until the line fades.
             if (outerGlow) {
                 LyricLetterGlow(vocal, wave, currentPositionMs, fillStyle, textAlign, glowColor,
-                    outerRadius, (if (persistentGlow) 0.58f else LYRIC_GLOW_ALPHA) * emphasis, drawActivation, persistentGlow)
+                    outerRadius, (if (persistentGlow) 0.34f else LYRIC_GLOW_ALPHA) * emphasis, drawActivation, persistentGlow)
             }
             if (innerGlow) {
-                val radius = with(density) { ((themeSpec?.wordGlowRadiusPx ?: (12f * 1.1f)) * 0.28f).toDp() }
+                val radius = with(density) { ((themeSpec?.wordGlowRadiusPx ?: (11f * 1.0f)) * 0.26f).toDp() }
                 LyricLetterGlow(vocal, wave, currentPositionMs, fillStyle, textAlign, glowColor,
-                    radius, (themeSpec?.activeWordGlowAlpha ?: 0.74f) * emphasis, drawActivation, persistentGlow)
+                    radius, (themeSpec?.activeWordGlowAlpha ?: 0.46f) * emphasis, drawActivation, persistentGlow)
             }
         }
         Text(

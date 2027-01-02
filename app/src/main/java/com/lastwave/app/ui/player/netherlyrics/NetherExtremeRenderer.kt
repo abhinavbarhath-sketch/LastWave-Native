@@ -699,7 +699,7 @@ internal class NetherExtremeRenderer {
         glowPaint.textSize = lw.fontSize
         val useDropShadow = ground == NfGround.CLEAR && spec.key !in NO_SHADOW_KEYS && spec.key != "focus"
         if (useDropShadow) {
-            fillPaint.setShadowLayer(10f, 0f, 3f, AndroidColor.argb(155, 0, 0, 0))
+            fillPaint.setShadowLayer(8f, 0f, 2f, AndroidColor.argb(115, 0, 0, 0))
         } else {
             fillPaint.clearShadowLayer()
         }
@@ -1212,16 +1212,16 @@ internal class NetherExtremeRenderer {
         // Dual-pass outer neon/atmospheric bloom (tight halo + wide glow) matching `extreme.wgsl`.
         if (opts.glowLevel > 0.05f && (spec.glow > 0f || isLatest) && alpha > 0.16f) {
             val gStrength = max(0.35f, spec.glow)
-            val wideRad = (gStrength * 22f * opts.glowLevel * (0.85f + kick * 0.50f)).coerceIn(3f, 42f)
+            val wideRad = (gStrength * 19f * opts.glowLevel * (0.85f + kick * 0.42f)).coerceIn(3f, 34f)
             glowPaint.maskFilter = BlurMaskFilter(wideRad, BlurMaskFilter.Blur.NORMAL)
             glowPaint.color = (if (spec.material == NfMaterial.NEON) lineCol else cols.echo)
-                .toArgbWithAlpha(min(0.88f, 0.58f * opts.glowLevel * gStrength) * alpha)
+                .toArgbWithAlpha(min(0.65f, 0.40f * opts.glowLevel * gStrength) * alpha)
             canvas.drawText(displayText, 0f, baseOffsetY, glowPaint)
 
-            val tightRad = (gStrength * 7f * opts.glowLevel * (0.9f + kick * 0.35f)).coerceIn(2f, 16f)
+            val tightRad = (gStrength * 6f * opts.glowLevel * (0.9f + kick * 0.30f)).coerceIn(2f, 14f)
             glowPaint.maskFilter = BlurMaskFilter(tightRad, BlurMaskFilter.Blur.NORMAL)
             glowPaint.color = mixColor(if (spec.material == NfMaterial.NEON) lineCol else cols.echo, Color.White, 0.45f)
-                .toArgbWithAlpha(min(0.75f, 0.42f * opts.glowLevel * gStrength) * alpha)
+                .toArgbWithAlpha(min(0.55f, 0.28f * opts.glowLevel * gStrength) * alpha)
             canvas.drawText(displayText, 0f, baseOffsetY, glowPaint)
             glowPaint.maskFilter = null
         }
