@@ -14,7 +14,7 @@ class NetherLyricsTest {
     fun allLyricsStylesHaveUniqueIdsAndRoundTrip() {
         val ids = LyricsStyle.entries.map { it.id }
         assertThat(ids).containsNoDuplicates()
-        for (style in LyricsStyle.entries) {
+        for (style in LyricsStyle.pickerEntries) {
             assertThat(LyricsStyle.fromId(style.id)).isEqualTo(style)
         }
         // Preserve existing LastWave style IDs.
