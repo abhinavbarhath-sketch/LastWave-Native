@@ -5,6 +5,7 @@ import com.lastwave.app.data.lyrics.LyricLine
 import com.lastwave.app.data.lyrics.LyricSyllable
 import com.lastwave.app.ui.player.LyricsStyle
 import com.lastwave.app.ui.player.LyricsStyleCategory
+import com.lastwave.app.ui.player.toThemeSpec
 import org.junit.Test
 import java.io.File
 
@@ -256,7 +257,8 @@ class NetherLyricsTest {
         val halo = LyricsStyle.HALO.toThemeSpec()
         assertThat(wave.lineHeightMultiplier).isAtLeast(1.30f)
         assertThat(wave.blurFutureLines).isTrue()
-        assertThat(wave.scrollAnchorFraction).isWithin(0.04f).of(0.32f)
+        assertThat(wave.scrollAnchorFraction).isNotNull()
+        assertThat(wave.scrollAnchorFraction!!).isWithin(0.04f).of(0.32f)
         assertThat(flow.inactiveScaleFalloff.last()).isAtLeast(0.76f)
         assertThat(halo.previousLineAlpha).isGreaterThan(0.15f)
     }
