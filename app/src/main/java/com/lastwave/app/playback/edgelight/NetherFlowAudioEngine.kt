@@ -54,6 +54,36 @@ object NetherFlowAudioEngine {
     private const val MIN_FEED_INTERVAL_NS = 22_000_000L // ~45 Hz cap; UI smooths to 60–120 Hz
     private const val MIN_BEAT_INTERVAL_MS = 220.0
     private const val MAX_PENDING_FRAMES = 256
+    private const val MAX_LEAD_MS = 4_000L
+
+    /** Keeps NaN/Infinity out of FFT & AGC state (Kotlin's `Float.NaN.coerceIn` returns NaN). */
+    private fun sanitizeFinite(v: Float, lo: Float, hi: Float): Float =
+        if (v.isFinite()) v.coerceIn(lo, hi) else 0f
+
+    /**
+     * Computes real audible lead time for a PCM buffer entering the sink:
+     * `(presentationTimeUs - positionUs) / playbackSpeed`, bounded by the AudioTrack depth.
+     * Replaces passing raw `getAudioTrackBufferSizeUs() / 1000L`, which is the ring capacity
+     * (often 1–2.7 s too late) and `C.TIME_UNSET` on direct/USB outputs.
+     */
+    internal fun computeLeadMs(
+        presentationTimeUs: Long,
+        positionUs: Long,
+        playbackSpeed: Float,
+        bufferDepthUs: Long,
+    ): Long {
+        if (presentationTimeUs == C.TIME_UNSET || positionUs == Long.MIN_VALUE) return 0L
+        val speed = if (playbackSpeed.isFinite() && playbackSpeed > 0.05f) playbackSpeed else 1f
+        val deltaUs = presentationTimeUs - positionUs
+        if (deltaUs <= 0L) return 0L
+        val ceilingMs = if (bufferDepthUs != C.TIME_UNSET && bufferDepthUs > 0L) {
+            (bufferDepthUs / 1000L).coerceIn(250L, MAX_LEAD_MS)
+        } else {
+            2_000L
+        }
+        val leadMs = (deltaUs / (1000.0 * speed)).toLong()
+        return leadMs.coerceIn(0L, ceilingMs)
+    }
 
     // Precomputed Hanning window & bit-reversal lookup for 1024-pt FFT.
     private val window = FloatArray(FFT_SIZE) { i ->
@@ -122,18 +152,32 @@ object NetherFlowAudioEngine {
     private var ringTail = 0
     private var ringCount = 0
 
+    // Rolling mono PCM history so codecs emitting small chunks (e.g. 256 frames) still feed a
+    // full continuous 1024-sample FFT window instead of zero-padded smeared bins.
+    private val pcmRing = FloatArray(FFT_SIZE)
+    private var pcmWritePos = 0
+    private var pcmFilled = 0
+    private var pcmSampleRate = 0
+
+    // Monotonic counter bumped on flush() (seek / track switch) so each UI consumer resets its
+    // transient beat-detector averages without waiting for them to drift down.
+    @Volatile
+    private var flushGeneration: Long = 0L
+
     // Latest spectrum held until replaced so steady playback never flashes zeros between buffers.
     private val liveSpectrum = FloatArray(HALF_FFT)
     private var liveSampleRate = 48_000
     private var hasLiveSpectrum = false
 
-    // UI-thread hearing state (single consumer inside EdgeLightingController / Preview).
+    // UI-thread hearing state (single consumer inside EdgeLightingController / Preview / Spectrum).
     internal class HearingState {
         val bands = FloatArray(BAND_COUNT)
         val slow = FloatArray(BAND_COUNT)
         val mean = FloatArray(BAND_COUNT)
         val peak = FloatArray(BAND_COUNT)
         val avg = FloatArray(111)
+        val rawSpectrum = FloatArray(HALF_FFT)
+        var lastFlushGen: Long = 0L
         var flux = 0f
         var dev = 0f
         var lastBeatMs = 0.0
@@ -148,12 +192,24 @@ object NetherFlowAudioEngine {
             mean.fill(0f)
             peak.fill(0f)
             avg.fill(0f)
+            rawSpectrum.fill(0f)
             flux = 0f
             dev = 0f
             kickEnv = 0f
             lastBeatMs = 0.0
             prevBeatMs = 0.0
             simPulseTimer = 0f
+        }
+
+        fun resetDetectorOnFlush() {
+            mean.fill(0f)
+            peak.fill(0f)
+            avg.fill(0f)
+            flux = 0f
+            dev = 0f
+            kickEnv = 0f
+            lastBeatMs = 0.0
+            prevBeatMs = 0.0
         }
     }
 
@@ -172,18 +228,27 @@ object NetherFlowAudioEngine {
             ringCount = 0
             hasLiveSpectrum = false
             liveSpectrum.fill(0f)
+            pcmRing.fill(0f)
+            pcmWritePos = 0
+            pcmFilled = 0
+            pcmSampleRate = 0
             lastFeedNs = 0L
+            flushGeneration++
         }
     }
 
+    /** Current flush epoch; exposed for regression verification. */
+    internal fun currentFlushGeneration(): Long = flushGeneration
+
     /**
      * Read-only PCM tap invoked from `NativeProcessingAudioSink` (before EQ, on a duplicate buffer).
-     * Schedules the computed spectrum `bufferLeadMs` ahead so corner light pulses land on the audible beat.
+     * Schedules the computed spectrum `bufferLeadMs` ahead so visuals land on the audible beat.
      */
     fun feed(buffer: ByteBuffer, format: Format?, bufferLeadMs: Long) {
         if (!isActive || format == null || !buffer.hasRemaining()) return
         val nowNs = System.nanoTime()
-        if (nowNs - lastFeedNs < MIN_FEED_INTERVAL_NS) return
+        val prevNs = lastFeedNs
+        if (prevNs != 0L && nowNs - prevNs < MIN_FEED_INTERVAL_NS) return
         val channels = format.channelCount.coerceAtLeast(1)
         val enc = format.pcmEncoding
         val bytesPerSample = when (enc) {
@@ -196,21 +261,33 @@ object NetherFlowAudioEngine {
         val bytesPerFrame = bytesPerSample * channels
         val dup = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val totalFrames = dup.remaining() / bytesPerFrame
-        if (totalFrames < 64) return
+        if (totalFrames < 32) return
         lastFeedNs = nowNs
 
         val re = realBuf.get() ?: return
         val im = imagBuf.get() ?: return
         val startPos = dup.position()
-        val copyCount = min(totalFrames, FFT_SIZE)
-        for (i in 0 until FFT_SIZE) {
-            val sample = if (i < copyCount) {
-                val frameOffset = startPos + i * bytesPerFrame
+        val sr = format.sampleRate.coerceIn(8_000, 192_000)
+
+        // Append up to FFT_SIZE most recent frames into the rolling mono PCM window so short
+        // codec chunks never get smeared by 75% zero padding.
+        val takeFrames = min(totalFrames, FFT_SIZE)
+        val skipFrames = totalFrames - takeFrames
+        var filledLocal: Int
+        synchronized(lock) {
+            if (pcmSampleRate != sr) {
+                pcmRing.fill(0f)
+                pcmWritePos = 0
+                pcmFilled = 0
+                pcmSampleRate = sr
+            }
+            for (i in 0 until takeFrames) {
+                val frameOffset = startPos + (skipFrames + i) * bytesPerFrame
                 var sum = 0f
                 for (ch in 0 until channels) {
                     val pos = frameOffset + ch * bytesPerSample
                     sum += when (enc) {
-                        C.ENCODING_PCM_FLOAT -> dup.getFloat(pos)
+                        C.ENCODING_PCM_FLOAT -> sanitizeFinite(dup.getFloat(pos), -4f, 4f)
                         C.ENCODING_PCM_16BIT -> dup.getShort(pos) / 32768f
                         C.ENCODING_PCM_32BIT -> dup.getInt(pos) / 2147483648f
                         C.ENCODING_PCM_24BIT -> {
@@ -223,17 +300,32 @@ object NetherFlowAudioEngine {
                         else -> 0f
                     }
                 }
-                sum / channels
-            } else 0f
-            re[i] = sample * window[i]
-            im[i] = 0f
+                pcmRing[pcmWritePos] = sanitizeFinite(sum / channels, -4f, 4f)
+                pcmWritePos = (pcmWritePos + 1) % FFT_SIZE
+                if (pcmFilled < FFT_SIZE) pcmFilled++
+            }
+            filledLocal = pcmFilled
+            // Unwrap ring oldest → newest, remove DC offset (stops Hanning DC leakage into bin 1
+            // sub-bass), and apply Hanning window.
+            val readStart = (pcmWritePos - FFT_SIZE + FFT_SIZE) % FFT_SIZE
+            val zeroHead = FFT_SIZE - filledLocal
+            var dcSum = 0f
+            for (i in zeroHead until FFT_SIZE) {
+                dcSum += pcmRing[(readStart + i) % FFT_SIZE]
+            }
+            val dcMean = if (filledLocal > 0) dcSum / filledLocal else 0f
+            for (i in 0 until FFT_SIZE) {
+                val sample = if (i < zeroHead) 0f else (pcmRing[(readStart + i) % FFT_SIZE] - dcMean)
+                re[i] = sample * window[i]
+                im[i] = 0f
+            }
         }
+        if (filledLocal < 64) return
 
         fft1024(re, im)
 
-        val norm = 1f / (FFT_SIZE * 0.20f)
-        val dueMs = SystemClock.uptimeMillis() + bufferLeadMs.coerceIn(0L, 4_000L)
-        val sr = format.sampleRate.coerceIn(8_000, 192_000)
+        val norm = 1f / (FFT_SIZE * 0.22f)
+        val dueMs = SystemClock.uptimeMillis() + bufferLeadMs.coerceIn(0L, MAX_LEAD_MS)
         synchronized(lock) {
             if (ringCount == MAX_PENDING_FRAMES) {
                 // Drop oldest frame if consumer stalled (e.g., screen off).
@@ -243,7 +335,7 @@ object NetherFlowAudioEngine {
             val dst = pendingSpectra[ringTail]
             for (k in 0 until HALF_FFT) {
                 val mag = sqrt(re[k] * re[k] + im[k] * im[k]) * norm
-                dst[k] = mag.coerceIn(0f, 1f)
+                dst[k] = sanitizeFinite(mag, 0f, 1f)
             }
             pendingDueMs[ringTail] = dueMs
             pendingSampleRate[ringTail] = sr
@@ -271,8 +363,13 @@ object NetherFlowAudioEngine {
         out.timeSec = state.clockSec
         out.beatFired = false
 
-        var activeLive: FloatArray? = null
+        var hasActiveLive = false
         var sampleRate = liveSampleRate
+        val flushGen = flushGeneration
+        if (state.lastFlushGen != flushGen) {
+            state.lastFlushGen = flushGen
+            state.resetDetectorOnFlush()
+        }
         if (isPlaying) {
             val uptime = SystemClock.uptimeMillis()
             synchronized(lock) {
@@ -284,19 +381,23 @@ object NetherFlowAudioEngine {
                     ringCount--
                 }
                 if (hasLiveSpectrum) {
-                    activeLive = liveSpectrum
+                    // Snapshot into consumer-local buffer under lock so audio/other UI consumers
+                    // can never tear the array mid-read.
+                    System.arraycopy(liveSpectrum, 0, state.rawSpectrum, 0, HALF_FFT)
                     sampleRate = liveSampleRate
+                    hasActiveLive = true
                 }
             }
         }
 
-        if (activeLive != null) {
-            val f = activeLive
+        if (hasActiveLive) {
+            val f = state.rawSpectrum
             val binHz = (sampleRate * 0.5f) / HALF_FFT
             for (k in 0 until BAND_COUNT) {
-                val lo = (bandHz(k) / binHz).coerceIn(0f, (HALF_FFT - 2).toFloat())
+                // Start at bin 1.0 to reject DC offset energy leaking into the lowest sub-bass bars.
+                val lo = (bandHz(k) / binHz).coerceIn(1f, (HALF_FFT - 2).toFloat())
                 val hi = (bandHz(k + 1) / binHz).coerceIn(lo + 0.01f, (HALF_FFT - 1).toFloat())
-                val raw = if (hi - lo < 1f) {
+                val rawUnclamped = if (hi - lo < 1f) {
                     val i = floor(lo).toInt()
                     val fr = lo - i
                     f[i] * (1f - fr) + f[i + 1] * fr
@@ -309,13 +410,14 @@ object NetherFlowAudioEngine {
                     }
                     peakVal
                 }
+                val raw = sanitizeFinite(rawUnclamped, 0f, 1f)
                 // Per-band adaptive contrast: kicks & hits jump out regardless of mix loudness.
-                state.mean[k] += (raw - state.mean[k]) * ease60(0.03f, dt)
-                state.peak[k] = max(raw, state.peak[k] - dt * 0.15f)
+                state.mean[k] = sanitizeFinite(state.mean[k] + (raw - state.mean[k]) * ease60(0.03f, dt), 0f, 1f)
+                state.peak[k] = sanitizeFinite(max(raw, state.peak[k] - dt * 0.15f), 0f, 1f)
                 val jump = max(0f, raw - state.mean[k]) / max(0.06f, state.peak[k] - state.mean[k])
-                val target = (jump * 0.62f + raw.pow(2.4f) * (0.45f + (k / 63f) * 0.5f)).coerceIn(0f, 1f)
+                val target = sanitizeFinite(jump * 0.62f + raw.pow(2.4f) * (0.45f + (k / 63f) * 0.5f), 0f, 1f)
                 val rate = if (target > state.bands[k]) 0.65f else 0.13f
-                state.bands[k] += (target - state.bands[k]) * ease60(rate, dt)
+                state.bands[k] = sanitizeFinite(state.bands[k] + (target - state.bands[k]) * ease60(rate, dt), 0f, 1f)
             }
 
             // Kick (~90–230 Hz) + click (~1.9–5.2 kHz) flux beat detector (scaled to actual sampleRate).
@@ -326,17 +428,23 @@ object NetherFlowAudioEngine {
             var kickRise = 0f
             var kickSum = 0f
             for (i in kStart..kEnd) {
-                kickRise += max(0f, f[i] - state.avg[i])
-                kickSum += f[i]
+                val fi = sanitizeFinite(f[i], 0f, 1f)
+                kickRise += max(0f, fi - state.avg[i])
+                kickSum += fi
             }
             var clickRise = 0f
             for (i in cStart..cEnd) {
-                clickRise += max(0f, f[i] - state.avg[i])
+                clickRise += max(0f, sanitizeFinite(f[i], 0f, 1f) - state.avg[i])
             }
             for (i in 0..110) {
-                state.avg[i] += (f[i] - state.avg[i]) * ease60(0.15f, dt)
+                val fi = sanitizeFinite(f[i], 0f, 1f)
+                state.avg[i] = sanitizeFinite(state.avg[i] + (fi - state.avg[i]) * ease60(0.15f, dt), 0f, 1f)
             }
-            val flux = kickRise / max(1, kEnd - kStart + 1) + 2f * clickRise / max(1, cEnd - cStart + 1)
+            val flux = sanitizeFinite(
+                kickRise / max(1, kEnd - kStart + 1) + 2f * clickRise / max(1, cEnd - cStart + 1),
+                0f,
+                10f,
+            )
             // Scaled to 0..1 normalized magnitudes matching NetherFlow cover.rs (`0.5 / 255 ≈ 0.002`).
             val limit = state.flux + state.dev * 2.5f + 0.002f
             if (flux > limit && kickSum > 0.45f && nowMs - state.lastBeatMs > MIN_BEAT_INTERVAL_MS) {
@@ -346,8 +454,8 @@ object NetherFlowAudioEngine {
                     out.beatFired = true
                 }
             }
-            state.dev += (abs(flux - state.flux) - state.dev) * ease60(0.1f, dt)
-            state.flux += (flux - state.flux) * ease60(0.1f, dt)
+            state.dev = sanitizeFinite(state.dev + (abs(flux - state.flux) - state.dev) * ease60(0.1f, dt), 0f, 10f)
+            state.flux = sanitizeFinite(state.flux + (flux - state.flux) * ease60(0.1f, dt), 0f, 10f)
         } else if (simulatePulse) {
             // Showcase preview cadence (~118 BPM) only when user explicitly previews in Studio.
             state.simPulseTimer += dt
@@ -397,11 +505,11 @@ object NetherFlowAudioEngine {
                 k >= 40 -> highSum += v
             }
         }
-        out.bass = (bassSum / 4f).coerceIn(0f, 1f)
-        out.mids = (midsSum / 32f).coerceIn(0f, 1f)
-        out.high = (highSum / 24f).coerceIn(0f, 1f)
-        out.kick = state.kickEnv.coerceIn(0f, 1f)
-        out.energy = (out.bass * 0.55f + out.mids * 0.30f + out.high * 0.15f).coerceIn(0f, 1f)
+        out.bass = sanitizeFinite(bassSum / 4f, 0f, 1f)
+        out.mids = sanitizeFinite(midsSum / 32f, 0f, 1f)
+        out.high = sanitizeFinite(highSum / 24f, 0f, 1f)
+        out.kick = sanitizeFinite(state.kickEnv, 0f, 1f)
+        out.energy = sanitizeFinite(out.bass * 0.55f + out.mids * 0.30f + out.high * 0.15f, 0f, 1f)
     }
 
     /** In-place 1024-pt Radix-2 Cooley–Tukey FFT using precomputed bit-reversal & twiddle tables. */

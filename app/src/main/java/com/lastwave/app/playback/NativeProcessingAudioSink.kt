@@ -935,10 +935,16 @@ class NativeProcessingAudioSink(
                 com.lastwave.app.playback.edgelight.NetherFlowAudioEngine.isActive
             ) {
                 runCatching {
+                    val leadMs = com.lastwave.app.playback.edgelight.NetherFlowAudioEngine.computeLeadMs(
+                        presentationTimeUs = presentationTimeUs,
+                        positionUs = getCurrentPositionUs(false),
+                        playbackSpeed = getPlaybackParameters().speed,
+                        bufferDepthUs = getAudioTrackBufferSizeUs(),
+                    )
                     com.lastwave.app.playback.edgelight.NetherFlowAudioEngine.feed(
                         buffer = buffer,
                         format = configuredFormat,
-                        bufferLeadMs = getAudioTrackBufferSizeUs() / 1000L,
+                        bufferLeadMs = leadMs,
                     )
                 }
             }
@@ -2455,6 +2461,9 @@ class NativeProcessingAudioSink(
         resetOutputTracking(anchorNow = playing)
         runCatching { hapticsAnalyzer?.flush() }
         runCatching { rhythmAnalyzer.flush() }
+        if (com.lastwave.app.playback.rhythm.FluidRhythmEngine.liveSink === this) {
+            runCatching { com.lastwave.app.playback.edgelight.NetherFlowAudioEngine.flush() }
+        }
         spatial8d?.reset()
         autoMixTaps.eq.resetFilter()
         autoMixTaps.kicks.reset()

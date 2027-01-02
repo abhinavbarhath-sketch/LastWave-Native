@@ -1601,6 +1601,7 @@ internal fun FullPlayer(
             // Yields automatically when CarpeLines' own spectrum overlay is active so two never stack.
             val ogSpectrumSettings = com.lastwave.app.ui.player.rememberPlayerSpectrumSettings()
             val carpeSpectrumActive = carpeFxInPlayer && carpeSettings.spectrumEnabled
+            val sleeveCornerShape = SkinCornerShape(22.dp)
             if (ogSpectrumSettings.enabled && !carpeSpectrumActive && !isLyricsTab) {
                 com.lastwave.app.ui.player.LivePlayerSpectrumOverlay(
                     settings = ogSpectrumSettings,
@@ -1611,9 +1612,12 @@ internal fun FullPlayer(
                     coverBounds = { sleeveRectInHero },
                     coverScale = { sleeveScaleState.floatValue },
                     coverTranslationX = { sleeveDragXState.floatValue },
+                    coverRotationDeg = { sleeveDragXState.floatValue / 80f },
+                    coverAlpha = { sleeveAlphaState.floatValue },
                     coverCornerRadius = 22.dp,
+                    coverCornerPx = { sz -> sleeveCornerShape.topStart.toPx(sz, density) },
                     heroBottomPx = { heroBottomPx },
-                    allowArtworkPlacement = !playerLyricsActive && !showFullBleed && !isVideoActive && !isFullBleedVideo && sleeveAlphaState.floatValue > 0.25f,
+                    allowArtworkPlacement = { !playerLyricsActive && !showFullBleed && !isVideoActive && !isFullBleedVideo },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -2074,6 +2078,9 @@ internal fun FullPlayer(
                                             Modifier.align(Alignment.TopCenter).offset(y = coverTop)
                                         } else Modifier
 
+                                        SideEffect {
+                                            sleeveAlphaState.floatValue = sleeveAlpha
+                                        }
                                         if (sleeveAlpha > 0.001f) {
                                             if (isVideoActive) {
                                                 val videoGlowAlpha by animateFloatAsState(

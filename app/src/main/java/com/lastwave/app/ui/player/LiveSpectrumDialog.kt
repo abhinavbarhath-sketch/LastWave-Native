@@ -2,6 +2,7 @@
 
 package com.lastwave.app.ui.player
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
@@ -26,9 +27,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -44,6 +48,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lastwave.app.playback.edgelight.EdgeAudioSnapshot
 import com.lastwave.app.playback.edgelight.NetherFlowAudioEngine
 import com.lastwave.app.ui.common.ConnectedButtonGroup
@@ -54,7 +61,9 @@ import com.lastwave.app.ui.common.groupShape
 import com.lastwave.app.ui.common.ExpressiveMotion
 import com.lastwave.app.ui.theme.LiquidSlider
 import com.lastwave.app.ui.theme.ThemedSwitch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -76,12 +85,68 @@ internal fun LiveSpectrumDialog(
         Color(NetherFlowAudioEngine.harmonizeSecondaryArgb(primary.toArgb(), isLightSurface = isLight))
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    var animatorsEnabled by remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Keep slider drags purely in memory and persist once settled (no 60–120 Hz DataStore spam).
+    // Track pendingCommit so releasing the thumb never snaps back to the previous DataStore value.
+    var isDraggingIntensity by remember { mutableStateOf(false) }
+    var pendingIntensityCommit by remember { mutableStateOf<Float?>(null) }
+    var intensityDraft by remember { mutableFloatStateOf(settings.intensity) }
+    LaunchedEffect(settings.intensity, isDraggingIntensity, pendingIntensityCommit) {
+        val pending = pendingIntensityCommit
+        if (pending != null) {
+            if (abs(settings.intensity - pending) < 0.005f) {
+                pendingIntensityCommit = null
+            } else if (!isDraggingIntensity) {
+                delay(500L)
+                pendingIntensityCommit = null
+                intensityDraft = settings.intensity
+            }
+            return@LaunchedEffect
+        }
+        if (!isDraggingIntensity) intensityDraft = settings.intensity
+    }
+    LaunchedEffect(intensityDraft, isDraggingIntensity) {
+        if (isDraggingIntensity || pendingIntensityCommit != null || abs(intensityDraft - settings.intensity) < 0.005f) {
+            return@LaunchedEffect
+        }
+        delay(220L)
+        val committed = intensityDraft
+        pendingIntensityCommit = committed
+        PlayerSpectrumPrefs.setIntensity(context, committed)
+    }
+
     val previewHearing = remember { NetherFlowAudioEngine.HearingState() }
     val previewSnapshot = remember { EdgeAudioSnapshot() }
     val previewBuffers = remember { SpectrumRenderBuffers() }
     var previewTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(settings.beatPulse, settings.peakHold) {
+    LaunchedEffect(isResumed, animatorsEnabled, settings.beatPulse, settings.peakHold) {
+        if (!isResumed || !animatorsEnabled) {
+            if (!animatorsEnabled) {
+                previewBuffers.clear()
+                previewTick++
+            }
+            return@LaunchedEffect
+        }
         var lastNanos = 0L
         while (true) {
             withFrameNanos { now ->
@@ -166,7 +231,7 @@ internal fun LiveSpectrumDialog(
                                 selected = settings.style == style,
                                 buffers = previewBuffers,
                                 kick = if (settings.beatPulse) previewSnapshot.kick else 0f,
-                                intensity = settings.intensity,
+                                intensity = intensityDraft,
                                 peakHold = settings.peakHold,
                                 glowEnabled = settings.glowEnabled,
                                 primary = primary,
@@ -230,39 +295,58 @@ internal fun LiveSpectrumDialog(
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         )
                         Text(
-                            "${(settings.intensity * 100f).roundToInt()}%",
+                            "${(intensityDraft * 100f).roundToInt()}%",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     LiquidSlider(
-                        value = settings.intensity,
+                        value = intensityDraft,
                         valueRange = PlayerSpectrumPrefs.MIN_INTENSITY..PlayerSpectrumPrefs.MAX_INTENSITY,
-                        onValueChange = { v -> scope.launch { PlayerSpectrumPrefs.setIntensity(context, v) } },
+                        onValueChange = { v ->
+                            isDraggingIntensity = true
+                            intensityDraft = PlayerSpectrumPrefs.clampIntensity(v)
+                        },
+                        onValueChangeFinished = {
+                            val committed = intensityDraft
+                            pendingIntensityCommit = committed
+                            isDraggingIntensity = false
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch { PlayerSpectrumPrefs.setIntensity(context, committed) }
+                        },
                     )
                 }
             }
 
             SpectrumOptionToggleRow(
                 title = "Peak hold caps",
-                subtitle = "Gravity-falling crest markers on Mirror Capsules and Studio Bars",
+                subtitle = "Gravity-falling crest markers on Mirror Capsules, Studio Bars and Halo Crown",
                 checked = settings.peakHold,
                 position = GroupPosition.MIDDLE,
-                onCheckedChange = { on -> scope.launch { PlayerSpectrumPrefs.setPeakHold(context, on) } },
+                onCheckedChange = { on ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    scope.launch { PlayerSpectrumPrefs.setPeakHold(context, on) }
+                },
             )
             SpectrumOptionToggleRow(
                 title = "Beat pulse",
                 subtitle = "Subtle kick-synced bloom and scale lift on drum hits",
                 checked = settings.beatPulse,
                 position = GroupPosition.MIDDLE,
-                onCheckedChange = { on -> scope.launch { PlayerSpectrumPrefs.setBeatPulse(context, on) } },
+                onCheckedChange = { on ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    scope.launch { PlayerSpectrumPrefs.setBeatPulse(context, on) }
+                },
             )
             SpectrumOptionToggleRow(
                 title = "Soft glow",
                 subtitle = "Translucent artwork-tinted halo behind active frequencies",
                 checked = settings.glowEnabled,
                 position = GroupPosition.BOTTOM,
-                onCheckedChange = { on -> scope.launch { PlayerSpectrumPrefs.setGlowEnabled(context, on) } },
+                onCheckedChange = { on ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    scope.launch { PlayerSpectrumPrefs.setGlowEnabled(context, on) }
+                },
             )
 
             AnimatedVisibility(visible = settings.style == PlayerSpectrumStyle.HALO_RING && settings.placement != PlayerSpectrumPlacement.AROUND_ARTWORK) {
